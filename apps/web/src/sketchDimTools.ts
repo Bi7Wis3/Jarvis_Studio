@@ -6,9 +6,9 @@
 
 import type { SketchConstraint, SketchGeometry } from '@jarvis/core';
 import { AXIS_U, AXIS_V, ORIGIN, curveOf, isDimension, measure, pointOf, solveGeometry, solverReady } from './solver';
-import {
-    chainOf, commitGeometry, dimensionAnchor, setSketchSettings, setTool, useSketcher,
-} from './sketcher';
+import { chainOf, dimensionAnchor } from './sketcher/dimensions';
+import { setSketchSettings } from './sketcher/snapping';
+import { commitGeometry, setTool, useSketcher } from './sketcher/state';
 import { addConstraint, curveAt, dimensionFromPicks, evaluate, pickAt, type NewConstraint, type Pick } from './sketchGeometry';
 import { overDefines } from './sketchDimensions';
 import {

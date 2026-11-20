@@ -20,9 +20,9 @@ import { transformEntities } from './sketchEdit';
 import { transformWithItems } from './sketchItemTransform';
 import { curvePointIds } from './sketchCurves';
 import { dist, type NewEntity, type Pt } from './sketchMath';
-import {
-    commitGeometry, deleteSelected, dimensionAnchor, recordFrame, setHighlight, setTool, useSketcher, type Selected, type SketchTool,
-} from './sketcher';
+import { dimensionAnchor } from './sketcher/dimensions';
+import { deleteSelected, setHighlight } from './sketcher/selection';
+import { commitGeometry, recordFrame, setTool, useSketcher, type Selected, type SketchTool } from './sketcher/state';
 
 /** The tools of this module that take clicks in the view (sketcher tool `m:<name>`). */
 export type MoreTool = 'jog' | 'pick';

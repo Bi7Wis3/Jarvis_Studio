@@ -7,7 +7,8 @@ import type { Feature, Sketch, SketchGeometry } from '@jarvis/core';
 import { resolvedSketch } from '@jarvis/core/derived';
 import { isDimension } from './solver';
 import { profilesToGeometry } from './sketchGeometry';
-import { startSketch, useSketcher } from './sketcher';
+import { startSketch } from './sketcher/session';
+import { useSketcher } from './sketcher/state';
 import { runTool, useStudio } from './state';
 
 interface Session {

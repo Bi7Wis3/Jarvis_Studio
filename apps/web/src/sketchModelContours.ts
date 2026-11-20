@@ -15,7 +15,7 @@ import { addModelCurves, curveEntity, edgesKey, fetchModelSketch, modelTarget, t
 import { mergePoints } from './sketchRepair';
 import { dist, entityPoints, inside, profilePoints, type Entity, type Pt } from './sketchMath';
 import { useStudio } from './state';
-import { useSketcher } from './sketcher';
+import { useSketcher } from './sketcher/state';
 import { regionsOf } from './regionPick';
 
 /** A sketch point this close (mm) to a model edge lies on it. */

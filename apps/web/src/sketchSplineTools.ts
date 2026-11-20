@@ -13,7 +13,8 @@ import {
     activateHandle, curvatureAtPoint, handleEdit, handleInfo, handleValues, movePolygonVertex, nearestOnSpline, setCurvature, solvedSpline,
     splinePointIds, splinePolygon, splitSplineAt, type HandleInfo, type Spline,
 } from './sketchSplines';
-import { replaceGeometry, setTool, settleStatus, useSketcher } from './sketcher';
+import { replaceGeometry } from './sketcher/drawing';
+import { setTool, settleStatus, useSketcher } from './sketcher/state';
 import { refreshOffsets } from './sketchCurveOffset';
 import { buildEquation, equationEnds, nearestParam, rangeText } from './sketchEquation';
 import { constantValue } from '@jarvis/core/expression';

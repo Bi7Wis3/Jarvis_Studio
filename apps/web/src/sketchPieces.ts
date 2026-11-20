@@ -15,7 +15,9 @@ import { dist, entityDistance, type Entity, type NewEntity, type Pt } from './sk
 import { trimAt } from './sketchEdit';
 import { geomOfCurve } from './sketchCut';
 import { trimmable } from './sketchTrim';
-import { commitGeometry, deleteSelected, sketchClick, useSketcher } from './sketcher';
+import { sketchClick } from './sketcher/pointer';
+import { deleteSelected } from './sketcher/selection';
+import { commitGeometry, useSketcher } from './sketcher/state';
 
 /** A piece of a curve: the curve it lies on, a point inside it (away from its ends) and its shape. */
 export interface Piece {

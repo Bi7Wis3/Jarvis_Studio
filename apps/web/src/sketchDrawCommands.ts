@@ -5,7 +5,7 @@ import type { SketchBelt, SketchGeometry } from '@jarvis/core';
 import type { MenuEntry } from './menus';
 import { curveOf } from './solver';
 import { addConstraint, type Pick } from './sketchGeometry';
-import { commitGeometry, recordFrame, useSketcher, type Selected } from './sketcher';
+import { commitGeometry, recordFrame, useSketcher, type Selected } from './sketcher/state';
 import { reverseEndpointTangent, selectChains } from './sketchChainTools';
 import { alignFrame, relocatedGeometry, toFrame, type AlignOptions } from './sketchAlignGrid';
 import { frameLocked, mapLabels, movedPlane } from './sketchModifySketch';
