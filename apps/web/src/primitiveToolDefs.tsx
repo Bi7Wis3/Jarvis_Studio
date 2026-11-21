@@ -13,7 +13,8 @@ import {
 } from './primitiveFeature';
 import { asPlane, itemClass, refKind, stepsBefore } from './referenceDefs';
 import { runTool, select, setWorkspace, useStudio } from './state';
-import { attempt, fullPart, saveFeature, type Ctx, type Field, type Result, type ToolDef, type Values } from './toolDefs';
+import { attempt, fullPart, saveFeature } from './toolDefs/helpers';
+import type { Ctx, Field, Result, ToolDef, Values } from './toolDefs/types';
 import { DEFAULT_STEP, partMatrix, TOOL_HANDLES, type Handle } from './toolHandles';
 
 const GREY: Material = { color: '#b8bcc4', metalness: 0, roughness: 0.7 };

@@ -9,7 +9,8 @@ import {
     COMBINE_OPERATIONS, combineFeature, combineValues, MIRROR_DEFAULTS, mirrorFeature, mirrorValues, patternableSteps, planeOptions,
     SPLIT_KEEP, splitFeature, splitValues, withoutNulls,
 } from './patternForm';
-import { attempt, fullPart, saveFeature, type Ctx, type Field, type ToolDef } from './toolDefs';
+import { attempt, fullPart, saveFeature } from './toolDefs/helpers';
+import type { Ctx, Field, ToolDef } from './toolDefs/types';
 
 /** The part's whole history, and the step new choices must come before: the edited step, or the rollback bar. */
 function scope(ctx: Ctx): { features: Feature[]; upto?: string } {

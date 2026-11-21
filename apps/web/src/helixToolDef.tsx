@@ -11,7 +11,8 @@ import {
 } from './helixForm';
 import { useSketcher } from './sketcher';
 import { useTreePicks } from './treeSelection';
-import { attempt, fullPart, saveFeature, type Ctx, type PopupApi, type ToolDef, type Values } from './toolDefs';
+import { attempt, fullPart, saveFeature } from './toolDefs/helpers';
+import type { Ctx, PopupApi, ToolDef, Values } from './toolDefs/types';
 import './helix.css';
 
 const opts = (pairs: [string, string][]) => pairs.map(([value, label]) => ({ value, label }));
