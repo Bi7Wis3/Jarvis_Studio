@@ -1328,6 +1328,29 @@ function threadOne(shape: Shape3D, f: ThreadStep, print: PrintSettings, edge: Th
             wantIn || wantOut || trim ? [low, high, reachOut] : undefined, true);
     };
     /**
+     * The run-out of a cut thread past the far end of a hole that comes out of the part, or null where the hole goes no
+     * further (a bottom, a wall): its core, inside the hole's wall, must be free past the end. Where the hole comes out
+     * through a slanted or curved face, the material between the hole and the thread's major diameter runs on past
+     * that end, to where the face crosses the major diameter: a tap cuts it, so the run-out reaches a lead past it
+     * (at least two leads), as long as the core stays free that far; otherwise the two leads.
+     */
+    const holeRunOut = (stock: (from: number, to: number) => Shape3D, radius: number): number | null => {
+        const core = (from: number, to: number): Shape3D => cylinderY(radius - Math.min(0.05, radius / 4), from, to);
+        const base = 2 * lead;
+        if (!free(core(high + 1e-3, high + base + 0.5))) {
+            return null;
+        }
+        const zone = shape.intersect(at(stock(high, high + 8 * lead + 6 * radius)));
+        let far = high;
+        for (const edge of zone.solids?.length ? zone.edges : []) {
+            for (let i = 0; i <= 16; i++) {
+                far = Math.max(far, frame.toLocal(edge.pointAt(i / 16).toTuple() as Vec3)[1]);
+            }
+        }
+        const out = Math.ceil((far - high) / lead - 1e-6) * lead + lead;
+        return out > base && free(core(high + 1e-3, high + out + 0.5)) ? out : base;
+    };
+    /**
      * Cut thread where the hole or shaft comes out through a face of the part (or meets another hole) along the
      * thread: what a tap or die removes, `stock` without the ridges, taken from the part, so the ridges are the part's
      * own material left between the grooves and run right up to its faces, cut by them exactly. The stock is built
@@ -1339,11 +1362,14 @@ function threadOne(shape: Shape3D, f: ThreadStep, print: PrintSettings, edge: Th
     const cutThread = (stock: (from: number, to: number) => Shape3D, ridge: (from: number, to: number) => RidgeSpec | null, reachOut: number): Shape3D => {
         const before = -2 * lead - 0.5;
         const canIn = wantIn && free(stock(before, low - 1e-3));
-        const canOut = wantOut && free(stock(high + 1e-3, high + 2 * lead + 0.5));
+        // How far past the far end the tool runs out: through a hole's slanted or curved mouth, as far as a tap does.
+        const holeOut = wantOut && f.kind === 'internal' && picked !== null ? holeRunOut(stock, picked) : null;
+        const out = holeOut ?? 2 * lead;
+        const canOut = holeOut !== null || (wantOut && free(stock(high + 1e-3, high + 2 * lead + 0.5)));
         // [run in, run out, end the ridge inside the range]: the last also when the thread was asked longer than the
         // hole or shaft, so that nothing of the tool's far end lies in the part's own end face.
         const plans = ([[canIn, canOut, false], [canIn, false, false], [canIn, false, true], [false, false, true]] as [boolean, boolean, boolean][])
-            .map(([runIn, runOut, inside]) => ({ runIn, runOut, to: runOut ? high + 2 * lead : inside ? Math.min(length, high) : length }))
+            .map(([runIn, runOut, inside]) => ({ runIn, runOut, to: runOut ? high + out : inside ? Math.min(length, high) : length }))
             .filter((plan, n, all) => all.findIndex((other) => other.runIn === plan.runIn && other.runOut === plan.runOut && other.to === plan.to) === n);
         let failure: unknown;
         for (const { runIn, runOut, to } of plans) {
@@ -1356,8 +1382,11 @@ function threadOne(shape: Shape3D, f: ThreadStep, print: PrintSettings, edge: Th
                 const pokesOut = !runOut && to > high + 1e-9;
                 const kept = ridges(ridge(span[0], span[1]), null, pokesIn || pokesOut
                     ? [pokesIn ? low - 0.2 : span[0] - 1, pokesOut ? high + 0.2 : span[1] + 1, reachOut] : undefined);
-                const bore = at(stock(runIn ? before : low, runOut ? high + 2 * lead + 0.5 : high));
-                const made = tapCut(shape, bore, at(kept));
+                const bore = at(stock(runIn ? before : low, runOut ? high + out + 0.5 : high));
+                const cut = tapCut(shape, bore, at(kept));
+                // Where the grooves run out through a slanted or rounded mouth the cut can come out with faces that do
+                // not quite meet: repaired, as long as that leaves the material taken as it was.
+                const made = isValid(cut) ? cut : repaired(cut) ?? cut;
                 const change = measureVolume(shape) - measureVolume(made);
                 if (change > 1e-6 && change <= measureVolume(bore) + 1e-6 && isValid(made)) {
                     return made;
@@ -1467,6 +1496,29 @@ function threadOne(shape: Shape3D, f: ThreadStep, print: PrintSettings, edge: Th
  * general fuse of the three splits them into cells; the cells in the piece that are outside the bore or inside a
  * ridge are kept and glued together along the faces they share.
  */
+/**
+ * An invalid solid repaired (OpenCascade's ShapeFix: edges and faces that do not quite meet within their tolerances),
+ * or null when that does not make it valid or changes its volume by more than a rounding.
+ */
+function repaired(shape: Shape3D): Shape3D | null {
+    if (shape.solids.length !== 1) {
+        return null;
+    }
+    const oc = getOC();
+    const fix = new oc.ShapeFix_Solid(shape.solids[0].wrapped);
+    try {
+        fix.Perform(new oc.Message_ProgressRange());
+        const fixed = cast(fix.Solid()) as Shape3D;
+        const volume = measureVolume(shape);
+        return fixed.solids.length === 1 && isValid(fixed) && Math.abs(measureVolume(fixed) - volume) <= 1e-6 * Math.max(1, volume)
+            ? fixed : null;
+    } catch {
+        return null;
+    } finally {
+        fix.delete();
+    }
+}
+
 function tapCut(piece: Shape3D, bore: Shape3D, ridges: Shape3D): Shape3D {
     type Topo = Shape3D['wrapped'];
     const oc = getOC();
@@ -1598,7 +1650,10 @@ function rejoin(zone: Zone, made: Shape3D): Shape3D {
     } catch {
         // Fused below.
     }
-    return asSolid(zone.rest.fuse(made, { optimisation: 'commonFace' }), 'thread');
+    const fused = asSolid(zone.rest.fuse(made, { optimisation: 'commonFace' }), 'thread');
+    // The fuse can come out invalid where the piece holds rounded faces (a hole's mouth rounded before it was
+    // threaded): repaired then, as an invalid part makes every fillet and chamfer after it fail.
+    return isValid(fused) ? fused : repaired(fused) ?? fused;
 }
 
 function isValid(shape: Shape3D): boolean {

@@ -26,6 +26,7 @@ Design notes are in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). The order of w
   - applied to the body: fillet, chamfer, shell, draft, mirror and patterns. Where the kernel's own fillet gives up,
     the studio builds the round from its true sections, also round a hole's rim that runs across several faces.
   - Threads can be shown fully modelled or as a light helix drawn on the hole or shaft while the model stays plain.
+    A tapped hole that comes out through a sloped or rounded face is threaded right through, as a tap would cut it.
 - **Reference geometry:** planes (offset, at an angle, through points, or square to a curve at a point of it), axes
   and points, including points on a helix or spaced along it.
 - **Feature tree:** sketches sit under the features that use them, folders group steps, the Solid Bodies folder

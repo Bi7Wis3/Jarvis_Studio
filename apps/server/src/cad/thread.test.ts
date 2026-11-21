@@ -1,7 +1,7 @@
 import { beforeAll, describe, expect, it } from 'vitest';
-import { measureVolume } from 'replicad';
+import { makeBox, measureVolume } from 'replicad';
 import { DEFAULT_PRINT, type Feature } from '@jarvis/core';
-import { buildPartial, initOC } from './build.js';
+import { buildPartial, initOC, isValid } from './build.js';
 import { threadRidge, type RidgeSpec } from './thread.js';
 
 const SLOW = 300_000;
@@ -32,15 +32,16 @@ describe('thread ridges', () => {
     }, SLOW);
 });
 
+// A block 20 x 20 x 20 with an 8 mm hole along -X from x = 10.
+const part = (thread: Partial<Extract<Feature, { op: 'thread' }>>) => ({
+    shape: { kind: 'box' as const, size: [20, 20, 20] as [number, number, number], radius: 0 },
+    features: [
+        { id: 'h', op: 'hole', spec: { kind: 'plain', diameter: 8 }, position: [10, 0, 0], direction: [-1, 0, 0] },
+        { id: 't', op: 'thread', kind: 'internal', at: [10, 4.1, 0], pitch: 1.5, length: 12, ...thread },
+    ] as Feature[],
+});
+
 describe('thread steps', () => {
-    // A block 20 x 20 x 20 with an 8 mm hole along -X from x = 10.
-    const part = (thread: Partial<Extract<Feature, { op: 'thread' }>>) => ({
-        shape: { kind: 'box' as const, size: [20, 20, 20] as [number, number, number], radius: 0 },
-        features: [
-            { id: 'h', op: 'hole', spec: { kind: 'plain', diameter: 8 }, position: [10, 0, 0], direction: [-1, 0, 0] },
-            { id: 't', op: 'thread', kind: 'internal', at: [10, 4.1, 0], pitch: 1.5, length: 12, ...thread },
-        ] as Feature[],
-    });
     const taken = (thread: Partial<Extract<Feature, { op: 'thread' }>>): number => {
         const drilled = buildPartial({ ...part({}), features: part({}).features.slice(0, 1) }, DEFAULT_PRINT);
         const built = buildPartial(part(thread), DEFAULT_PRINT);
@@ -55,5 +56,34 @@ describe('thread steps', () => {
             const two = taken({ ...trimmed, starts: 2 });
             expect(Math.abs(two - one)).toBeLessThan(one * 0.02);
         }
+    }, SLOW);
+});
+
+describe('a thread through a hole that comes out through a slanted face', () => {
+    it('taps on out through the slope, past where the hole itself ends', () => {
+        // The block's 8 mm hole along -X from x = 10 comes out through a 45° face (x = y - 4): its wall ends at x = -8
+        // (y = -4) at the deepest, but between the hole and the thread's major diameter the slope runs on further.
+        const wedge: Feature = { id: 'w', op: 'extrude', mode: 'cut', distance: 30, direction: 'symmetric',
+            sketch: { plane: 'front', profiles: [{ kind: 'polygon', points: [[-11, -7], [-11, 11], [7, 11]] }] } };
+        const base = part({ length: 30 });
+        const drilled = buildPartial({ ...base, features: [base.features[0], wedge] }, DEFAULT_PRINT);
+        const threaded = buildPartial({ ...base, features: [base.features[0], wedge, base.features[1]] }, DEFAULT_PRINT);
+        expect(threaded.error).toBeNull();
+        expect(isValid(threaded.shape!)).toBe(true);
+        // Material taken past the hole's deepest end: the grooves run out through the slope instead of stopping square.
+        const past = drilled.shape!.cut(threaded.shape!).intersect(makeBox([-9.5, -7, -7], [-8.05, 7, 7]));
+        expect(past.solids.length ? measureVolume(past) : 0).toBeGreaterThan(0.05);
+    }, SLOW);
+
+    it('leaves a valid part when the mouth was rounded before threading, so later fillets still work', () => {
+        // The same hole with its mouth rounded first (0.5 mm), then threaded, then a corner of the block rounded.
+        const wedge: Feature = { id: 'w', op: 'extrude', mode: 'cut', distance: 30, direction: 'symmetric',
+            sketch: { plane: 'front', profiles: [{ kind: 'polygon', points: [[-11, -7], [-11, 11], [7, 11]] }] } };
+        const mouth: Feature = { id: 'm', op: 'fillet', radius: 0.5, edges: 'vertical', at: [[0, 4, 0]], faces: [], tangent: true } as Feature;
+        const corner: Feature = { id: 'c', op: 'fillet', radius: 2, edges: 'vertical', at: [[10, -10, 0]], faces: [], tangent: true } as Feature;
+        const base = part({ length: 30 });
+        const built = buildPartial({ ...base, features: [base.features[0], wedge, mouth, base.features[1], corner] }, DEFAULT_PRINT);
+        expect(built.error).toBeNull();
+        expect(isValid(built.shape!)).toBe(true);
     }, SLOW);
 });

@@ -3,7 +3,7 @@ import type { Feature, Part, PrintSettings } from '@jarvis/core';
 import { combineTargets, relativeKey, type CombineContext } from './context.js';
 
 /** Bump when the kernel's modelling changes, so cached meshes are rebuilt. */
-export const KERNEL_VERSION = 3;
+export const KERNEL_VERSION = 5;
 
 /** JSON with sorted keys, so equal specs hash equally whatever their key order. */
 function canonical(value: unknown): string {
