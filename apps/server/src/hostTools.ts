@@ -215,24 +215,31 @@ export function createHostTools(store: ProjectStore, host: Host): HostTool[] {
         {
             name: 'export_stl',
             description: 'Exports parts as binary STL (mm, Z up) and offers them to the user as downloads. '
-                + 'By default every part, one file per part, each as placed in the assembly '
-                + '(the user orients them in the slicer). combined: one file with all of them.',
+                + 'By default every part shown (hidden parts are left out), one file per part, each as placed in the '
+                + 'assembly (the user orients them in the slicer). ownFrame: each part in its own coordinates, as a part '
+                + 'file is saved. combined: one file with all of them.',
             schema: {
                 partIds: z.array(z.string()).min(1).optional().describe('Only these parts'),
                 combined: z.boolean().optional(),
+                ownFrame: z.boolean().optional().describe('Each part in its own coordinates instead of as placed'),
             },
-            run: async ({ partIds, combined }) => {
+            run: async ({ partIds, combined, ownFrame }) => {
                 const project = store.get();
-                // Exports are always meshed at fine, whatever display quality the view uses.
-                await host.meshes.ready(project, 'fine');
-                const ids: string[] = partIds ?? project.parts.map((p) => p.id);
+                const hidden = new Set(project.view.hidden ?? []);
+                const ids: string[] = partIds ?? project.parts.filter((p) => !hidden.has(p.id)).map((p) => p.id);
                 if (ids.length === 0) {
-                    throw new Error('Nothing to export: the project has no parts');
+                    throw new Error('Nothing to export: no part is shown');
                 }
+                // Exports are always meshed at fine, whatever display quality the view uses; only the parts exported.
+                await host.meshes.ready(project, 'fine', ids);
                 const meshFor = (part: (typeof project.parts)[number]) => host.meshes.meshFor(part, project, 'fine');
+                // Files named after the parts (their ids where two share a name).
+                const names = ids.map((id) => slug(project.parts.find((p) => p.id === id)?.name ?? '') || id);
+                const fileOf = (i: number): string => (names.indexOf(names[i]) === names.lastIndexOf(names[i]) ? names[i] : ids[i]);
+                const options = { ownFrame: !!ownFrame };
                 const files: [string, Buffer][] = combined || ids.length === 1
-                    ? [[`${slug(project.name)}${ids.length === 1 && !combined ? `-${ids[0]}` : ''}.stl`, exportStl(project, meshFor, ids)]]
-                    : ids.map((id) => [`${slug(project.name)}-${id}.stl`, exportStl(project, meshFor, [id])]);
+                    ? [[`${slug(project.name)}${ids.length === 1 && !combined ? `-${fileOf(0)}` : ''}.stl`, exportStl(project, meshFor, ids, options)]]
+                    : ids.map((id, i) => [`${slug(project.name)}-${fileOf(i)}.stl`, exportStl(project, meshFor, [id], options)]);
                 mkdirSync(EXPORTS_DIR, { recursive: true });
                 for (const [filename, stl] of files) {
                     writeFileSync(join(EXPORTS_DIR, filename), stl);

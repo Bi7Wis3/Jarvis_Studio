@@ -2543,17 +2543,19 @@ const exportTools: ToolDef[] = [
         id: 'stl',
         label: 'Export STL',
         icon: 'stl',
-        hint: 'printed parts',
+        hint: 'part or parts shown',
         keepOpen: true,
         width: 300,
         fields: ({ part }) => [
             ...(part ? [{ key: 'only', label: `Only ${part.name}`, kind: 'check' as const }] : []),
+            { key: 'own', label: 'In its own coordinates', kind: 'check', show: (v) => !!v.only },
             { key: 'combined', label: 'One combined file', kind: 'check', show: (v) => !v.only },
         ],
-        defaults: () => ({ only: false, combined: false }),
+        // The part open or selected by default, in its own coordinates when it is open in the part workspace.
+        defaults: (ctx) => ({ only: !!ctx.part, own: useStudio.getState().workspace === 'part', combined: false }),
         applyLabel: 'Export',
         apply: (v, { part }) => runTool('export_stl', {
-            ...(v.only && part ? { partIds: [part.id] } : {}),
+            ...(v.only && part ? { partIds: [part.id], ...(v.own ? { ownFrame: true } : {}) } : {}),
             ...(v.combined && !v.only ? { combined: true } : {}),
         }),
     },

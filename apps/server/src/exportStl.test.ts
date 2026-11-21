@@ -93,6 +93,13 @@ describe('exportStl', { timeout: 30_000 }, () => {
         expectVec(bounds(stl).size, [20, 30, 10]);
     });
 
+    it('writes a part in its own coordinates when asked, without its place in the assembly', () => {
+        const placed = [part('a', box([10, 20, 30]), [50, 10, 0], [0, 0, 90])];
+        const own = parseStl(exportStl(project(placed), () => null, ['a'], { ownFrame: true }));
+        expectVec(bounds(own).size, [10, 30, 20]);
+        expectVec(bounds(own).min, [-5, -15, -10]);
+    });
+
     it('exports only the requested parts', () => {
         const parts = [part('a', box([10, 10, 10])), part('b', box([40, 40, 40]), [100, 0, 0])];
         const all = parseStl(exportStl(project(parts)));

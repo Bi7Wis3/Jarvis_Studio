@@ -36,11 +36,16 @@ function trianglesFor(part: Part, meshFor: MeshFor): { triangles: Triangles; dis
     };
 }
 
+export interface StlOptions {
+    /** Each part in its own coordinates, as a part file is saved: one copy, without its place in the assembly. */
+    ownFrame?: boolean;
+}
+
 /**
  * Exports the assembled project (without explode offsets) as a binary STL in millimetres, Z-up, using the CAD
  * kernel's mesh where `meshFor` has one. When partIds is given, only those parts are included.
  */
-export function exportStl(project: Project, meshFor: MeshFor = () => null, partIds?: string[]): Buffer {
+export function exportStl(project: Project, meshFor: MeshFor = () => null, partIds?: string[], options: StlOptions = {}): Buffer {
     const wanted = partIds ? new Set(partIds) : null;
     const parts = project.parts.filter((p) => !wanted || wanted.has(p.id));
     if (parts.length === 0) {
@@ -57,14 +62,14 @@ export function exportStl(project: Project, meshFor: MeshFor = () => null, partI
     for (const part of parts) {
         const [rx, ry, rz] = part.rotation.map((d) => MathUtils.degToRad(d));
         const rotation = new Euler(rx, ry, rz, 'XYZ');
-        const local = new Matrix4().compose(
+        const local = options.ownFrame ? new Matrix4() : new Matrix4().compose(
             new Vector3(...part.position),
             new Quaternion().setFromEuler(rotation),
             new Vector3(1, 1, 1),
         );
         const { triangles, dispose } = trianglesFor(part, meshFor);
         const { positions, indices, count } = triangles;
-        for (const instance of instanceTransforms(part)) {
+        for (const instance of options.ownFrame ? [new Matrix4()] : instanceTransforms(part)) {
             const matrix = Y_UP_TO_Z_UP.clone().multiply(instance).multiply(local);
             for (let i = 0; i + 2 < count; i += 3) {
                 const ia = indices ? indices[i] : i;

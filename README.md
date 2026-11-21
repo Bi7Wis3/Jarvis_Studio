@@ -46,7 +46,8 @@ Design notes are in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). The order of w
   - STEP, IGES, STL and .sldprt parts (read from the file's own Parasolid data);
   - feature histories exported from another CAD program with the macro in `tools/`, rebuilt as features, with
     assemblies keeping their placements and, where their faces are found again, their mates.
-- **Export:** STL, STEP and a FreeCAD macro.
+- **Export:** STL, STEP and a FreeCAD macro. Export STL takes the part open in the part workspace, in its own
+  coordinates; in the assembly it takes the part selected, or else every part shown.
 - **Toolbars:** each mode (part, sketch, assembly) has its own toolbars, which you can rearrange in Options. Any
   toolbar, or any group from a pulldown such as the sketch relations, can float as a toolbar of its own anywhere on
   the screen, as a row or a column, and comes back where you left it.

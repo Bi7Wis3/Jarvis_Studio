@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
+import { stlExport } from './stlExport';
 import { DEFAULT_PRINT, type PrintSettings } from '@jarvis/core';
 import { InlineInput, tool, typingInField, useDismiss } from './menus';
 import { createProject, deleteProject, openProject, renameProject, saveProjectAs, useStudio } from './state';
@@ -212,6 +213,7 @@ function MainMenu(props: {
     file?: string;
 }) {
     const { onView, onRename, onRun, onOptions, onImport, onFile, file } = props;
+    const stlWhat = useStudio((s) => stlExport(s).what);
     const item = (label: string, onClick: () => void, hint?: string, title?: string) => (
         <button type="button" role="menuitem" onClick={onClick} title={title}>
             <span>{label}</span>
@@ -230,7 +232,10 @@ function MainMenu(props: {
             {item('Copy project…', () => onView('saveAs'), undefined, 'A copy in the studio, opened')}
             <div className="ctx-sep" role="separator" />
             {item('Import…', onImport)}
-            {item('Export STL (printed parts)', () => onRun('Exporting STL', 'export_stl'))}
+            {item('Export STL', () => {
+                const { args, what } = stlExport(useStudio.getState());
+                onRun(`Exporting ${what} as STL`, 'export_stl', args);
+            }, stlWhat, 'The part open, else the part selected, else every part shown')}
             {item('Export STEP', () => onRun('Exporting STEP', 'export_step'))}
             {item('Export history for FreeCAD', () => onRun('Exporting history for FreeCAD', 'export_freecad'))}
             <div className="ctx-sep" role="separator" />

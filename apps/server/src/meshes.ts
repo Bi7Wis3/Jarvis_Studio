@@ -134,10 +134,12 @@ export class MeshService {
         return this.meshes.get(this.key(effectivePart(part, project.parts), project.print ?? DEFAULT_PRINT, context, quality)) ?? null;
     }
 
-    /** Waits until every part of the project has a mesh (or an error) at a quality, for exports and checks. */
-    async ready(project: Project, quality: MeshQuality = this.quality): Promise<void> {
+    /** Waits until the parts of the project (those in `ids`, else all) have a mesh (or an error) at a quality, for
+     * exports and checks. */
+    async ready(project: Project, quality: MeshQuality = this.quality, ids?: readonly string[]): Promise<void> {
         const print = project.print ?? DEFAULT_PRINT;
-        await Promise.all(project.parts.map((part) => this.build(effectivePart(part, project.parts), print,
+        const parts = ids ? project.parts.filter((p) => ids.includes(p.id)) : project.parts;
+        await Promise.all(parts.map((part) => this.build(effectivePart(part, project.parts), print,
             combineContext(part, project.parts), quality).catch(() => undefined)));
     }
 

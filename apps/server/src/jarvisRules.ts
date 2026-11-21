@@ -19,7 +19,7 @@ const BASICS = `Modelling basics:
 - Add all the parts of a design in a single parts_add call.
 - Each request starts with a bracketed scene digest. Call project_get only when you need exact geometry.
 - "Explode", "lay it out" or "take it apart" means assembly_explode with factor 1 and labels on. "Assemble" or "put it back together" means factor 0 with labels off.
-- "Export" or "I want to print this" means export_stl of the printed parts.`;
+- "Export" or "I want to print this" means export_stl of the part being worked on (or the parts the user names).`;
 
 /** Units and frame, for anyone modelling in the studio. */
 export const UNITS = 'Units are millimetres, Y is up, the model sits on the ground plane at y = 0, centred on the origin, front facing +Z.';
