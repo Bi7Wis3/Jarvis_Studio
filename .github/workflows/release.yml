@@ -33,8 +33,20 @@ jobs:
         with:
           name: linux
           path: out/*.deb
+      # The fonts the Windows installer ships for sketch text.
+      - name: Collect the fonts
+        run: |
+          sudo apt-get install -y fonts-dejavu-core fonts-dejavu-extra fonts-liberation2
+          mkdir -p out/fonts
+          cp /usr/share/fonts/truetype/dejavu/*.ttf /usr/share/fonts/truetype/liberation2/*.ttf out/fonts/
+          for p in fonts-dejavu-core fonts-liberation2; do cp "/usr/share/doc/$p/copyright" "out/fonts/$p-LICENSE.txt"; done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: fonts
+          path: out/fonts
 
   windows:
+    needs: linux
     runs-on: windows-2022
     steps:
       - uses: actions/checkout@v4
@@ -43,7 +55,13 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
+      - uses: actions/download-artifact@v4
+        with:
+          name: fonts
+          path: ${{ runner.temp }}/fonts
       - run: node packaging/stage.mjs
+        env:
+          JARVIS_PACKAGE_FONTS: ${{ runner.temp }}/fonts
       - name: Build the installer
         shell: pwsh
         run: |
@@ -80,6 +98,8 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           path: installers
+          # The installers only, not the fonts.
+          pattern: '{linux,windows}'
           merge-multiple: true
       - name: Publish the release
         env:
