@@ -19,11 +19,11 @@
     "replicad": "^1.2.1",
     "replicad-opencascadejs": "^1.2.1",
     "three": "^0.187.0",
+    "tsx": "^4.23.15",
     "zod": "^4.6.7"
   },
   "devDependencies": {
     "@types/node": "^26.6.6",
-    "@types/ws": "^8.18.2",
-    "tsx": "^4.23.15"
+    "@types/ws": "^8.18.2"
   }
 }

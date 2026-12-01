@@ -11,6 +11,7 @@ import {
     COMPATIBLE_PRESET_IDS, compatibleBaseUrl, compatiblePreset, EFFORTS, tidyBaseUrl, validBaseUrl, type AiAuth, type AiProvider,
     type CompatiblePreset, type Effort,
 } from '@jarvis/core/settings';
+import { claudeExecutable } from './claudeCode.js';
 import { sessionSetup } from './agent.js';
 import { compatibleModelList, type Fetcher } from './agentOpenAI.js';
 import { PROJECTS_DIR } from './paths.js';
@@ -87,6 +88,7 @@ export async function claudeModels(config: AiConfig, run: typeof query = query, 
             permissionMode: 'dontAsk',
             cwd: PROJECTS_DIR,
             abortController: abort,
+            ...claudeExecutable(),
         },
     });
     try {

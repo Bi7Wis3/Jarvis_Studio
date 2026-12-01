@@ -1,0 +1,91 @@
+# Builds the Linux and Windows installers, installs and checks each one, and for a version tag publishes them as a
+# GitHub release. "Run workflow" builds and checks without publishing.
+name: Installers
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    # The oldest supported runner, so the package also installs on older distributions.
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: node packaging/stage.mjs
+      - run: packaging/linux/build-deb.sh
+      - name: Install the package and check it
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ./out/*.deb
+          test -x /usr/bin/jarvis-studio
+          node packaging/smoke.mjs /opt/jarvis-studio
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux
+          path: out/*.deb
+
+  windows:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: node packaging/stage.mjs
+      - name: Build the installer
+        shell: pwsh
+        run: |
+          $makensis = "${env:ProgramFiles(x86)}\NSIS\makensis.exe"
+          if (-not (Test-Path $makensis)) { choco install nsis -y --no-progress }
+          $version = node -p "require('./package.json').version"
+          & $makensis /V2 "/DVERSION=$version" "/DSTAGE=$PWD\out\stage" "/DOUTFILE=$PWD\out\JarvisStudio-$version-windows-x64-setup.exe" packaging\windows\installer.nsi
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Install, check and uninstall
+        shell: pwsh
+        run: |
+          $setup = (Get-Item out\*-setup.exe).FullName
+          $dir = "$env:LOCALAPPDATA\Programs\Jarvis Studio"
+          $install = Start-Process $setup -ArgumentList '/S' -Wait -PassThru
+          if ($install.ExitCode -ne 0) { throw "The installer ended with code $($install.ExitCode)" }
+          node packaging\smoke.mjs "$dir\app"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          # _?= keeps the uninstaller in place so that waiting for it means something.
+          Start-Process "$dir\Uninstall.exe" -ArgumentList '/S', "_?=$dir" -Wait
+          if (Test-Path "$dir\app") { throw 'The uninstaller left the app behind' }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: out/*-setup.exe
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [linux, windows]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: installers
+          merge-multiple: true
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          test "$GITHUB_REF_NAME" = "v$(node -p "require('./package.json').version")"
+          (cd installers && sha256sum * > SHA256SUMS.txt)
+          gh release create "$GITHUB_REF_NAME" installers/* --title "Jarvis Studio ${GITHUB_REF_NAME#v}" \
+            --notes-file packaging/RELEASE_NOTES.md --prerelease

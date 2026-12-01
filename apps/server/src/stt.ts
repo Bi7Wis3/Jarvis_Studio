@@ -6,7 +6,7 @@ import {
     type SpeechSettings,
 } from '@jarvis/core/settings';
 import { LocalService } from './localService.js';
-import { ROOT, VENV_PYTHON } from './paths.js';
+import { HOME_DIR, ROOT, VENV_PYTHON } from './paths.js';
 import { libraryEnv, nvidiaLibraryDirs } from './python.js';
 
 const SCRIPT = join(ROOT, 'scripts', 'stt_server.py');
@@ -99,7 +99,7 @@ export interface EarsOptions {
 }
 
 function startServer(runtime: SpeechRuntime, port: number, python: string): ChildProcess {
-    const env = libraryEnv(process.env, nvidiaLibraryDirs(ROOT));
+    const env = libraryEnv(process.env, nvidiaLibraryDirs(HOME_DIR));
     return spawn(python, [SCRIPT, '--port', String(port), '--engine', runtime.engine, '--model', runtime.model, '--device', runtime.device], {
         stdio: ['ignore', 'ignore', 'inherit'],
         env,
@@ -110,7 +110,7 @@ function startServer(runtime: SpeechRuntime, port: number, python: string): Chil
 function runProbe(python: string): Promise<SpeechProbe | null> {
     return new Promise((resolve) => {
         const child = spawn(python, [SCRIPT, '--probe'], {
-            stdio: ['ignore', 'pipe', 'ignore'], env: libraryEnv(process.env, nvidiaLibraryDirs(ROOT)), windowsHide: true,
+            stdio: ['ignore', 'pipe', 'ignore'], env: libraryEnv(process.env, nvidiaLibraryDirs(HOME_DIR)), windowsHide: true,
         });
         let out = '';
         child.stdout?.on('data', (chunk: Buffer) => {
@@ -205,7 +205,7 @@ export class Ears implements Transcriber {
             available: this.available,
             platform: process.platform,
             installed: this.install.engines,
-            gpuLibraries: nvidiaLibraryDirs(ROOT).length > 0,
+            gpuLibraries: nvidiaLibraryDirs(HOME_DIR).length > 0,
             probe: await (this.probed ?? Promise.resolve(null)),
             wanted: this.wanted,
             running: this.available ? await this.health() : null,

@@ -3,6 +3,7 @@
 
 import { query, type SDKMessage, type SDKUserMessage } from '@anthropic-ai/claude-agent-sdk';
 import { compatibleModels, type AiAuth, type AiProvider, type CompatiblePreset, type Effort } from '@jarvis/core/settings';
+import { claudeExecutable } from './claudeCode.js';
 import { sessionSetup } from './agent.js';
 import { compatibleTarget } from './aiModels.js';
 import { compatibleSession, compatibleSetup, type Fetcher } from './agentOpenAI.js';
@@ -70,6 +71,7 @@ export async function testAi(saved: AiConfig, override: AiTestOverride, run: typ
                 persistSession: false,
                 permissionMode: 'dontAsk',
                 maxTurns: 1,
+                ...claudeExecutable(),
                 cwd: PROJECTS_DIR,
                 abortController: abort,
             },

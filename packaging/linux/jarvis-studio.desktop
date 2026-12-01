@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Jarvis Studio
+Comment=Parametric CAD with an AI assistant
+Exec=/usr/bin/jarvis-studio
+Icon=jarvis-studio
+Terminal=false
+Categories=Graphics;Engineering;

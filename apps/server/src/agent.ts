@@ -1,6 +1,7 @@
 import { createSdkMcpServer, query, tool, type SDKMessage, type SDKUserMessage } from '@anthropic-ai/claude-agent-sdk';
 import type { AgentStatus, ImageAttachment } from '@jarvis/core';
 import { compatibleModels, type Effort } from '@jarvis/core/settings';
+import { claudeExecutable } from './claudeCode.js';
 import { compatibleSession, compatibleSetup, type CompatibleSetup } from './agentOpenAI.js';
 import { buildersText, Delegation, isAgentTool } from './delegation.js';
 import { JARVIS_PERSONA as PERSONA } from './jarvisRules.js';
@@ -281,6 +282,7 @@ export class Jarvis {
                 settingSources: [],
                 persistSession: false,
                 includePartialMessages: true,
+                ...claudeExecutable(),
                 cwd: PROJECTS_DIR,
             },
         });

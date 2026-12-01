@@ -3,7 +3,7 @@
 // are found. Glyph outlines are served as the font has them: lines and quadratic or cubic Bezier curves.
 
 import { existsSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { delimiter, join } from 'node:path';
 import * as opentypeModule from 'opentype.js';
 import type { FontGlyphs, FontStyle, GlyphContour, GlyphData, GlyphSegment } from '@jarvis/core/text';
 
@@ -12,7 +12,7 @@ type OpenTypeFont = ReturnType<typeof opentypeModule.parse>;
 const opentype = ((opentypeModule as unknown as { default?: typeof opentypeModule }).default ?? opentypeModule) as typeof opentypeModule;
 
 const FONT_DIRS = (process.env.JARVIS_FONT_DIRS ?? '/usr/share/fonts/truetype/dejavu:/usr/share/fonts/truetype/liberation:/usr/share/fonts/TTF:/usr/share/fonts/dejavu:/usr/share/fonts/liberation')
-    .split(':').filter(Boolean);
+    .split(delimiter).filter(Boolean);
 
 /** Family, style and file name of each font offered. */
 const KNOWN: { family: string; style: FontStyle; file: string }[] = [

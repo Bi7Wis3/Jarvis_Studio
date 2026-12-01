@@ -49,7 +49,7 @@ export function gpuChoice(status: SpeechStatus | null, engine: SpeechEngine): { 
             return { offered: false, why: 'No NVIDIA GPU was found, so Whisper runs on the CPU.' };
         }
         if (!status.gpuLibraries) {
-            return { offered: false, why: 'The NVIDIA libraries are not installed: run "npm run setup:stt -- --gpu" to use the GPU.' };
+            return { offered: false, why: `The NVIDIA libraries are not installed: ${setupHint('--gpu')} to use the GPU.` };
         }
         if (gpu?.failed) {
             return {
@@ -67,6 +67,14 @@ export function gpuChoice(status: SpeechStatus | null, engine: SpeechEngine): { 
         return { offered: false, why: `The GPU failed its test transcription (${gpu.failed}), so Moonshine runs on the CPU.` };
     }
     return { offered: true, why: '' };
+}
+
+/** How to install speech input: the installed app has a menu entry, a source checkout the npm script. */
+function setupHint(option?: '--gpu' | '--moonshine'): string {
+    if (import.meta.env.PROD) {
+        return `run the "Set up voice and speech" entry installed with Jarvis Studio${option === '--gpu' ? ' and answer yes to the GPU question' : ''}`;
+    }
+    return `run "npm run setup:stt${option ? ` -- ${option}` : ''}"`;
 }
 
 function Select<T extends string>(props: { label: string; value: T; options: { value: T; text: string; disabled?: boolean }[]; onChange: (v: T) => void }) {
@@ -88,7 +96,7 @@ function runningText(status: SpeechStatus | null): string {
         return 'The server is not answering.';
     }
     if (!status.available) {
-        return 'No speech recogniser is installed: run "npm run setup:stt -- --moonshine".';
+        return `No speech recogniser is installed: ${setupHint('--moonshine')}.`;
     }
     const r = status.running;
     if (!r) {
@@ -152,8 +160,8 @@ export function SpeechPage({ draft, setDraft }: PageProps) {
                 />
                 {!installed[engine] && (
                     <Note>
-                        {engine === 'moonshine' ? 'Moonshine is not installed: run "npm run setup:stt -- --moonshine".'
-                            : 'Whisper is not installed: run "npm run setup:stt".'} Until then the other engine is used.
+                        {engine === 'moonshine' ? `Moonshine is not installed: ${setupHint('--moonshine')}.`
+                            : `Whisper is not installed: ${setupHint()}.`} Until then the other engine is used.
                     </Note>
                 )}
                 <Select

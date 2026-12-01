@@ -19,6 +19,8 @@ import { createHostTools } from './hostTools.js';
 import { MeshService } from './meshes.js';
 import { registerMcpHttp } from './mcpHttp.js';
 import { guardHost } from './hostGuard.js';
+import { exitWhenIdle } from './idleExit.js';
+import { registerWebApp } from './webApp.js';
 import { EXPORTS_DIR } from './paths.js';
 import { PreviewRejected, runPreview } from './preview.js';
 import { ProjectStore, slug } from './store.js';
@@ -36,6 +38,8 @@ import { jarvisFileTools, registerJarvisFileRoutes } from './jarvisFileRoutes.js
 const PORT = Number(process.env.PORT ?? 4720);
 const MAX_CACHED_CLIPS = 100;
 const CAPTURE_TIMEOUT_MS = 20000;
+// The built web app, served by this server in an installed copy; in development Vite serves it.
+const WEB_DIR = process.env.JARVIS_WEB_DIR || null;
 
 type Socket = { send: (data: string) => void };
 
@@ -498,6 +502,8 @@ app.get('/api/health', async () => ({
     voice: voice.name,
     ears: ears.available,
     browsers: sockets.size,
+    // An installed app serves its own page; the launcher tells it apart from a development server by this.
+    web: WEB_DIR !== null,
 }));
 
 registerMcpHttp(app, tools);
@@ -506,6 +512,15 @@ registerImportRoutes(app, store, kernel, { importedPath: (path) => rememberImpor
 registerMateRoutes(app, store, kernel);
 registerFileRoutes(app, settings);
 registerJarvisFileRoutes(app, store, settings, { stop: () => jarvis.stop() });
+if (WEB_DIR) {
+    registerWebApp(app, WEB_DIR);
+}
+// The installed app has no window of its own to close: it ends some time after the last browser page has gone.
+exitWhenIdle(app, {
+    seconds: Number(process.env.JARVIS_IDLE_EXIT ?? 0),
+    busy: () => sockets.size > 0 || activity.some((a) => a.state === 'running' || a.state === 'queued'),
+    exit: shutdown,
+});
 
 await app.listen({ host: '127.0.0.1', port: PORT });
 console.log(`[server] Jarvis Studio listening on http://127.0.0.1:${PORT} (voice: ${voice.name ?? 'browser'})`);

@@ -4,7 +4,9 @@
 #   --moonshine  Moonshine, the fast English recogniser from Useful Sensors, and its model
 # Run it through npm: npm run setup:stt -- --gpu --moonshine
 $ErrorActionPreference = 'Stop'
-Set-Location (Join-Path $PSScriptRoot '..')
+# An installed app sets JARVIS_HOME: the .venv and the models go there instead of beside the scripts.
+$Root = Split-Path -Parent $PSScriptRoot
+Set-Location $(if ($env:JARVIS_HOME) { $env:JARVIS_HOME } else { $Root })
 $Gpu = $false
 $Moonshine = $false
 foreach ($a in $args) {
@@ -29,7 +31,7 @@ if (-not (Test-Path .venv)) {
 $Py = Join-Path '.venv' 'Scripts\python.exe'
 Invoke-Step $Py @('-m', 'pip', 'install', '-q', 'faster-whisper')
 $env:JARVIS_STT_MODEL = $Model
-Invoke-Step $Py @('scripts\stt_server.py', '--engine', 'whisper', '--download-only')
+Invoke-Step $Py @((Join-Path $Root 'scripts\stt_server.py'), '--engine', 'whisper', '--download-only')
 if ($Gpu) {
     # CTranslate2 (under faster-whisper) loads cuBLAS for CUDA 12 itself; since 4.6.3 it needs no cuDNN. The app adds the
     # library's folder for the speech server. The GPU must be one CTranslate2's wheel has kernels for (4.9: compute
@@ -41,5 +43,5 @@ if ($Moonshine) {
     # Without its declared extras (librosa, numba): they only read audio files, which the app never asks it to do. Its
     # runtime (onnxruntime, tokenizers, huggingface-hub) comes with faster-whisper.
     Invoke-Step $Py @('-m', 'pip', 'install', '-q', '--no-deps', 'useful-moonshine-onnx==20251121')
-    Invoke-Step $Py @('scripts\stt_server.py', '--engine', 'moonshine', '--model', $MoonshineModel, '--download-only')
+    Invoke-Step $Py @((Join-Path $Root 'scripts\stt_server.py'), '--engine', 'moonshine', '--model', $MoonshineModel, '--download-only')
 }

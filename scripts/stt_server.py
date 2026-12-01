@@ -27,7 +27,8 @@ import numpy as np
 os.environ.setdefault('HF_HUB_VERBOSITY', 'error')
 
 ROOT = Path(__file__).resolve().parent.parent
-MODELS_DIR = ROOT / 'voices' / 'stt'
+# An installed app keeps the models in the user's data folder (JARVIS_HOME).
+MODELS_DIR = Path(os.environ.get('JARVIS_HOME') or ROOT) / 'voices' / 'stt'
 MAX_BODY = 50 * 1024 * 1024
 SAMPLE_RATE = 16000
 PROTOCOL = 2

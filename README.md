@@ -13,6 +13,21 @@ builds and changes the model, and you refine it with full CAD tools.
 Design notes are in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). The order of work is in
 [docs/ROADMAP.md](docs/ROADMAP.md).
 
+## Download
+
+Installers for Windows and Linux are on the [releases page](https://github.com/Bi7Wis3/Jarvis_Studio/releases). They
+include Node and the CAD kernel, so nothing else is needed to model.
+
+- **Windows 10 and 11:** run `JarvisStudio-<version>-windows-x64-setup.exe`. It installs for your user account, without
+  administrator rights. It is not code-signed, so if SmartScreen warns, choose **More info**, then **Run anyway**.
+- **Debian, Ubuntu and relatives:** `sudo apt install ./jarvis-studio-<version>-linux-x64.deb`.
+
+The installed app opens in its own browser window (Edge or Chrome and its relatives), or else in your default browser,
+and stops by itself a few minutes after that window is closed. Projects are kept in `%LOCALAPPDATA%\JarvisStudio` or
+`~/.local/share/jarvis-studio`, and stay when you update or uninstall. For Jarvis, install Claude Code and log in (it
+is not part of the installer), or choose another service or a local model in **Options > AI assistant**. For its voice
+and speech input, install Python 3 and run **Set up voice and speech** from the Start menu or applications menu.
+
 ## What it does
 
 - **Sketches:** lines, arcs, circles, slots, splines, text and more, with relations and dimensions. Model edges can be
@@ -67,6 +82,8 @@ Design notes are in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). The order of w
 What each tool has and still lacks is in [docs/FEATURE_OPTIONS.md](docs/FEATURE_OPTIONS.md).
 
 ## Requirements
+
+To run from the source:
 
 - Node 22 and Python 3, on Linux, Windows or macOS.
 - For Jarvis, one of these, chosen in Options > AI assistant:
@@ -147,8 +164,15 @@ The macro's own README, next to it, has the details.
 | `JARVIS_STT_MODEL` | `base.en` | Whisper model `setup:stt` downloads (the one used is set in Options > Speech) |
 | `JARVIS_STT_MOONSHINE_MODEL` | `base` | Moonshine model `setup:stt -- --moonshine` downloads |
 | `JARVIS_PROJECTS_DIR` | `./projects` | Where projects and exports are saved |
+| `JARVIS_CLAUDE_PATH` | found by itself | The Claude Code program to use |
 
 The model and effort can also be set in Options > AI assistant.
+
+## Building the installers
+
+`node packaging/stage.mjs` assembles the app for the system it runs on in `out/stage`, `packaging/linux/build-deb.sh`
+packs it for Linux, and `packaging/windows/installer.nsi` (NSIS) for Windows. Pushing a tag `v<version>`, matching the
+version in `package.json`, makes GitHub build both, install and check each one, and publish the release.
 
 ## Checks
 

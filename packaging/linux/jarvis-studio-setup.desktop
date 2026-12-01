@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Jarvis Studio: set up voice and speech
+Comment=Install the voice and speech recognition (needs Python 3)
+Exec=/usr/bin/jarvis-studio setup
+Icon=jarvis-studio
+Terminal=true
+Categories=Graphics;Engineering;
