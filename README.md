@@ -13,14 +13,34 @@ builds and changes the model, and you refine it with full CAD tools.
 Design notes are in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). The order of work is in
 [docs/ROADMAP.md](docs/ROADMAP.md).
 
-## Download
+## Install
 
-Installers for Windows and Linux are on the [releases page](https://github.com/Bi7Wis3/Jarvis_Studio/releases). They
-include Node and the CAD kernel, so nothing else is needed to model.
+The easiest way is an installer from the [releases page](https://github.com/Bi7Wis3/Jarvis_Studio/releases/latest).
+It includes Node and the CAD kernel, so nothing else is needed to model. To run from the source code instead, see
+[Setup and run from the source](#setup-and-run-from-the-source).
 
-- **Windows 10 and 11:** run `JarvisStudio-<version>-windows-x64-setup.exe`. It installs for your user account, without
-  administrator rights. It is not code-signed, so if SmartScreen warns, choose **More info**, then **Run anyway**.
-- **Debian, Ubuntu and relatives:** `sudo apt install ./jarvis-studio-<version>-linux-x64.deb`.
+### Windows 10 and 11
+
+1. On the releases page, download `JarvisStudio-<version>-windows-x64-setup.exe`.
+2. Run it. It installs for your user account only, so it does not ask for administrator rights. The installer is not
+   code-signed: if SmartScreen warns, choose **More info**, then **Run anyway**.
+3. Start **Jarvis Studio** from the Start menu or the desktop shortcut.
+
+To update, run a newer installer over the old one. To remove it, use **Installed apps** in Windows Settings.
+
+### Debian, Ubuntu and relatives
+
+Download `jarvis-studio-<version>-linux-x64.deb` from the releases page, then:
+
+```bash
+sudo apt install ./jarvis-studio-<version>-linux-x64.deb
+```
+
+Start **Jarvis Studio** from the applications menu.
+
+### After installing
+
+`SHA256SUMS.txt` on the releases page holds the checksums of both installers.
 
 The installed app opens in its own browser window (Edge or Chrome and its relatives), or else in your default browser,
 and stops by itself a few minutes after that window is closed. Projects are kept in `%LOCALAPPDATA%\JarvisStudio` or
@@ -89,9 +109,9 @@ and speech input, install Python 3 and run **Set up voice and speech** from the 
 
 What each tool has and still lacks is in [docs/FEATURE_OPTIONS.md](docs/FEATURE_OPTIONS.md).
 
-## Requirements
+## Requirements to run from the source
 
-To run from the source:
+The installers need none of this.
 
 - Node 22 and Python 3, on Linux, Windows or macOS.
 - For Jarvis, one of these, chosen in Options > AI assistant:
@@ -104,7 +124,7 @@ To run from the source:
   fetches the list of models each service offers, Claude's with their effort levels, and has a Test connection
   button. Part builders need Claude; with other services Jarvis follows its skills on its own.
 
-## Setup and run
+## Setup and run from the source
 
 ```bash
 npm install
