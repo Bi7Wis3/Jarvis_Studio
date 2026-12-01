@@ -22,6 +22,10 @@ from urllib.parse import unquote
 
 import numpy as np
 
+# The models are public, so no Hugging Face token is needed; this hides the hub's "set a HF_TOKEN" notice but keeps
+# real errors. Set before faster_whisper or huggingface_hub is imported, as they read it then.
+os.environ.setdefault('HF_HUB_VERBOSITY', 'error')
+
 ROOT = Path(__file__).resolve().parent.parent
 MODELS_DIR = ROOT / 'voices' / 'stt'
 MAX_BODY = 50 * 1024 * 1024
