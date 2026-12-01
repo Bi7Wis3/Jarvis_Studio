@@ -53,7 +53,7 @@ describe('ProjectStore', () => {
         expect(existsSync(dir)).toBe(true);
     });
 
-    it('starts with the demo project when the directory is empty', () => {
+    it('starts with the starting project when the directory is empty', () => {
         const store = new ProjectStore();
         expect(store.get().name).toBe('Desk Speaker');
         expect(store.get().parts.length).toBeGreaterThan(0);

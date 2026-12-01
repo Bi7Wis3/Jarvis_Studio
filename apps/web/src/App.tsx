@@ -4,6 +4,7 @@ import { Labels } from './Labels';
 import { Activity } from './Activity';
 import { Orb } from './Orb';
 import { Scene } from './Scene';
+import { holdSpeech } from './audio';
 import { MicError, micSupported, startRecording, stopRecording } from './mic';
 import { act, ask, setQuality, stop, useStudio } from './state';
 import type { ViewAction } from '@jarvis/core';
@@ -67,10 +68,12 @@ function MicButton({ onWords }: { onWords: (text: string | null) => void }) {
         if (phase !== 'idle') {
             return;
         }
-        stop();
+        // Quiet while the microphone listens; the request in progress carries on.
+        holdSpeech(true);
         setPhase('listening');
         onWords('');
         startRecording(onWords).catch(() => {
+            holdSpeech(false);
             setPhase('idle');
             onWords(null);
             note('The microphone is not available.');
@@ -88,6 +91,7 @@ function MicButton({ onWords }: { onWords: (text: string | null) => void }) {
             console.error('Could not transcribe recording', e);
             note(e instanceof MicError ? e.message : 'Speech recognition is not answering, so nothing was sent to Jarvis.');
         }
+        holdSpeech(false);
         setPhase('idle');
         onWords(null);
         if (text) {

@@ -267,7 +267,6 @@ export function connect(): void {
 
 export function ask(text: string, images: ImageAttachment[] = []): void {
     unlockAudio();
-    silence();
     send({ type: 'prompt', text, images });
 }
 

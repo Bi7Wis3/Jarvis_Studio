@@ -100,8 +100,8 @@ one CTranslate2 has kernels for: its current wheels need compute capability 5.3 
 `.venv/bin/python scripts/stt_selfcheck.py` (Windows: `.venv\Scripts\python.exe scripts\stt_selfcheck.py`) checks every
 installed engine on every device and prints the timings.
 
-Open http://localhost:4719. Esc stops Jarvis. Without the voice or speech setup the app still works: it falls back to
-the browser's voice and hides the Talk button. ffmpeg is not needed: browsers send raw audio, and the rare one without
+Open http://localhost:4719. A fresh install starts with the skateboard example open. Esc stops Jarvis. Without the
+voice or speech setup the app still works: it falls back to the browser's voice and hides the Talk button. ffmpeg is not needed: browsers send raw audio, and the rare one without
 Web Audio sends a compressed clip that the speech server decodes with PyAV (installed with faster-whisper), or with the
 ffmpeg program when PyAV cannot.
 

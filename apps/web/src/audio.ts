@@ -14,6 +14,7 @@ let analyser: AnalyserNode | null = null;
 let current: AudioBufferSourceNode | null = null;
 let queue: Clip[] = [];
 let playing = false;
+let held = false;
 let generation = 0;
 let listener: Listener = () => undefined;
 
@@ -108,7 +109,7 @@ function playBuffer(ctx: AudioContext, buffer: AudioBuffer): Promise<void> {
 }
 
 async function drain(): Promise<void> {
-    if (playing) {
+    if (playing || held) {
         return;
     }
     playing = true;
@@ -134,6 +135,17 @@ async function drain(): Promise<void> {
     if (mine === generation) {
         playing = false;
         listener({ speaking: false, text: last });
+    }
+}
+
+/** While held (the microphone is listening) speech stops, and what arrives meanwhile is spoken afterwards. */
+export function holdSpeech(on: boolean): void {
+    if (on) {
+        silence();
+    }
+    held = on;
+    if (!on && queue.length > 0) {
+        void drain();
     }
 }
 

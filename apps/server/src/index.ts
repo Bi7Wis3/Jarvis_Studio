@@ -5,6 +5,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { ActivityEntry, ClientMessage, Part, ServerMessage } from '@jarvis/core';
 import { setBodyView, setStepHidden } from '@jarvis/core/visibility';
+import { acknowledgement } from './acknowledge.js';
 import { Jarvis } from './agent.js';
 import { z } from 'zod';
 import { MAX_ASSET_BYTES, readAsset, saveAsset } from './assets.js';
@@ -139,12 +140,39 @@ const info = (): ServerMessage => ({
     quality: jarvis.getQuality(),
 });
 
+// Sentences are synthesised one at a time so they reach the browser in spoken order.
+function say(turn: number, text: string): void {
+    speech = speech.then(async () => {
+        if (jarvis.isCancelled(turn)) {
+            return;
+        }
+        const wav = await voice.synthesize(text);
+        if (jarvis.isCancelled(turn)) {
+            return;
+        }
+        let audio: string | null = null;
+        if (wav) {
+            const id = randomUUID();
+            clips.set(id, wav);
+            if (clips.size > MAX_CACHED_CLIPS) {
+                clips.delete(clips.keys().next().value!);
+            }
+            audio = `/api/audio/${id}`;
+        }
+        for (const socket of sockets) {
+            const muted = socket !== speaker;
+            socket.send(JSON.stringify({ type: 'say', turn, text, audio: muted ? null : audio, muted }));
+        }
+    });
+}
+
 const jarvis = new Jarvis(store, tools, {
     status: (status, detail) => {
         broadcast({ type: 'status', status, detail });
         // A turn that never reported back (session restarted or crashed) is not still running.
-        if (status === 'idle' && activity.some((a) => a.state === 'running')) {
-            activity = activity.map((a) => (a.state === 'running' ? { ...a, state: 'stopped' } : a));
+        const open = (a: ActivityEntry) => a.state === 'running' || a.state === 'queued';
+        if (status === 'idle' && activity.some(open)) {
+            activity = activity.map((a) => (open(a) ? { ...a, state: 'stopped' } : a));
             broadcast({ type: 'activity', entries: activity });
         }
     },
@@ -153,6 +181,10 @@ const jarvis = new Jarvis(store, tools, {
         logActivity(turn, 'stopped');
     },
     finished: (turn, ok) => logActivity(turn, ok ? 'done' : 'failed'),
+    started: (turn) => {
+        activity = activity.map((a) => (a.turn === turn ? { ...a, at: Date.now() } : a));
+        logActivity(turn, 'running');
+    },
     // The activity list says how many part builders work on the request.
     delegating: (turn, builders) => {
         activity = activity.map((a) => (a.turn === turn ? { ...a, builders } : a));
@@ -163,31 +195,7 @@ const jarvis = new Jarvis(store, tools, {
         model = name;
         broadcast(info());
     },
-    // Sentences are synthesised one at a time so they reach the browser in spoken order.
-    sentence: (turn, text) => {
-        speech = speech.then(async () => {
-            if (jarvis.isCancelled(turn)) {
-                return;
-            }
-            const wav = await voice.synthesize(text);
-            if (jarvis.isCancelled(turn)) {
-                return;
-            }
-            let audio: string | null = null;
-            if (wav) {
-                const id = randomUUID();
-                clips.set(id, wav);
-                if (clips.size > MAX_CACHED_CLIPS) {
-                    clips.delete(clips.keys().next().value!);
-                }
-                audio = `/api/audio/${id}`;
-            }
-            for (const socket of sockets) {
-                const muted = socket !== speaker;
-                socket.send(JSON.stringify({ type: 'say', turn, text, audio: muted ? null : audio, muted }));
-            }
-        });
-    },
+    sentence: say,
 }, () => settings.ai());
 model = jarvis.getModel();
 
@@ -262,8 +270,10 @@ app.get('/ws', { websocket: true }, (socket) => {
                 // Keep attached pictures as assets, so Jarvis can put them on parts as decals.
                 const ids = images.map((i) => saveAsset(Buffer.from(i.data, 'base64'), i.mimeType));
                 const note = ids.length ? `\n(Attached pictures are stored as assets: ${ids.join(', ')}.)` : '';
+                const queued = activity.some((a) => a.state === 'running' || a.state === 'queued');
                 const turn = jarvis.prompt(text + note, images);
-                logActivity(turn, 'running', { text, images: images.length, at: Date.now() });
+                logActivity(turn, queued ? 'queued' : 'running', { text, images: images.length, at: Date.now() });
+                say(turn, acknowledgement(turn, images.length, queued));
             }
         } else if (message.type === 'quality' && (message.quality === 'fast' || message.quality === 'best')) {
             jarvis.setQuality(message.quality);

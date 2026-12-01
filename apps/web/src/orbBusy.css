@@ -1,0 +1,101 @@
+/* The Jarvis logo while a request runs (Orb.tsx): ripples leave a beating heart; sparks orbit it while thinking, and
+   a reactor ring of blades turns while a tool works. Loaded after kernelActivity.css; stays inside the CAD rings. */
+
+.orb .busy-ripples,
+.orb .busy-reactor,
+.orb .busy-sparks,
+.orb .busy-heart {
+    opacity: 0;
+    transition: opacity 0.4s ease;
+}
+
+.orb.busy .busy-ripples,
+.orb.busy .busy-heart,
+.orb.busy-thinking .busy-sparks,
+.orb.busy-working .busy-reactor {
+    opacity: 1;
+}
+
+.orb .busy-ripples circle {
+    stroke-width: 1.5;
+    opacity: 0;
+}
+
+.orb.busy .busy-ripples circle {
+    animation: orb-ripple 2.1s ease-out infinite;
+}
+
+.orb .busy-heart {
+    fill: var(--accent-2);
+    stroke: none;
+    filter: drop-shadow(0 0 8px var(--accent-2));
+}
+
+.orb.busy .busy-heart {
+    animation: orb-beat 1.4s ease-in-out infinite;
+}
+
+.orb.busy .core {
+    animation: orb-glow 1.4s ease-in-out infinite;
+}
+
+.orb .busy-sparks circle {
+    fill: var(--text);
+    stroke: none;
+    filter: drop-shadow(0 0 5px var(--accent));
+}
+
+.orb.busy-thinking .busy-sparks circle {
+    animation: spin 1.3s cubic-bezier(0.5, 0.15, 0.5, 0.85) infinite;
+}
+
+.orb .busy-reactor circle {
+    stroke: var(--accent-2);
+    stroke-width: 11;
+    opacity: 0.75;
+    filter: drop-shadow(0 0 6px var(--accent-2));
+}
+
+.orb.busy-working .busy-reactor circle {
+    animation: spin 3.2s linear infinite;
+}
+
+@keyframes orb-ripple {
+    from {
+        transform: scale(0.2);
+        opacity: 0.9;
+    }
+
+    to {
+        transform: scale(1.5);
+        opacity: 0;
+    }
+}
+
+@keyframes orb-beat {
+    50% {
+        transform: scale(1.55);
+    }
+}
+
+@keyframes orb-glow {
+    50% {
+        opacity: 0.75;
+    }
+}
+
+/* The name makes way for the graphics */
+.orb .name {
+    transition: opacity 0.4s ease;
+}
+
+.orb.busy .name {
+    opacity: 0;
+}
+
+/* Reduced motion: the shapes still tell busy from idle, without moving */
+@media (prefers-reduced-motion: reduce) {
+    .orb.busy circle {
+        animation: none;
+    }
+}

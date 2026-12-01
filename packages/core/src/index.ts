@@ -1126,7 +1126,7 @@ export interface ActivityEntry {
     text: string;
     images: number;
     at: number;
-    state: 'running' | 'done' | 'stopped' | 'failed';
+    state: 'queued' | 'running' | 'done' | 'stopped' | 'failed';
     /** Part builders (subagents) Jarvis has at work on this request. */
     builders?: number;
 }

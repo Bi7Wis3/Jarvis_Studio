@@ -4,10 +4,10 @@ import { cadChip, cadChipText, useCadDisplay } from './kernelActivity';
 import './kernelActivity.css';
 import { draftPrompt, useStudio } from './state';
 
-const STATE_ICONS = { running: '◌', done: '✓', stopped: '■', failed: '✕' } as const;
+const STATE_ICONS = { queued: '…', running: '◌', done: '✓', stopped: '■', failed: '✕' } as const;
 
 /** How long a finished command stays listed before it fades away; failures stay longer so they are noticed. */
-const LINGER_MS: Record<ActivityEntry['state'], number> = { running: Infinity, done: 3000, stopped: 3000, failed: 20000 };
+const LINGER_MS: Record<ActivityEntry['state'], number> = { queued: Infinity, running: Infinity, done: 3000, stopped: 3000, failed: 20000 };
 const FADE_MS = 600;
 
 /** Commands still worth showing, with the ones about to go marked as leaving. Rechecks itself while any are pending. */
@@ -19,14 +19,14 @@ function useVisibleEntries(entries: ActivityEntry[]): { entry: ActivityEntry; le
         const seen = since.current.get(entry.turn);
         if (!seen || seen.state !== entry.state) {
             // Entries already finished when this tab loaded count as long gone.
-            since.current.set(entry.turn, { state: entry.state, at: seen || entry.state === 'running' ? Date.now() : 0 });
+            since.current.set(entry.turn, { state: entry.state, at: seen || entry.state === 'running' || entry.state === 'queued' ? Date.now() : 0 });
         }
     }
     const visible = entries
         .map((entry) => ({ entry, age: now - since.current.get(entry.turn)!.at }))
         .filter(({ entry, age }) => age < LINGER_MS[entry.state] + FADE_MS)
         .map(({ entry, age }) => ({ entry, leaving: age >= LINGER_MS[entry.state] }));
-    const pending = visible.some(({ entry }) => entry.state !== 'running');
+    const pending = visible.some(({ entry }) => entry.state !== 'running' && entry.state !== 'queued');
     useEffect(() => {
         if (!pending) {
             return;

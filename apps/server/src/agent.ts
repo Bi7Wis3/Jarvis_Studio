@@ -15,6 +15,8 @@ export interface JarvisEvents {
     sentence: (turn: number, text: string) => void;
     interrupted: (turn: number) => void;
     finished: (turn: number, ok: boolean) => void;
+    /** A request that waited for the one before it is being worked on now. */
+    started?: (turn: number) => void;
     model: (model: string) => void;
     error: (message: string) => void;
     /** How many part builders (subagents) work on the turn now; 0 when the last is done. */
@@ -107,6 +109,8 @@ export class Jarvis {
     private inbox = new Inbox();
     private nextTurn = 1;
     private pending: number[] = [];
+    /** Requests not yet given to the session: each waits until the one before it is finished. */
+    private waiting: { turn: number; text: string; images: ImageAttachment[] }[] = [];
     private cancelled = new Set<number>();
     private buffer = '';
     private quality: Quality = process.env.JARVIS_QUALITY === 'best' ? 'best' : 'fast';
@@ -174,6 +178,7 @@ export class Jarvis {
         const session = this.session;
         this.session = null;
         this.pending = [];
+        this.waiting = [];
         session?.close();
     }
 
@@ -181,10 +186,12 @@ export class Jarvis {
         return this.cancelled.has(turn);
     }
 
-    /** Sends a request to Jarvis and returns its turn number. */
+    /**
+     * Sends a request to Jarvis and returns its turn number. While another request is in progress it waits its turn;
+     * only stop() drops requests.
+     */
     prompt(text: string, images: ImageAttachment[] = []): number {
-        this.stop();
-        if (this.stale) {
+        if (this.stale && this.pending.length === 0) {
             this.restart();
         }
         const turn = this.nextTurn++;
@@ -200,14 +207,28 @@ export class Jarvis {
             }
             this.start(setup);
         }
+        const busy = this.pending.length > 0;
         this.pending.push(turn);
-        const note = images.length ? `\n(The user attached ${images.length} picture(s) above: use them as the reference.)` : '';
-        this.inbox.push(`[${sceneDigest(this.store.get())}]\n${text}${note}`, images);
-        this.events.status('thinking');
+        this.waiting.push({ turn, text, images });
+        if (!busy) {
+            this.sendNext();
+            this.events.status('thinking');
+        }
         return turn;
     }
 
-    /** Cancels the turn in progress, if any. */
+    /** Gives the session the request now first in line, if it has not had it yet, with the scene as it is by then. */
+    private sendNext(): boolean {
+        if (this.waiting.length === 0 || this.waiting[0].turn !== this.pending[0]) {
+            return false;
+        }
+        const { text, images } = this.waiting.shift()!;
+        const note = images.length ? `\n(The user attached ${images.length} picture(s) above: use them as the reference.)` : '';
+        this.inbox.push(`[${sceneDigest(this.store.get())}]\n${text}${note}`, images);
+        return true;
+    }
+
+    /** Cancels the turn in progress and those waiting behind it, if any. */
     stop(): void {
         if (this.pending.length === 0) {
             return;
@@ -216,6 +237,9 @@ export class Jarvis {
             this.cancelled.add(turn);
             this.events.interrupted(turn);
         }
+        // Waiting requests never reach the session; the one in progress stays until the session reports its end.
+        this.pending = this.pending.filter((turn) => !this.waiting.some((w) => w.turn === turn));
+        this.waiting = [];
         this.buffer = '';
         this.session?.interrupt().catch(() => undefined);
         this.events.status('idle');
@@ -287,7 +311,10 @@ export class Jarvis {
                     if (turn !== undefined && !this.cancelled.has(turn)) {
                         this.events.finished(turn, message.subtype === 'success');
                     }
-                    if (this.pending.length === 0) {
+                    if (this.sendNext()) {
+                        this.events.started?.(this.pending[0]);
+                        this.events.status('thinking');
+                    } else if (this.pending.length === 0) {
                         this.events.status('idle');
                     }
                 }
@@ -298,6 +325,7 @@ export class Jarvis {
         if (this.session === session) {
             this.session = null;
             this.pending = [];
+            this.waiting = [];
             this.events.status('idle');
         }
     }
