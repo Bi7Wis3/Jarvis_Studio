@@ -5,7 +5,7 @@ import { fitProjectFolders, repairProjectFolders } from '@jarvis/core/folders';
 import { fitComponentFolders, repairComponentFolders } from '@jarvis/core/componentFolders';
 import { fitAssembly, repairAssembly } from '@jarvis/core/mates';
 import { PROJECTS_DIR } from './paths.js';
-import { demoProject } from './seed.js';
+import { starterProject } from './seed.js';
 
 type Listener = (project: Project) => void;
 
@@ -31,7 +31,7 @@ export class ProjectStore {
             return;
         }
         mkdirSync(PROJECTS_DIR, { recursive: true });
-        this.project = this.loadLast() ?? demoProject();
+        this.project = this.loadLast() ?? this.starter();
         this.save();
     }
 
@@ -240,6 +240,12 @@ export class ProjectStore {
         }
         const file = join(PROJECTS_DIR, `${readFileSync(marker, 'utf8').trim()}.json`);
         return existsSync(file) ? this.read(file) : null;
+    }
+
+    /** The starting project, numbered if a saved one has its name. */
+    private starter(): Project {
+        const project = starterProject();
+        return { ...project, name: this.freeName(project.name) };
     }
 
     /** The name, or the name with the first free number after it: no saved project is overwritten. */
