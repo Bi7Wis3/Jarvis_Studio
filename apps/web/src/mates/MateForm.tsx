@@ -9,7 +9,7 @@ import { Icon } from '../icons';
 import { valueText } from '../numberText';
 import { clearPreview, runTool, setPreview, useStudio } from '../state';
 import type { Result, ToolDef } from '../toolDefs';
-import { applyCall, formPlan, previewPlan } from './mateForm';
+import { applyCall, formPlan, previewPlan } from './matePlan';
 import { itemLabels, itemsOfMate, resetMateForm, useMateForm, type MateBox } from './mateState';
 import './mates.css';
 

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Feature, FeatureFolder, Sketch } from '@jarvis/core';
-import { buildFeatureTree, gapCount, markerGap, treeGuides } from './featureTree';
+import { buildFeatureTree, gapCount, markerGap, treeGuides } from './featureTreeModel';
 import {
     barFolders, dragIds, dropPlace, folderKey, folderRows, isDragged, rangeKeys, rowIndex, rowSteps, siblingRun, treeLines,
     type FolderRow, type TreeLine,

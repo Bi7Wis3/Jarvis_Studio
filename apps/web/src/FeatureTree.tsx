@@ -25,7 +25,7 @@ import { loadSolver, solverReady } from './solver';
 import { definitionMark, updateRecent, type RecentSteps } from './sketchState';
 import {
     buildFeatureTree, filterKeys, gapCount, isRolled, markerGap, nodeSketch, treeGuides, type TreeNode,
-} from './featureTree';
+} from './featureTreeModel';
 import type { TreePlace } from '@jarvis/core/folders';
 import {
     barFolders, dragIds, dropPlace, folderChain, folderKey, folderRows, isDragged, rangeKeys, rowIndex, rowsIn, rowSteps, siblingRun,
