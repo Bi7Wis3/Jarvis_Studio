@@ -267,8 +267,8 @@ describe('right-click menu on a part in the assembly', () => {
         const list = recorder<PartListActions>();
         const items = viewMenu(face('plane'), ctx, actions, list.actions);
         expect(labels(items)).toEqual([
-            'Lay flat on this face', '—', '[Bracket]', 'Edit part', 'Edit in place', 'Sketch on this face', 'Insert instance', 'Pattern this part', '—',
-            'Move', 'Rotate', 'Mirror copy', 'Material', 'Add picture', '—',
+            '[Bracket]', 'Edit part', 'Edit in place', 'Sketch on this face', 'Insert instance', 'Pattern this part', '—',
+            'Move', 'Rotate', 'Lay flat on this face', 'Mirror copy', 'Material', 'Add picture', '—',
             'Rename', 'Duplicate as new part', 'Hide', 'Zoom to part', '—', 'Delete with all instances',
         ]);
         entry(items, 'Sketch on this face').onSelect();
@@ -282,7 +282,7 @@ describe('right-click menu on a part in the assembly', () => {
         ]);
         expect(list.calls).toEqual([['rename', [part]]]);
         // The list's own menu: the same, without the face.
-        expect(labels(componentMenu(part, ctx, actions, list.actions))).toEqual(labels(items).filter((l) => l !== 'Sketch on this face').slice(2));
+        expect(labels(componentMenu(part, ctx, actions, list.actions))).toEqual(labels(items).filter((l) => l !== 'Sketch on this face' && l !== 'Lay flat on this face'));
         expect(labels(viewMenu(face('cylinder'), ctx, actions, list.actions))).not.toContain('Lay flat on this face');
     });
 

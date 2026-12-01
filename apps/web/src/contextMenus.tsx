@@ -41,8 +41,10 @@ export type EdgeGeom = 'line' | 'circle' | 'curve';
  * them (SolidWorks: right-click a selected edge to fillet all the selected edges).
  */
 export type ViewTarget =
-    | { kind: 'face'; partId: string; picks: PickedEntity[]; geom: FaceGeom; spot: FaceSpot; worldNormal: P3 | null }
-    | { kind: 'edge'; partId: string; picks: PickedEntity[]; geom: EdgeGeom; full: boolean; spot: FaceSpot | null }
+    | { kind: 'face'; partId: string; picks: PickedEntity[]; geom: FaceGeom; spot: FaceSpot; worldNormal: P3 | null;
+        /** Assembly: picks this face for Mate when it is not picked yet; the pattern copy clicked (0: the part itself). */
+        choose?: () => void; copy?: number }
+    | { kind: 'edge'; partId: string; picks: PickedEntity[]; geom: EdgeGeom; full: boolean; spot: FaceSpot | null; choose?: () => void }
     /** A sketch step drawn in the view. */
     | { kind: 'sketch'; partId: string; featureId: string }
     /** A reference plane, axis or point step drawn in the view. */
@@ -381,7 +383,8 @@ export function emptyMenu(c: MenuContext, a: MenuActions): MenuEntry[] {
  * A part of the assembly, the same in the view and in the components list. `face`: where it was clicked in the
  * view (adds a sketch on that face).
  */
-export function componentMenu(part: Part, c: MenuContext, a: MenuActions, list: PartListActions, face: FaceSpot | null = null): MenuEntry[] {
+export function componentMenu(part: Part, c: MenuContext, a: MenuActions, list: PartListActions, face: FaceSpot | null = null,
+    view: { choose?: () => void; flat?: FaceSpot } = {}): MenuEntry[] {
     const instance = !!part.instanceOf;
     const source = instance ? c.parts.find((p) => p.id === part.instanceOf) ?? part : part;
     const instances = c.parts.filter((p) => p.instanceOf === part.id).length;
@@ -404,7 +407,8 @@ export function componentMenu(part: Part, c: MenuContext, a: MenuActions, list: 
         toolEntry(a, 'move', select),
         toolEntry(a, 'rotate', select),
         // Fix or Float, Mate, View mates (mates/MatesTree.tsx).
-        ...(c.workspace === 'assembly' ? componentMateMenu(part) : []),
+        ...(c.workspace === 'assembly' ? componentMateMenu(part, view.choose) : []),
+        view.flat && { label: 'Lay flat on this face', onSelect: () => a.layFlat(part.id, view.flat!.point, view.flat!.normal) },
         toolEntry(a, 'mirror-copy', select),
         toolEntry(a, 'material', select),
         toolEntry(a, 'picture', select),
@@ -434,12 +438,10 @@ export function viewMenu(t: ViewTarget, c: MenuContext, a: MenuActions, list: Pa
             return emptyMenu(c, a);
         }
         const face = t.kind === 'face' ? t.spot : t.kind === 'edge' ? t.spot : null;
-        const items = componentMenu(part, c, a, list, face);
-        if (t.kind === 'face' && t.geom === 'plane') {
-            const { point, normal } = t.spot;
-            return [{ label: 'Lay flat on this face', onSelect: () => a.layFlat(part.id, point, normal) }, 'separator', ...items];
-        }
-        return items;
+        // Not on a pattern's copy: the placement belongs to the part itself.
+        const flat = t.kind === 'face' && t.geom === 'plane' && !t.copy ? t.spot : undefined;
+        const choose = t.kind === 'face' || t.kind === 'edge' ? t.choose : undefined;
+        return componentMenu(part, c, a, list, face, { choose, flat });
     }
     // Only the part being edited takes picks; anything else is treated as empty space.
     if (t.kind !== 'empty' && t.partId !== c.part?.id) {

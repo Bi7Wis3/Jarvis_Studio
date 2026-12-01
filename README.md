@@ -45,14 +45,22 @@ and speech input, install Python 3 and run **Set up voice and speech** from the 
 - **Reference geometry:** planes (offset, at an angle, through points, or square to a curve at a point of it), axes
   and points, including points on a helix or spaced along it.
 - **Feature tree:** sketches sit under the features that use them, folders group steps, the Solid Bodies folder
-  lists the bodies, and steps can be hidden, suppressed, rolled back and reordered.
+  lists the bodies, and steps can be hidden, suppressed, rolled back and reordered. Every step opens in a form.
+- **What Jarvis builds is yours to edit:** plates, panels and stencils come as a base sketch with an extrude, one
+  named sketch per feature, cuts, patterns for repeated holes and pads, and fillet and chamfer steps. A sketch Jarvis
+  wrote opens fully defined, with relations and dimensions from the origin. Code is kept for forms that sketches and
+  features cannot make; such a body still opens in a form with its named dimensions and the code itself.
 - **Tool forms:** open in the left panel in place of the tree, with see-through previews over the model.
 - **Assemblies:** several parts in one project, joined by mates (coincident, parallel, perpendicular, tangent,
   concentric, lock, distance and angle) between faces, edges, points, planes and axes. The assembly tree shows each
   part as fixed or how free it still is, keeps the mates in their own folder, and lets you reorder parts by dragging
   and group them in folders. Click a face or edge on one part, then one on another, and choose Mate, or pick both
-  with the Mate form open: the parts slide into place as you pick. A click on a flat face also offers Lay flat, which
-  stands the part on that face on the ground. Parts move within the freedom their mates leave. Hidden parts are left
+  with the Mate form open: the parts slide into place as you pick. The right-click menu of a face has Mate
+  and, on a flat face, Lay flat, which stands the part on that face on the ground. Parts move within the freedom their mates leave, and dragging one moves or
+  rotates it (Shift + drag and Ctrl + drag,
+  or the keys you choose in Options). A part its mates hold fully still moves when you ask: Move, Rotate and a
+  key drag suppress the mates that hold it, say which, and take the parts mated to it along. A mate folder
+  suppresses or unsuppresses all its mates at once. Hidden parts are left
   unbuilt until you show them again, so a project opens on the parts you can see.
 - **Project files:** File > Save and Save As write a `.jarvis` file wherever you like, holding the design with every
   imported file and picture it uses and a preview picture; File > Open brings one back as a project. The format is in

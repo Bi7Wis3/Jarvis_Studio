@@ -2,7 +2,8 @@
 // Lighting and AI assistant pages have modules of their own (optionsLighting.tsx, optionsAi.tsx).
 
 import { useEffect, useState, type ReactNode } from 'react';
-import { shownStyle, type DisplayStyle, type StudioSettings, type StudioSettingsView } from '@jarvis/core/settings';
+import { COMPONENT_DRAGS, shownStyle, type ComponentDragBinding, type DisplayStyle, type StudioSettings,
+    type StudioSettingsView } from '@jarvis/core/settings';
 import { DISPLAY_STYLES } from './displayStyle';
 import { changeDefault, defaultsOf, DEFAULTS_TOOLS, shownDefaults } from './optionsDefaults';
 import type { Draft, PageId } from './optionsDraft';
@@ -128,6 +129,13 @@ export function withCategory<K extends keyof StudioSettings>(draft: Draft, key: 
     return { ...draft, settings: { ...draft.settings, [key]: value } };
 }
 
+const KEY_NAMES: Record<string, string> = { ctrl: 'Ctrl', shift: 'Shift', alt: 'Alt', left: 'left drag', right: 'right drag' };
+
+const DRAG_CHOICES: [ComponentDragBinding, string][] = COMPONENT_DRAGS.map((binding) => {
+    const text = binding === 'off' ? 'Off' : binding.split('+').map((k) => KEY_NAMES[k]).join(' + ');
+    return [binding, text.charAt(0).toUpperCase() + text.slice(1)];
+});
+
 // ---- General and sketch ------------------------------------------------------------------------------------------
 
 export function GeneralPage({ draft, setDraft }: PageProps) {
@@ -143,13 +151,29 @@ export function GeneralPage({ draft, setDraft }: PageProps) {
             </Section>
             <Section title="Assemblies">
                 <Check
-                    label="Move components by dragging"
+                    label="Also move with a plain left drag and rotate with a plain right drag"
                     value={general.moveComponentsByDragging !== false}
                     onChange={(moveComponentsByDragging) => setDraft(withCategory(draft, 'general', { ...general, moveComponentsByDragging }))}
                 />
+                <Choice
+                    label="Move a component"
+                    value={general.moveDrag ?? 'shift+left'}
+                    options={DRAG_CHOICES}
+                    // One drag cannot do both: the other one is switched off.
+                    onChange={(moveDrag) => setDraft(withCategory(draft, 'general', { ...general, moveDrag,
+                        rotateDrag: (general.rotateDrag ?? 'ctrl+left') === moveDrag ? 'off' : general.rotateDrag ?? 'ctrl+left' }))}
+                />
+                <Choice
+                    label="Rotate a component"
+                    value={general.rotateDrag ?? 'ctrl+left'}
+                    options={DRAG_CHOICES}
+                    onChange={(rotateDrag) => setDraft(withCategory(draft, 'general', { ...general, rotateDrag,
+                        moveDrag: (general.moveDrag ?? 'shift+left') === rotateDrag ? 'off' : general.moveDrag ?? 'shift+left' }))}
+                />
                 <Note>
-                    A component dragged in the view moves within the freedom its mates leave. Off: a drag on a component turns the view,
-                    and only Move and Rotate move components.
+                    Drag a component in the view to move or rotate it within the freedom its mates leave; fixed and fully mated
+                    components stay put. The two drags with keys work whether the box is ticked or not. Anywhere else the mouse
+                    works the view as usual. Some systems keep Alt + drag for moving windows.
                 </Note>
             </Section>
             <Section title="Saving">

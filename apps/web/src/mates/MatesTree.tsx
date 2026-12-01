@@ -254,6 +254,20 @@ function dropProps(folder: string | null, over: string | null, setOver: (key: st
     };
 }
 
+/** Suppress and Unsuppress for every mate of a folder at once (one change, so one undo). */
+export function folderSuppressEntries(held: readonly Mate[]): MenuEntry[] {
+    const set = (suppressed: boolean) => {
+        const updates = held.filter((m) => !!m.suppressed !== suppressed).map((m) => ({ id: m.id, suppressed }));
+        void tool('mates_update', { updates });
+    };
+    const on = held.some((m) => !m.suppressed);
+    const off = held.some((m) => m.suppressed);
+    return [
+        ...(on || !off ? [{ label: 'Suppress folder', title: 'Suppresses every mate in the folder', disabled: !on, onSelect: () => set(true) }] : []),
+        ...(off ? [{ label: 'Unsuppress folder', title: 'Brings back every mate in the folder', onSelect: () => set(false) }] : []),
+    ];
+}
+
 /** The Mates folder at the bottom of the tree: user folders first, then the mates in no folder. */
 export function MatesFolder() {
     const parts = useStudio((s) => s.history?.parts) ?? [];
@@ -319,13 +333,14 @@ export function MatesFolderView({ parts, assembly, analysis }: { parts: readonly
                     <li key={f.id} className="mt-folder-group">
                         <ul>
                             <li
-                                className={`br-row component nested mt-folder ${fdrop.className}`}
+                                className={`br-row component nested mt-folder ${fdrop.className} ${held.length && held.every((m) => m.suppressed) ? 'mt-suppressed' : ''}`}
                                 onClick={() => toggleFolder(f.id)}
                                 onDragOver={fdrop.onDragOver}
                                 onDragLeave={fdrop.onDragLeave}
                                 onDrop={fdrop.onDrop}
                                 onContextMenu={(e) => setMenu(menuAt(e, [
                                     { header: f.name },
+                                    ...folderSuppressEntries(held),
                                     { label: 'Rename', onSelect: () => setRenaming(f.id) },
                                     { label: 'Delete folder', icon: 'delete', title: 'The mates stay in the Mates folder', onSelect: () => void tool('mate_folders', { action: 'remove', ids: [f.id] }) },
                                 ]))}
@@ -356,22 +371,23 @@ export function MatesFolderView({ parts, assembly, analysis }: { parts: readonly
 }
 
 /** A component's mate commands, for its menus in the tree and the view: Fix or Float, Mate, View mates. */
-export function componentMateEntries(part: Part, fixed: boolean, mated: boolean, view: () => void): MenuEntry[] {
+export function componentMateEntries(part: Part, fixed: boolean, mated: boolean, view: () => void,
+    choose?: () => void): MenuEntry[] {
     return [
         { label: fixed ? 'Float' : 'Fix', title: fixed ? 'Let it move as its mates allow' : 'Fix it in place: it does not move',
             onSelect: () => void tool('components_fix', { ids: [part.id], fixed: !fixed }) },
-        { label: 'Mate', icon: 'mate', onSelect: openMateForm },
+        { label: 'Mate', icon: 'mate', onSelect: () => { choose?.(); openMateForm(); } },
         ...(mated ? [{ label: 'View mates', icon: 'mates', onSelect: view }] : []),
     ];
 }
 
 /** A component's mate commands as its right-click menus show them (contextMenus.tsx). */
-export function componentMateMenu(part: Part): MenuEntry[] {
+export function componentMateMenu(part: Part, choose?: () => void): MenuEntry[] {
     const history = useStudio.getState().history;
     if (!history) {
         return [];
     }
     const mates = matesOf(history.assembly, part.id);
     return componentMateEntries(part, fixedParts(history.parts, history.assembly).has(part.id), mates.length > 0,
-        () => useMateSelection.setState({ selected: mates.map((m) => m.id) }));
+        () => useMateSelection.setState({ selected: mates.map((m) => m.id) }), choose);
 }

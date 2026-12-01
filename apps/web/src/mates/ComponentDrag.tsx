@@ -1,36 +1,44 @@
-// Dragging a component in the assembly (SolidWorks: drag a component in the graphics area, with System Options >
-// Assemblies > Move components by dragging on): it moves within the freedom its mates leave, the solver running on
-// every frame, and the floating components mated to it follow. A fixed or fully defined component does not move, so a
-// drag on it turns the view as before. On release the new placements are saved as one change (one undo); Esc puts
+// Dragging a component in the assembly: with the keys set in Options held (Shift + left moves, Ctrl + left turns), or,
+// with Move components by dragging on (SolidWorks), a plain left or right drag. It moves within the freedom its mates
+// leave, the solver running on every frame, and the floating components mated to it follow. A fixed or fully defined component does not move, so a drag on it works the view as before. On release the new placements are saved as one change (one undo); Esc puts
 // everything back where it was. The drag itself is dragSession.ts.
 
 import { useEffect, useRef } from 'react';
 import { useThree } from '@react-three/fiber';
-import { Raycaster, Vector2, type Object3D } from 'three';
+import { Box3, MathUtils, Mesh, Quaternion, Raycaster, Vector2, Vector3, type Object3D } from 'three';
 import type { Vec3 } from '@jarvis/core';
 import type { CameraControlsImpl } from '@react-three/drei';
-import { movesComponentsByDragging } from '../options';
+import { componentDragBindings, movesComponentsByDragging } from '../options';
 import { usePropertyManager } from '../PropertyManager';
 import { runTool, useStudio } from '../state';
 import { useSketcher } from '../sketcher';
+import { showError } from '../menus';
+import { cancelRightPress } from '../viewMenu';
 import { rayFromCamera } from '../viewProjection';
+import { dragAsked } from './dragKeys';
 import { DragSession } from './dragSession';
 
 /** A press that moves less than this (pixels) is a click. */
 const SLOP_PX = 4;
+/** How far a component turns for each pixel of a rotating drag. */
+const DEG_PER_PX = 0.5;
 
 interface Drag {
     session: DragSession;
     pointerId: number;
     at: [number, number];
     moving: boolean;
+    kind: 'move' | 'rotate';
+    button: number;
+    /** The middle of the dragged body (part frame), which it turns about. */
+    centre: Vec3;
     controlsWere: boolean | null;
 }
 
-/** Whether a drag may start now: allowed in Options, the assembly, plainly selecting, nothing else in hand, not exploded. */
+/** Whether a drag may start now: the assembly, plainly selecting, nothing else in hand, not exploded. */
 function canDrag(): boolean {
     const s = useStudio.getState();
-    return movesComponentsByDragging() && s.workspace === 'assembly' && s.mode === 'select' && !s.placingDecal && !usePropertyManager.getState().open
+    return s.workspace === 'assembly' && s.mode === 'select' && !s.placingDecal && !usePropertyManager.getState().open
         && !useSketcher.getState().active && (s.history?.view.explode ?? 0) === 0;
 }
 
@@ -72,7 +80,17 @@ export function ComponentDrag() {
             if (!drag || !pending) {
                 return;
             }
-            drag.session.pull(rayAt(pending.x, pending.y));
+            if (drag.kind === 'move') {
+                drag.session.pull(rayAt(pending.x, pending.y));
+            } else {
+                // About the screen's upright and level axes: the near side follows the pointer.
+                const view = latest.current.camera.quaternion;
+                const about = (axis: Vector3, px: number) =>
+                    new Quaternion().setFromAxisAngle(axis.applyQuaternion(view), MathUtils.degToRad(px * DEG_PER_PX));
+                const by = about(new Vector3(0, 1, 0), pending.x - drag.at[0])
+                    .multiply(about(new Vector3(1, 0, 0), pending.y - drag.at[1]));
+                drag.session.turn(by, drag.centre);
+            }
             pending = null;
             const project = useStudio.getState().project;
             if (project) {
@@ -92,25 +110,36 @@ export function ComponentDrag() {
             if (canvas.hasPointerCapture?.(drag.pointerId)) {
                 canvas.releasePointerCapture(drag.pointerId);
             }
-            const { moving, session } = drag;
+            const { moving, session, button } = drag;
             drag = null;
             canvas.style.cursor = '';
             if (!moving) {
                 return;
             }
-            swallowClick = true;
+            // Only the left button ends in a click.
+            swallowClick = button === 0;
             const updates = session.updates();
             const { project, history } = useStudio.getState();
             if (commit && updates) {
                 // One call: one undo step puts back everything the drag moved.
-                void runTool('parts_update', { updates });
+                const { released } = session;
+                void (async () => {
+                    if (released.length) {
+                        await runTool('mates_update', { updates: released.map((m) => ({ id: m.id, suppressed: true })) });
+                        showError(`Suppressed the mates that held it: ${released.map((m) => m.name).join(', ')}. Unsuppress them in the Mates folder to put it back.`);
+                    }
+                    await runTool('parts_update', { updates });
+                })();
             } else if (project && history) {
                 useStudio.setState({ project: session.restored(project, history) });
             }
         };
 
         const down = (e: PointerEvent) => {
-            if (e.button !== 0 || e.target !== canvas || drag || e.altKey || e.ctrlKey || e.metaKey || !canDrag()) {
+            swallowClick = false;
+            const bindings = componentDragBindings();
+            const kind = dragAsked(e, bindings.move, bindings.rotate, movesComponentsByDragging());
+            if (!kind || e.target !== canvas || drag || !canDrag()) {
                 return;
             }
             rayFromCamera(raycaster, ndc(e.clientX, e.clientY), latest.current.camera);
@@ -121,12 +150,24 @@ export function ComponentDrag() {
                 return;
             }
             const local = hit.object.worldToLocal(hit.point.clone());
-            const session = DragSession.start(history, target.part, target.copy, [local.x, local.y, local.z]);
+            // With keys held the drag was meant for the component: one its mates hold fully is released.
+            const keyed = e.shiftKey || e.ctrlKey || e.metaKey || e.altKey;
+            const session = DragSession.start(history, target.part, target.copy, [local.x, local.y, local.z], keyed);
             if (!session) {
+                if (keyed) {
+                    const name = history.parts.find((p) => p.id === target.part)?.name ?? 'The component';
+                    showError(`${name} is fixed, so it cannot be dragged. Use Move to place it, or float it first.`);
+                }
                 return;
             }
+            const geometry = (hit.object as Mesh).geometry;
+            geometry.computeBoundingBox();
+            const centre = (geometry.boundingBox ?? new Box3()).getCenter(new Vector3()).toArray() as Vec3;
             const { controls: c } = latest.current;
-            drag = { session, pointerId: e.pointerId, at: [e.clientX, e.clientY], moving: false, controlsWere: c ? c.enabled : null };
+            drag = {
+                session, kind, button: e.button, centre, pointerId: e.pointerId, at: [e.clientX, e.clientY], moving: false,
+                controlsWere: c ? c.enabled : null,
+            };
             // The view must not turn while the component is dragged.
             if (c) {
                 c.enabled = false;
@@ -141,7 +182,10 @@ export function ComponentDrag() {
                     return;
                 }
                 drag.moving = true;
-                canvas.style.cursor = 'move';
+                canvas.style.cursor = drag.kind === 'move' ? 'move' : 'grabbing';
+                if (drag.button === 2) {
+                    cancelRightPress();
+                }
                 try {
                     canvas.setPointerCapture(drag.pointerId);
                 } catch {

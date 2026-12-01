@@ -16,7 +16,7 @@ import { importTool } from '../importTool';
 import { mateTool } from '../mates/MateForm';
 import { openFileTool, saveAsTool } from '../jarvisFileForms';
 import { patternTool, transformTools, materialTool } from './bodies';
-import { fastener, primitiveTools } from './create';
+import { fastener, primitiveTools, scriptTool } from './create';
 import { featureTools, solidTools } from './features';
 import { loftTool, sweepTool } from './fromSketch';
 import { checkTool, exportTools, historyTools, sketchHistoryTools, pictureTool, newPartTool, noEditTool } from './project';
@@ -76,6 +76,7 @@ export const ALL_TOOLS: ToolDef[] = [
     ...new Map([...PART_GROUPS, ...SKETCH_GROUPS, ...ASSEMBLY_GROUPS].flatMap((g) => g.tools).map((t) => [t.id, t])).values(),
     sketchPlaneTool,
     noEditTool,
+    scriptTool,
     ...curveForms,
     dimensionForm,
     ...drawCommandForms,
@@ -126,5 +127,5 @@ export function editorFor(part: Part, feature: Feature | null): ToolDef | 'sketc
         }
         return tool ?? noEditTool;
     }
-    return [...primitiveTools, fastener].find((t) => t.shapes?.includes(part.shape.kind)) ?? noEditTool;
+    return [...primitiveTools, fastener, scriptTool].find((t) => t.shapes?.includes(part.shape.kind)) ?? noEditTool;
 }

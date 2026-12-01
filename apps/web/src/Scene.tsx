@@ -34,6 +34,8 @@ import { CosmeticMarks, SEE_THROUGH, useBodyDisplay } from './bodyView';
 import { easeOnce, SceneLook, transitionTimes, useDisplay } from './sceneLook';
 import { useOptions } from './options';
 import { GhostPart } from './previewGhost';
+import { useToolSession } from './toolSession';
+import { livePlacements } from './mates/livePlacement';
 import { faceMaterial, styleLook, useDisplayStyle } from './displayStyle';
 import { ModelLines } from './modelLines';
 import { meshOf, refFromClick, useMatePicks } from './mates/matePicks';
@@ -293,15 +295,19 @@ function offerPartTarget(e: ThreeEvent<MouseEvent>, part: Part, kernel: KernelMe
     const geom = modelPick(mesh, entity, point)?.geom;
     const pick = { partId: part.id, ...entity };
     const picked = useStudio.getState().picked;
-    const picks = picked.some((p) => p.partId === part.id && p.kind === entity.kind && p.index === entity.index)
-        ? picked.filter((p) => p.partId === part.id) : [pick];
+    const isPicked = picked.some((p) => p.partId === part.id && p.kind === entity.kind && p.index === entity.index);
+    const picks = isPicked ? picked.filter((p) => p.partId === part.id) : [pick];
+    // In the assembly, Mate from the menu starts with the face or edge right-clicked, as well as what is picked.
+    const assembly = useStudio.getState().workspace === 'assembly';
+    const choose = assembly && !isPicked ? () => pickInAssembly(e, part, kernel, entity, viewportHeight) : undefined;
+    const copy = typeof e.object.userData.copy === 'number' ? e.object.userData.copy : 0;
     if (entity.kind === 'face') {
         const n = surface.flat.clone().transformDirection(e.object.matrixWorld);
         const type = geom?.type === 'plane' || geom?.type === 'cylinder' || geom?.type === 'cone' ? geom.type : 'surface';
-        offerTarget({ kind: 'face', partId: part.id, picks, geom: type, spot, worldNormal: [n.x, n.y, n.z] });
+        offerTarget({ kind: 'face', partId: part.id, picks, geom: type, spot, worldNormal: [n.x, n.y, n.z], choose, copy });
     } else {
         const type = geom?.type === 'line' || geom?.type === 'circle' ? geom.type : 'curve';
-        offerTarget({ kind: 'edge', partId: part.id, picks, geom: type, full: geom?.type === 'circle' && geom.full, spot });
+        offerTarget({ kind: 'edge', partId: part.id, picks, geom: type, full: geom?.type === 'circle' && geom.full, spot, choose });
     }
 }
 
@@ -439,7 +445,7 @@ function CursorTracker() {
 
 const noRaycast = () => null;
 
-/** A face or edge clicked in the assembly: picked (Shift or Ctrl adds), and offered the toolbar beside it. */
+/** A face or edge clicked in the assembly: picked (Shift or Ctrl adds), and kept for Mate. */
 function pickInAssembly(e: ThreeEvent<MouseEvent>, part: Part, kernel: KernelMesh, entity: Entity, viewportHeight: number): void {
     const picked = { partId: part.id, ...entity };
     pickEntity(picked, e.shiftKey || e.ctrlKey || e.metaKey);
@@ -451,10 +457,7 @@ function pickInAssembly(e: ThreeEvent<MouseEvent>, part: Part, kernel: KernelMes
     const view = meshOf(kernel);
     const ref = refFromClick(part.id, view, entity, point, n ? [n.x, n.y, n.z] : undefined, edgeReach(e, viewportHeight));
     if (ref) {
-        const surface = surfaceAt(e);
-        const flat = entity.kind === 'face' && copy === 0 && surface && modelPick(view.mesh, entity, point)?.geom?.type === 'plane'
-            ? { point, normal: [surface.flat.x, surface.flat.y, surface.flat.z] as P3 } : null;
-        noteAssemblyPick({ entity: picked, ref }, { entity: picked, x: e.nativeEvent.clientX, y: e.nativeEvent.clientY, flat });
+        noteAssemblyPick({ entity: picked, ref });
     }
 }
 
@@ -1091,10 +1094,18 @@ export function Scene({ project }: { project: Project }) {
     // The open tool form's preview: changed parts drawn as they would be, new ones added.
     const preview = useStudio((s) => s.preview);
     const allParts = useStudio((s) => s.history?.parts);
+    // Move and Rotate show the components themselves where they would go (SolidWorks: Move Component), as Mate does.
+    const placing = useToolSession((s) => (s.toolId === 'move' || s.toolId === 'rotate' ? s.toolId : null));
+    const placingValues = useToolSession((s) => (placing ? s.values : null));
+    const placingPart = useToolSession((s) => (placing ? s.ctx?.part?.id ?? null : null));
     // The model itself stays as it is; what the form would make is drawn over it as a ghost. A change of material
     // alone (colour, finish) is the exception: a ghost cannot show it, so the part itself wears the new material
     // while the form is open.
     const { parts, ghosts } = useMemo(() => {
+        if (placing && placingValues && placingPart) {
+            const to = new Map((livePlacements(placing, placingValues, placingPart) ?? []).map((u) => [u.id, u]));
+            return { parts: project.parts.map((p) => ({ ...p, ...to.get(p.id) })), ghosts: [] as Part[] };
+        }
         if (!preview) {
             return { parts: project.parts, ghosts: [] as Part[] };
         }
@@ -1112,7 +1123,7 @@ export function Scene({ project }: { project: Project }) {
             }
         }
         return { parts: project.parts.map((p) => repainted.get(p.id) ?? p), ghosts: ghostParts };
-    }, [project.parts, preview, allParts]);
+    }, [project.parts, preview, allParts, placing, placingValues, placingPart]);
     return (
         <Canvas
             style={placingDecal ? { cursor: 'crosshair' } : undefined}

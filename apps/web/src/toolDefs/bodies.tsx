@@ -3,7 +3,8 @@
 import type { Feature, Material, Part, Vec3 } from '@jarvis/core';
 import { runTool, select, useStudio } from '../state';
 import { designCopy } from '../partCopy';
-import { matedUpdates } from '../mates/mateAnalysis';
+import { HeldNote } from '../mates/HeldNote';
+import { placeMated } from '../mates/mateAnalysis';
 import { repeatFields, repeatValues, readRepeat } from './features';
 import { fmt, num, vec, vecValues, opts, attempt, half, fullPart, PLA_GREY, addPart } from './helpers';
 import type { ToolDef } from './types';
@@ -53,28 +54,31 @@ export const transformTools: ToolDef[] = [
         ],
         defaults: ({ part }) => ({ ...vecValues('pos', part?.position ?? [0, 0, 0]), step: '10' }),
         // With mates the part goes as far as they let it, the parts mated to it following (mates/mateAnalysis.ts).
-        apply: (v, { part }) => attempt(async () => runTool('parts_update', { updates: matedUpdates(part!.id, { position: vec(v, 'pos', 'Position') }) })),
+        apply: (v, { part }) => attempt(async () => placeMated(part!.id, { position: vec(v, 'pos', 'Position') })),
         extra: (api, { part }) => (
-            <div className="tb-nudges">
-                {[0, 1, 2].map((axis) => (
-                    <span key={axis} className={`tb-nudge axis-${'xyz'[axis]}`}>
-                        {[-1, 1].map((sign) => (
-                            <button
-                                key={sign}
-                                type="button"
-                                onClick={() => api.run(() => attempt(async () => {
-                                    const position = vec(api.values, 'pos', 'Position');
-                                    position[axis] += sign * num(api.values, 'step', 'Nudge step', { positive: true });
-                                    api.set(vecValues('pos', position));
-                                    return runTool('parts_update', { updates: matedUpdates(part!.id, { position }) });
-                                }), false)}
-                            >
-                                {sign < 0 ? '−' : '+'}{'XYZ'[axis]}
-                            </button>
-                        ))}
-                    </span>
-                ))}
-            </div>
+            <>
+                {part && <HeldNote partId={part.id} />}
+                <div className="tb-nudges">
+                    {[0, 1, 2].map((axis) => (
+                        <span key={axis} className={`tb-nudge axis-${'xyz'[axis]}`}>
+                            {[-1, 1].map((sign) => (
+                                <button
+                                    key={sign}
+                                    type="button"
+                                    onClick={() => api.run(() => attempt(async () => {
+                                        const position = vec(api.values, 'pos', 'Position');
+                                        position[axis] += sign * num(api.values, 'step', 'Nudge step', { positive: true });
+                                        api.set(vecValues('pos', position));
+                                        return placeMated(part!.id, { position });
+                                    }), false)}
+                                >
+                                    {sign < 0 ? '−' : '+'}{'XYZ'[axis]}
+                                </button>
+                            ))}
+                        </span>
+                    ))}
+                </div>
+            </>
         ),
     },
     {
@@ -87,27 +91,30 @@ export const transformTools: ToolDef[] = [
         width: 300,
         fields: () => [{ key: 'rot', label: 'Rotation', kind: 'vec', unit: 'deg' }],
         defaults: ({ part }) => vecValues('rot', part?.rotation ?? [0, 0, 0]),
-        apply: (v, { part }) => attempt(async () => runTool('parts_update', { updates: matedUpdates(part!.id, { rotation: vec(v, 'rot', 'Rotation') }) })),
-        extra: (api) => (
-            <div className="tb-nudges">
-                {[0, 1, 2].map((axis) => (
-                    <span key={axis} className={`tb-nudge axis-${'xyz'[axis]}`}>
-                        {[-90, 90].map((d) => (
-                            <button
-                                key={d}
-                                type="button"
-                                onClick={() => {
-                                    const key = `rot${axis}`;
-                                    const current = Number(api.values[key]) || 0;
-                                    api.set({ [key]: fmt((((current + d) % 360) + 540) % 360 - 180) });
-                                }}
-                            >
-                                {d < 0 ? '−' : '+'}90° {'XYZ'[axis]}
-                            </button>
-                        ))}
-                    </span>
-                ))}
-            </div>
+        apply: (v, { part }) => attempt(async () => placeMated(part!.id, { rotation: vec(v, 'rot', 'Rotation') })),
+        extra: (api, { part }) => (
+            <>
+                {part && <HeldNote partId={part.id} />}
+                <div className="tb-nudges">
+                    {[0, 1, 2].map((axis) => (
+                        <span key={axis} className={`tb-nudge axis-${'xyz'[axis]}`}>
+                            {[-90, 90].map((d) => (
+                                <button
+                                    key={d}
+                                    type="button"
+                                    onClick={() => {
+                                        const key = `rot${axis}`;
+                                        const current = Number(api.values[key]) || 0;
+                                        api.set({ [key]: fmt((((current + d) % 360) + 540) % 360 - 180) });
+                                    }}
+                                >
+                                    {d < 0 ? '−' : '+'}90° {'XYZ'[axis]}
+                                </button>
+                            ))}
+                        </span>
+                    ))}
+                </div>
+            </>
         ),
     },
     {

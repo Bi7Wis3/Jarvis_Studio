@@ -1,10 +1,8 @@
-// Faces and edges picked in the assembly with no form open: kept as mate references, so Mate starts with them, and
-// where the last one was clicked, for the small toolbar there (FaceBar.tsx).
+// Faces and edges picked in the assembly with no form open: kept as mate references, so Mate starts with them.
 
 import { create } from 'zustand';
 import type { MateRef } from '@jarvis/core/mates';
 import type { PickedEntity } from '../picking';
-import type { P3 } from '../picking';
 import { useStudio } from '../state';
 
 export interface AssemblyPick {
@@ -12,21 +10,12 @@ export interface AssemblyPick {
     ref: MateRef;
 }
 
-export interface FaceBarAt {
-    entity: PickedEntity;
-    /** Screen position of the click. */
-    x: number;
-    y: number;
-    /** A flat face of the part itself (not of a pattern copy): its point and outward normal in the part's frame. */
-    flat: { point: P3; normal: P3 } | null;
-}
-
-export const useAssemblyPicks = create<{ picks: AssemblyPick[]; bar: FaceBarAt | null }>(() => ({ picks: [], bar: null }));
+export const useAssemblyPicks = create<{ picks: AssemblyPick[] }>(() => ({ picks: [] }));
 
 const same = (a: PickedEntity, b: PickedEntity) => a.partId === b.partId && a.kind === b.kind && a.index === b.index;
 
-export function noteAssemblyPick(pick: AssemblyPick, bar: FaceBarAt): void {
-    useAssemblyPicks.setState((s) => ({ picks: [...s.picks.filter((p) => !same(p.entity, pick.entity)), pick], bar }));
+export function noteAssemblyPick(pick: AssemblyPick): void {
+    useAssemblyPicks.setState((s) => ({ picks: [...s.picks.filter((p) => !same(p.entity, pick.entity)), pick] }));
 }
 
 /** The references of what is picked now, in the order it was picked. */

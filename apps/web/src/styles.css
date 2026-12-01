@@ -1610,3 +1610,17 @@ footer {
     pointer-events: none;
     user-select: none;
 }
+
+.tb-script summary {
+    cursor: pointer;
+    margin: 6px 0;
+}
+
+.tb-script textarea {
+    width: 100%;
+    box-sizing: border-box;
+    font-family: monospace;
+    font-size: 11px;
+    white-space: pre;
+    resize: vertical;
+}

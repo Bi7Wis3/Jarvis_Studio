@@ -135,11 +135,19 @@ export const appActions: MenuActions = {
         }
         const fire = () => window.dispatchEvent(new CustomEvent('jarvis:open-tool', { detail: id }));
         // The same form open already: the toolbar button closes it, so close and open it again, fresh.
-        if (useToolSession.getState().toolId === id) {
-            fire();
-            window.setTimeout(fire, 30);
+        const open = () => {
+            if (useToolSession.getState().toolId === id) {
+                fire();
+                window.setTimeout(fire, 30);
+            } else {
+                fire();
+            }
+        };
+        // A newly selected part reaches the toolbar only after it has drawn again.
+        if (o.select) {
+            window.setTimeout(open, 0);
         } else {
-            fire();
+            open();
         }
     },
     sketchOnFace(partId, face, intent) {
@@ -291,6 +299,11 @@ interface Press {
 }
 
 let press: Press | null = null;
+
+/** A right press that has become a drag of a component opens no menu. */
+export function cancelRightPress(): void {
+    press = null;
+}
 
 /**
  * Called by the view's right-click handlers with what is under the pointer. The highest `rank` wins, and the nearest

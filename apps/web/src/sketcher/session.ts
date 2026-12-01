@@ -8,7 +8,8 @@ import { isDimension } from '../solver';
 import { openSketchRegions } from '../sketchModelContours';
 import { sketchOutputExtras } from '../sketchDerived';
 import { geometryOpenChains } from '../sketchGeometry';
-import { EMPTY_GEOMETRY, geometryEntities, geometryProfiles, profilesToGeometry } from '../sketchGeometry';
+import { EMPTY_GEOMETRY, geometryEntities, geometryProfiles } from '../sketchGeometry';
+import { editableGeometry } from '../sketchFromProfiles';
 import { PICKED, planeForFace, planeFrame, round, type Pt } from '../sketchMath';
 import { withoutLooseReferences } from '../sketchModel';
 import { savedFinishOptions } from '../options';
@@ -17,7 +18,7 @@ import { type SketchIntent, type FinishOp, IDLE, get, set, resolve } from './sta
 /** Starts a sketch on `partId` (null: a new part). The plane is picked next, unless `sketch` is given to edit. */
 export function startSketch(partId: string | null, intent: SketchIntent = 'extrude',
     edit: { partId: string; featureId: string | null; sketch: Sketch } | null = null): void {
-    const geometry = edit ? edit.sketch.geometry ?? profilesToGeometry(edit.sketch.profiles) : EMPTY_GEOMETRY;
+    const geometry = edit ? editableGeometry(edit.sketch) : EMPTY_GEOMETRY;
     // Plane references resolve against the steps before the sketch (all of them for a new sketch).
     const owner = partId ? useStudio.getState().history?.parts.find((p) => p.id === partId) : null;
     const features = owner?.features ?? [];

@@ -3,6 +3,7 @@
 
 import { create } from 'zustand';
 import type { ExtrudeDirection, ExtrudeEnd, RevolveType } from '@jarvis/core';
+import type { ComponentDragBinding } from '@jarvis/core/settings';
 import {
     COMPATIBLE_PRESET_IDS, defaultSettings, maskKey, normaliseSettings, type AiAuth, type AiProvider, type CompatiblePreset, type Effort,
     type SettingsCategory, type StudioSettings, type StudioSettingsView, type ToolDefaultValue,
@@ -136,6 +137,12 @@ export const confirmDeletes = (): boolean => optionsNow().general.confirmDelete;
 
 /** A component dragged in the assembly moves within its mates' freedom (General > Assemblies). */
 export const movesComponentsByDragging = (): boolean => optionsNow().general.moveComponentsByDragging !== false;
+
+/** The drags with keys held that move and turn a component. */
+export function componentDragBindings(): { move: ComponentDragBinding; rotate: ComponentDragBinding } {
+    const { moveDrag, rotateDrag } = optionsNow().general;
+    return { move: moveDrag ?? 'shift+left', rotate: rotateDrag ?? 'ctrl+left' };
+}
 
 /** The saved defaults of a tool's new forms (Defaults), by field key. */
 export function savedToolDefaults(toolId: string): Record<string, ToolDefaultValue> {

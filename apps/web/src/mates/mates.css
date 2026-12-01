@@ -122,7 +122,9 @@
 }
 
 .br-row.mt-row.mt-suppressed .br-text,
-.br-row.mt-row.mt-suppressed .icon {
+.br-row.mt-row.mt-suppressed .icon,
+.br-row.mt-folder.mt-suppressed .br-text,
+.br-row.mt-folder.mt-suppressed .icon {
     opacity: 0.45;
 }
 

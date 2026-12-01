@@ -160,14 +160,24 @@ export function validCompatibleModel(model: unknown): model is string {
     return typeof model === 'string' && /^[A-Za-z0-9][\w.\-:[\]/@+]{0,199}$/.test(model);
 }
 
+/** A drag with keys held that moves or turns a component: the keys and a mouse button, or none. */
+export const COMPONENT_DRAGS = ['shift+left', 'ctrl+left', 'alt+left', 'ctrl+shift+left', 'shift+right', 'ctrl+right', 'alt+right',
+    'ctrl+shift+right', 'off'] as const;
+export type ComponentDragBinding = (typeof COMPONENT_DRAGS)[number];
+
 export interface GeneralSettings {
     /** Ask before deleting a project, a part or a history step. */
     confirmDelete: boolean;
     /**
-     * Assemblies: a component dragged in the view moves within its freedom (SolidWorks' System Options > Assemblies >
-     * Move components by dragging, on by default). Off: only Move and Rotate move components. Absent (older settings): on.
+     * Assemblies: a component dragged with no key held moves (left) or turns (right) within its freedom (SolidWorks'
+     * System Options > Assemblies > Move components by dragging, on by default). Off: only the drags with keys held,
+     * Move and Rotate move components. Absent (older settings): on.
      */
     moveComponentsByDragging?: boolean;
+    /** The drag with keys held that moves a component, whatever the option above says. Absent: Shift + left. */
+    moveDrag?: ComponentDragBinding;
+    /** The one that turns a component. Absent: Ctrl + left. Never the same as moveDrag. */
+    rotateDrag?: ComponentDragBinding;
 }
 
 /** What every light but the ambient one has (SolidWorks' Directional, Point and Spot Light PropertyManagers). */
@@ -444,7 +454,7 @@ export const lightCount = (l: Pick<LightingSettings, 'directional' | 'point' | '
 const clone = <T>(value: T): T => JSON.parse(JSON.stringify(value)) as T;
 
 export const DEFAULT_SETTINGS: StudioSettings = {
-    general: { confirmDelete: true, moveComponentsByDragging: true },
+    general: { confirmDelete: true, moveComponentsByDragging: true, moveDrag: 'shift+left', rotateDrag: 'ctrl+left' },
     sketch: {},
     defaults: {},
     units: { lengthDecimals: 4, angleDecimals: 4, angleUnit: 'deg', formDecimals: null },
@@ -718,6 +728,13 @@ function fileSettings(v: unknown): FileSettings {
     };
 }
 
+/** The two drags, valid and different: one drag cannot do both, so moving wins. */
+function componentDrags(raw: Record<string, unknown>, base: GeneralSettings): Pick<GeneralSettings, 'moveDrag' | 'rotateDrag'> {
+    const moveDrag = pick(raw.moveDrag, COMPONENT_DRAGS, base.moveDrag ?? 'shift+left');
+    const rotateDrag = pick(raw.rotateDrag, COMPONENT_DRAGS, base.rotateDrag ?? 'ctrl+left');
+    return { moveDrag, rotateDrag: rotateDrag === moveDrag ? 'off' : rotateDrag };
+}
+
 /** A complete, valid set of settings from anything: missing or broken values take their defaults. */
 export function normaliseSettings(raw: unknown, base: StudioSettings = DEFAULT_SETTINGS): StudioSettings {
     const r = obj(raw);
@@ -731,6 +748,7 @@ export function normaliseSettings(raw: unknown, base: StudioSettings = DEFAULT_S
         general: {
             confirmDelete: bool(general.confirmDelete, d.general.confirmDelete),
             moveComponentsByDragging: bool(general.moveComponentsByDragging, d.general.moveComponentsByDragging ?? true),
+            ...componentDrags(general, d.general),
         },
         sketch: plainData(r.sketch),
         defaults: toolDefaults(r.defaults),

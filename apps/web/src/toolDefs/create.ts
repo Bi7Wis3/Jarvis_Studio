@@ -5,7 +5,8 @@ import { STANDARD_LENGTHS } from '@jarvis/core/fasteners';
 import { runTool } from '../state';
 import { BOX_DEFAULTS, boxShape, boxValues, CYLINDER_DEFAULTS, cylinderShape, cylinderValues } from '../primitiveForm';
 import { fmt, num, opts, attempt, fullPart, PLA_GREY, STEEL, BRASS, addPart } from './helpers';
-import type { Values, Field, ToolDef } from './types';
+import type { Values, Field, ToolDef, Ctx } from './types';
+import { ScriptCode } from '../ScriptCode';
 
 // ---- Create (and edit base bodies) ---------------------------------------------------------------------
 
@@ -131,6 +132,53 @@ export const fastener: ToolDef = {
             material: type === 'heatsetInsert' ? BRASS : STEEL,
         });
     }),
+};
+
+const scriptOf = (ctx: Ctx) => {
+    const shape = ctx.edit && !ctx.edit.feature ? fullPart(ctx.edit.partId)?.shape : null;
+    return shape?.kind === 'script' ? shape : null;
+};
+
+/** The dimensions and code a script form holds, as the shape's params and code. */
+export function scriptEdit(v: Values): { params: Record<string, number>; code: string } {
+    const params: Record<string, number> = {};
+    for (const key of Object.keys(v)) {
+        if (key.startsWith('p.')) {
+            params[key.slice(2)] = num(v, key, key.slice(2));
+        }
+    }
+    const code = typeof v.code === 'string' ? v.code : '';
+    if (!code.trim()) {
+        throw new Error('The code is empty.');
+    }
+    return { params, code };
+}
+
+/** Edits a body Jarvis wrote as code: its named dimensions, and the code itself. */
+export const scriptTool: ToolDef = {
+    id: 'script',
+    label: 'Coded body',
+    icon: 'sketch',
+    shapes: ['script'],
+    preview: true,
+    fields: (ctx) => Object.keys(scriptOf(ctx)?.params ?? {})
+        .map((name): Field => ({ key: `p.${name}`, label: name, kind: 'number', section: 'Dimensions' })),
+    defaults: (ctx) => {
+        const shape = scriptOf(ctx);
+        return {
+            code: shape?.code ?? '',
+            ...Object.fromEntries(Object.entries(shape?.params ?? {}).map(([name, value]) => [`p.${name}`, String(value)])),
+        };
+    },
+    applyLabel: 'OK',
+    apply: (v, ctx) => attempt(async () => {
+        const shape = scriptOf(ctx);
+        if (!shape || !ctx.edit) {
+            throw new Error('Open this form by editing a coded body in the tree.');
+        }
+        return runTool('parts_update', { updates: [{ id: ctx.edit.partId, shape: { ...shape, ...scriptEdit(v) } }] });
+    }),
+    extra: (api) => ScriptCode({ code: typeof api.values.code === 'string' ? api.values.code : '', set: (code) => api.set({ code }) }),
 };
 
 export const primitiveTools: ToolDef[] = [
