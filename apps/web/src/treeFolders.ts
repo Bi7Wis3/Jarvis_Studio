@@ -4,7 +4,7 @@
 
 import type { Feature, FeatureFolder } from '@jarvis/core';
 import { folderLayout, type LayoutItem, type TreePlace } from '@jarvis/core/folders';
-import { blockIds, type TreeNode } from './featureTree';
+import { blockIds, type TreeNode } from './featureTreeModel';
 
 const FOLDER = '__folder:';
 

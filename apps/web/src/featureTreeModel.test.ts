@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { Feature, Sketch } from '@jarvis/core';
 import {
     blockIds, buildFeatureTree, filterKeys, gapCount, isRolled, markerGap, nodeSketch, reorderIds, treeGuides,
-} from './featureTree';
+} from './featureTreeModel';
 
 const sketch: Sketch = { plane: 'top', profiles: [] };
 const sk = (id: string, name?: string): Feature => ({ id, name, op: 'sketch', sketch });

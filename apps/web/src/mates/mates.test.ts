@@ -3,7 +3,7 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import type { Part, Project, Vec3 } from '@jarvis/core';
 import type { AssemblyMates, MateGeom, MateRef } from '@jarvis/core/mates';
-import { applyCall, formPlan } from './mateForm';
+import { applyCall, formPlan } from './matePlan';
 import { formTypes, itemLabels, pickMateItem, resetMateForm, sameRef, useMateForm, type MateItem } from './mateState';
 import { movesComponentsByDragging, useOptions } from '../options';
 import { DragSession } from './dragSession';

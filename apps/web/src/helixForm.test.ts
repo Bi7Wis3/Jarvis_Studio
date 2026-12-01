@@ -5,7 +5,7 @@ import { captureToolCalls } from './preview';
 import { useStudio } from './state';
 import { editorFor, PART_GROUPS, type Ctx, type ToolDef, type Values } from './toolDefs';
 import { derivedPatch, draftHelix, helixFeature, helixStatus, helixValues, splitRow, sweepPathValue, type HelixValues } from './helixForm';
-import { buildFeatureTree } from './featureTree';
+import { buildFeatureTree } from './featureTreeModel';
 import { featureIcon, featureSummary, sketchEdits, stepRefs } from './historyText';
 
 // The sketcher's wasm URL only resolves in the browser.

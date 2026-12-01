@@ -5,7 +5,7 @@ import type { FeatureFolder, Part } from '@jarvis/core';
 import {
     componentTreeRows, dropPlace, dropZone, folderPrefix, folderShown, isDragged, placeArgs, rangeKeys, rowIndex, rowParts, shownKeys,
     withHidden, type FolderRow,
-} from './componentTree';
+} from './componentTreeModel';
 import { ComponentTreeView, componentTreeMenu, useComponentTreeUi } from './ComponentTree';
 import { folderKey } from './treeFolders';
 

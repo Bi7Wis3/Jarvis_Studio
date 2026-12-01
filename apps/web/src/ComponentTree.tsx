@@ -20,7 +20,7 @@ import { setComponentPicks } from './componentPicks';
 import {
     componentTreeRows, dropPlace, dropZone, folderChain, folderPrefix, folderShown, isDragged, placeArgs, rangeKeys, rowIds, rowIndex,
     rowParts, rowsIn, shownKeys, withHidden, type DropZone, type FolderRow, type TreeRow,
-} from './componentTree';
+} from './componentTreeModel';
 import { folderKey } from './treeFolders';
 import './componentTree.css';
 
