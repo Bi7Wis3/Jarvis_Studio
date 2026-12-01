@@ -299,6 +299,10 @@ function SketchBar({ centre, top, onFinish }: { centre: number; top: number; onF
     );
 }
 
+/** An open form is made afresh when what it works on changes. */
+const formKey = (tool: ToolDef, ctx: Ctx): string =>
+    `${tool.id}:${tool.keepOnSelect ? '' : ctx.part?.id ?? ''}:${ctx.edit?.feature?.id ?? ''}`;
+
 /** CAD toolbar: workspace switch and grouped tools at the top centre, each opening a popup under its button. */
 export function Toolbar() {
     const ctx = useCtx();
@@ -912,12 +916,12 @@ export function Toolbar() {
                 />
             )}
             {popup && inPanel && slot && createPortal(
-                <PropertyManager key={`${popup.tool.id}:${ctx.part?.id ?? ''}:${ctx.edit?.feature?.id ?? ''}`} tool={popup.tool} ctx={ctx} onClose={closePopup} />,
+                <PropertyManager key={formKey(popup.tool, ctx)} tool={popup.tool} ctx={ctx} onClose={closePopup} />,
                 slot,
             )}
             {popup && !inPanel && (
                 <Popup
-                    key={`${popup.tool.id}:${ctx.part?.id ?? ''}:${ctx.edit?.feature?.id ?? ''}`}
+                    key={formKey(popup.tool, ctx)}
                     tool={popup.tool}
                     anchor={popup.anchor}
                     ctx={ctx}

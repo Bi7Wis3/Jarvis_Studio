@@ -4,7 +4,7 @@ import type { ActivityEntry, AgentStatus, ClientMessage, ImageAttachment, MeshSt
 import { enqueue, onSpeech, silence, unlockAudio } from './audio';
 import { captureViewport } from './capture';
 import { withFollowed } from './followedRefs';
-import { togglePick, type PickedEntity } from './picking';
+import { pickAcross, togglePick, type PickedEntity } from './picking';
 import { CAPTURED, captureCall, type Preview } from './preview';
 import { setKernelActivity } from './kernelActivity';
 import { undefinedSketchRefusal } from './sketchUseDefined';
@@ -45,7 +45,8 @@ interface StudioState {
      */
     editing: { partId: string; featureId: string | null } | null;
     /**
-     * Faces and edges picked on the active part in the part workspace, by ordinal in its current kernel mesh.
+     * Faces and edges picked on the active part in the part workspace, or on any component in the assembly, by
+     * ordinal in the part's current kernel mesh.
      * Ordinals change when the part rebuilds, so the list is cleared then. Local to this browser.
      */
     picked: PickedEntity[];
@@ -357,9 +358,12 @@ export function clearPreview(): void {
     }
 }
 
-/** Picks a face or edge; `additive` (Shift) adds it to the picks, or removes it if it is already picked. */
+/**
+ * Picks a face or edge; `additive` (Shift) adds it to the picks, or removes it if it is already picked. In the
+ * assembly a plain click also keeps the pick on one other component (pickAcross).
+ */
 export function pickEntity(entity: PickedEntity, additive: boolean): void {
-    useStudio.setState((s) => ({ picked: togglePick(s.picked, entity, additive) }));
+    useStudio.setState((s) => ({ picked: (s.workspace === 'assembly' ? pickAcross : togglePick)(s.picked, entity, additive) }));
 }
 
 export function clearPicked(): void {
@@ -368,13 +372,13 @@ export function clearPicked(): void {
     }
 }
 
-// Picks are ordinals into one mesh of the active part: drop them when that mesh, the active part or the workspace changes.
+// Picks are ordinals into one mesh of a part: drop them when that mesh, the active part or the workspace changes.
 useStudio.subscribe((s, prev) => {
     if (s.picked.length === 0) {
         return;
     }
     const meshChanged = s.picked.some((p) => s.meshes.keys[p.partId] !== prev.meshes.keys[p.partId]);
-    if (meshChanged || s.activePart !== prev.activePart || s.workspace !== 'part') {
+    if (meshChanged || s.activePart !== prev.activePart || s.workspace !== prev.workspace) {
         useStudio.setState({ picked: [] });
     }
 });

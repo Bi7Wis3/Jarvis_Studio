@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { ErrorBoundary } from './ErrorBoundary';
 import { Labels } from './Labels';
 import { Activity } from './Activity';
+import { FaceBar } from './FaceBar';
 import { Orb } from './Orb';
 import { Scene } from './Scene';
 import { holdSpeech } from './audio';
@@ -259,6 +260,7 @@ export function App() {
             {project && <Toolbar />}
             {project && <Hud />}
             <ViewMenu />
+            <FaceBar />
             <OptionsPage />
             <footer>
                 {error && <div className="bubble error">{error}</div>}

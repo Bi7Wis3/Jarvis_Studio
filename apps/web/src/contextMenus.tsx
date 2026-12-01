@@ -78,6 +78,8 @@ export interface OpenToolOptions {
 
 /** The app actions the menus call (viewMenu.tsx has the real ones; tests record them). */
 export interface MenuActions {
+    /** Turns a component so that flat face (point and normal in the part's frame) rests on the ground. */
+    layFlat(partId: string, point: P3, normal: P3): void;
     /** Opens a toolbar tool by id, as its button does. */
     openTool(id: string, options?: OpenToolOptions): void;
     sketchOnFace(partId: string, face: FaceSpot, intent: SketchIntent): void;
@@ -432,7 +434,12 @@ export function viewMenu(t: ViewTarget, c: MenuContext, a: MenuActions, list: Pa
             return emptyMenu(c, a);
         }
         const face = t.kind === 'face' ? t.spot : t.kind === 'edge' ? t.spot : null;
-        return componentMenu(part, c, a, list, face);
+        const items = componentMenu(part, c, a, list, face);
+        if (t.kind === 'face' && t.geom === 'plane') {
+            const { point, normal } = t.spot;
+            return [{ label: 'Lay flat on this face', onSelect: () => a.layFlat(part.id, point, normal) }, 'separator', ...items];
+        }
+        return items;
     }
     // Only the part being edited takes picks; anything else is treated as empty space.
     if (t.kind !== 'empty' && t.partId !== c.part?.id) {

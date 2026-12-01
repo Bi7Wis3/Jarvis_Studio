@@ -13,7 +13,7 @@ import { estimateGeom, matePickCopy, pickMateItem, useMateForm, useMateSelection
 
 type Entity = { kind: 'edge' | 'face'; index: number };
 
-function meshOf(kernel: KernelMesh): { mesh: PickMesh; tolerance: number } {
+export function meshOf(kernel: KernelMesh): { mesh: PickMesh; tolerance: number } {
     const surface = kernel.surface;
     if (!surface.boundingSphere) {
         surface.computeBoundingSphere();

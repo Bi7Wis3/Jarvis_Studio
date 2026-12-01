@@ -36,8 +36,9 @@ import { useOptions } from './options';
 import { GhostPart } from './previewGhost';
 import { faceMaterial, styleLook, useDisplayStyle } from './displayStyle';
 import { ModelLines } from './modelLines';
-import { useMatePicks } from './mates/matePicks';
-import { setMatePickCopy } from './mates/mateState';
+import { meshOf, refFromClick, useMatePicks } from './mates/matePicks';
+import { noteAssemblyPick } from './mates/assemblyPicks';
+import { setMatePickCopy, useMateForm } from './mates/mateState';
 import { ComponentDrag } from './mates/ComponentDrag';
 import { useComponentPicked } from './componentPicks';
 
@@ -216,7 +217,8 @@ function onPartPointer(kind: PartPointer, part: Part, event: ThreeEvent<PointerE
                 // Placing a decal: report the hit to the decal tools instead of selecting.
                 const p = event.point;
                 useStudio.setState({ decalHit: { partId: part.id, point: [p.x, p.y, p.z], normal: [normal.x, normal.y, normal.z] } });
-            } else {
+            } else if (!useMateForm.getState().open) {
+                // The Mate form's clicks fill its boxes; they do not change the selected component.
                 select(part.id);
             }
         }
@@ -437,6 +439,25 @@ function CursorTracker() {
 
 const noRaycast = () => null;
 
+/** A face or edge clicked in the assembly: picked (Shift or Ctrl adds), and offered the toolbar beside it. */
+function pickInAssembly(e: ThreeEvent<MouseEvent>, part: Part, kernel: KernelMesh, entity: Entity, viewportHeight: number): void {
+    const picked = { partId: part.id, ...entity };
+    pickEntity(picked, e.shiftKey || e.ctrlKey || e.metaKey);
+    const local = e.object.worldToLocal(e.point.clone());
+    const point: P3 = [local.x, local.y, local.z];
+    const n = e.face?.normal;
+    const copy = typeof e.object.userData.copy === 'number' ? e.object.userData.copy : 0;
+    setMatePickCopy(copy);
+    const view = meshOf(kernel);
+    const ref = refFromClick(part.id, view, entity, point, n ? [n.x, n.y, n.z] : undefined, edgeReach(e, viewportHeight));
+    if (ref) {
+        const surface = surfaceAt(e);
+        const flat = entity.kind === 'face' && copy === 0 && surface && modelPick(view.mesh, entity, point)?.geom?.type === 'plane'
+            ? { point, normal: [surface.flat.x, surface.flat.y, surface.flat.z] as P3 } : null;
+        noteAssemblyPick({ entity: picked, ref }, { entity: picked, x: e.nativeEvent.clientX, y: e.nativeEvent.clientY, flat });
+    }
+}
+
 function PartMesh({ part, offset, dimmed }: { part: Part; offset: Vec3; dimmed: boolean }) {
     const sketching = useStudio((s) => s.mode === 'sketch');
     const placingDecal = useStudio((s) => !!s.placingDecal);
@@ -450,7 +471,9 @@ function PartMesh({ part, offset, dimmed }: { part: Part; offset: Vec3; dimmed: 
     // The part workspace shows only the part being edited at full strength, so it needs no selection glow.
     // A folder or several components selected in the assembly tree are lit too (componentPicks.ts).
     const treePicked = useComponentPicked(part.id);
-    const selected = useStudio((s) => s.selected === part.id && s.workspace !== 'part') || treePicked;
+    // A component with a face or edge picked shows that instead of the whole-part glow.
+    const selected = useStudio((s) => s.selected === part.id && s.workspace !== 'part' && !s.picked.some((p) => p.partId === part.id))
+        || treePicked;
     const look = styleLook(useDisplayStyle(), { sketching, dimmed });
     const [hovered, setHovered] = useState(false);
     // Face and edge picking: the active part in the part workspace, in plain select mode (sketching and decal
@@ -468,7 +491,9 @@ function PartMesh({ part, offset, dimmed }: { part: Part; offset: Vec3; dimmed: 
     const modelPicked = useSketchModel((s) => s.picks);
     // The Mate form picks on any component in the assembly; the tree's selected mates are lit (mates/matePicks.ts).
     const matePicks = useMatePicks(part.id, kernel);
-    const pickable = (useStudio((s) => s.workspace === 'part' && s.mode === 'select' && s.activePart === part.id && !s.placingDecal)
+    // In the assembly any component's faces and edges are picked, as a part's own are in the part workspace.
+    const pickable = (useStudio((s) => s.mode === 'select' && !s.placingDecal
+        && (s.workspace === 'assembly' ? (s.history?.view.explode ?? 0) === 0 : s.activePart === part.id))
         || (sketching && !!sketchPicks) || !!matePicks?.allow.length) && !dimmed && !!kernel;
     const viewportHeight = useThree((s) => s.size.height);
     const allPicked = useStudio((s) => s.picked);
@@ -606,6 +631,8 @@ function PartMesh({ part, offset, dimmed }: { part: Part; offset: Vec3; dimmed: 
                     const local = e.object.worldToLocal(e.point.clone());
                     setMatePickCopy(e.object.userData.copy);
                     boxes.click(entity, [local.x, local.y, local.z], n ? [n.x, n.y, n.z] : undefined, edgeReach(e, viewportHeight));
+                } else if (entity && useStudio.getState().workspace === 'assembly') {
+                    pickInAssembly(e, part, kernel, entity, viewportHeight);
                 } else if (entity) {
                     pickEntity({ partId: part.id, ...entity }, e.shiftKey);
                 }

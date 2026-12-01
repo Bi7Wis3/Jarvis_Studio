@@ -177,6 +177,14 @@ export function togglePick(picked: readonly PickedEntity[], entity: PickedEntity
     return picked.some(same) ? picked.filter((p) => !same(p)) : [...picked, entity];
 }
 
+/**
+ * A click in the assembly: a plain one keeps the last pick on another component and adds this one, so clicking a face
+ * on one part and then one on another has both picked, ready to mate. `additive` (Shift or Ctrl) is togglePick's.
+ */
+export function pickAcross(picked: readonly PickedEntity[], entity: PickedEntity, additive: boolean): PickedEntity[] {
+    return additive ? togglePick(picked, entity, true) : [...picked.filter((p) => p.partId !== entity.partId).slice(-1), entity];
+}
+
 /** What the size of a screen pixel depends on, for perspective (fov in degrees) and orthographic cameras. */
 export type PixelCamera =
     | { kind: 'perspective'; fov: number; zoom: number }

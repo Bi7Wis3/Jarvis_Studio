@@ -44,6 +44,8 @@ export interface MateFormState {
     multiFolder: boolean;
     newFolder: boolean;
     positionOnly: boolean;
+    /** The components move to where the mate puts them while the form is open. */
+    showPreview: boolean;
     /** Why a click was not taken. */
     note: string | null;
 }
@@ -51,7 +53,7 @@ export interface MateFormState {
 const CLOSED: MateFormState = {
     open: false, editing: null, name: '', items: [], active: 'entities', hover: null, type: null, alignment: null, value: null,
     flip: null, lockRotation: false, alignAxes: false, ends: ['centre', 'centre'], multiple: false, multiFolder: false,
-    newFolder: false, positionOnly: false, note: null,
+    newFolder: false, positionOnly: false, showPreview: true, note: null,
 };
 
 export const useMateForm = create<MateFormState>(() => CLOSED);

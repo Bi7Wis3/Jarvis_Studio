@@ -13,6 +13,7 @@ import {
 import { ContextMenu, showError, tool, type MenuEntry } from './menus';
 import { copyWholeSketch, pasteWholeSketch } from './sketchPasteSketch';
 import type { P3 } from './picking';
+import { layFlat } from './layFlat';
 import {
     bringModelUnder, choosePlane, chooseFace, closeSketch, deleteSelected, endChain, fitSketch, pickSketch, startSketch, useSketcher,
 } from './sketcher';
@@ -113,6 +114,7 @@ function lookAlong(normal: P3): void {
 }
 
 export const appActions: MenuActions = {
+    layFlat,
     openTool(id, o = {}) {
         if (o.select) {
             select(o.select);

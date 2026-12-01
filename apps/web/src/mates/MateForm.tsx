@@ -7,10 +7,12 @@ import type { Part } from '@jarvis/core';
 import { MATE_LABELS, type DistanceEnd, type MateType } from '@jarvis/core/mates';
 import { Icon } from '../icons';
 import { valueText } from '../numberText';
-import { clearPreview, runTool, setPreview, useStudio } from '../state';
+import { clearPicked, runTool, useStudio } from '../state';
 import type { Result, ToolDef } from '../toolDefs';
+import { preselected } from './assemblyPicks';
 import { applyCall, formPlan, previewPlan } from './matePlan';
-import { itemLabels, itemsOfMate, resetMateForm, useMateForm, type MateBox } from './mateState';
+import { moveComponents, restoreComponents } from './matePreview';
+import { itemLabels, itemsOfMate, pickMateItem, resetMateForm, useMateForm, type MateBox } from './mateState';
 import './mates.css';
 
 const TYPES: MateType[] = ['coincident', 'parallel', 'perpendicular', 'tangent', 'concentric', 'lock', 'distance', 'angle'];
@@ -81,9 +83,15 @@ function useFormLife(): void {
             value: mate.value !== undefined ? valueText(mate.value) : null, flip: mate.flip ?? null, lockRotation: !!mate.lockRotation,
             alignAxes: !!mate.alignAxes, ends: mate.ends ?? ['centre', 'centre'],
         } : { open: true, editing: null });
+        if (!mate) {
+            // Faces and edges picked before the form opened (SolidWorks: preselection).
+            for (const pick of preselected().slice(0, 2)) {
+                pickMateItem(pick.ref);
+            }
+        }
         return () => {
             resetMateForm();
-            clearPreview();
+            restoreComponents();
         };
     }, []);
 }
@@ -98,18 +106,10 @@ export function MateForm() {
         form.alignAxes, form.ends, form.multiple, form.name, form.editing, parts, assembly]);
     const preview = useMemo(() => (plan.mates.length ? previewPlan(plan, parts, assembly, form.editing) : null), [plan, parts, assembly, form.editing]);
 
+    // SolidWorks' Show preview: the components move as soon as the selection makes a mate, and go back on Cancel.
     useEffect(() => {
-        const moved = preview ? Object.entries(preview.result.placements) : [];
-        if (!moved.length) {
-            clearPreview();
-            return;
-        }
-        const shown = Object.fromEntries(moved.flatMap(([id, placement]) => {
-            const part = parts.find((p) => p.id === id);
-            return part ? [[id, { ...part, ...placement }]] : [];
-        }));
-        setPreview({ parts: shown, keys: {}, changes: {}, errors: {}, error: null });
-    }, [preview]);
+        moveComponents(form.showPreview && preview ? preview.result.placements : {});
+    }, [preview, form.showPreview]);
 
     const shownMate = plan.mates[0];
     const set = (patch: Partial<typeof form>) => useMateForm.setState(patch);
@@ -267,6 +267,10 @@ export function MateForm() {
                                 <span>Create multi-mate folder</span>
                             </label>
                         )}
+                        <label className="tb-check" title="Moves the components as soon as the selection makes a mate">
+                            <input type="checkbox" checked={form.showPreview} onChange={(e) => set({ showPreview: e.target.checked })} />
+                            <span>Show preview</span>
+                        </label>
                         <label className="tb-check" title="Moves the components to where the mate puts them, without adding the mate">
                             <input type="checkbox" checked={form.positionOnly} onChange={(e) => set({ positionOnly: e.target.checked })} />
                             <span>Use for positioning only</span>
@@ -295,7 +299,11 @@ async function applyMate(): Promise<Result> {
     if (!call) {
         return { text: plan.problem ?? 'Pick two entities to mate.', isError: true };
     }
-    return runTool(call.name, call.args);
+    const result = await runTool(call.name, call.args);
+    if (!result.isError) {
+        clearPicked();
+    }
+    return result;
 }
 
 export const mateTool: ToolDef = {
@@ -304,6 +312,7 @@ export const mateTool: ToolDef = {
     icon: 'mate',
     hint: 'join two parts: faces, edges, vertices, planes, axes, origins',
     panel: true,
+    keepOnSelect: true,
     top: () => <MateForm />,
     apply: () => applyMate(),
 };

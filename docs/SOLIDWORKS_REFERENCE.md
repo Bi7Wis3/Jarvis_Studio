@@ -724,6 +724,11 @@ Three tabs: **Standard**, **Advanced**, **Mechanical**. Opened by Mate (Assembly
   - Distance with a cylinder (to another cylinder, an axis, edge, line, vertex, point or plane): **Center to Center** (default), **Minimum Distance**, **Maximum Distance** (only when the distance is larger than the sum of the radii), **Custom Distance** with Center | Min | Max per cylinder.
   - Angle: a **Reference entity** (rotation axis) keeps the angle from flipping on open, drag or configuration change; *Auto Fill Reference Entity* finds one perpendicular to both entities (fails until other mates align the components); the dimension selector picks where the dimension sits and sets Flip dimension and alignment to match.
 - **Mate alignment**: Aligned (the normals of the selected faces point the same way) | Anti-Aligned (opposite). For cylinders it is their (invisible) axis vector that is aligned or not.
+- In this app: faces and edges are picked in the assembly with or without the form (a plain click keeps the
+  pick on one other component, as the owner asked; Shift or Ctrl adds or removes; picked before Mate opens, they fill
+  the box), a small toolbar at the click offers Mate and, on a flat face, **Lay flat** (our own
+  addition, also on the right-click menu: the component turns and drops so that face rests on the ground; refused for a
+  fixed or mated component).
 - **Mates** box: the mates made while the PM is open, or those being edited; pick one to edit it.
 - **Options**: *Add to new folder* (new mates go in a folder under Mates; not with Group Mates By Status / Separate Fasteners), *Show popup dialog* (the Mate pop-up toolbar), *Show preview* (the components move as soon as the selection makes a valid mate), *Use for positioning only* (the components move to where the mate puts them but no mate is added; it stays editable in the Mates box while the PM is open), *Make first selection transparent*.
 - Edit: Mate alignment, Flip dimension, value, type, and entities (select an entry in Mate Selections, Delete, pick the new one). A distance or angle value alone: double-click the mate and then its dimension.

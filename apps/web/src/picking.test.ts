@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
     countLabel, edgeLength, edgeSegments, faceArea, facePlane, faceSoup, faceTriangles, formatMeasure, nearestEdge, pixelSize,
-    togglePick,
+    pickAcross, togglePick,
 } from './picking';
 
 // A unit square in z = 0 (face 0, two triangles) and a bent quad (face 1: one triangle in z = 0, one tilted).
@@ -96,5 +96,21 @@ describe('pick list and readout', () => {
         expect(countLabel([a, a, a, b, b])).toBe('3 faces, 2 edges');
         expect(countLabel([a, a])).toBe('2 faces');
         expect(countLabel([b])).toBe('1 edge');
+    });
+});
+
+describe('pickAcross', () => {
+    const face = (partId: string, index: number) => ({ partId, kind: 'face' as const, index });
+
+    it('keeps the pick on one other component when another is clicked', () => {
+        const first = pickAcross([], face('a', 1), false);
+        expect(pickAcross(first, face('b', 2), false)).toEqual([face('a', 1), face('b', 2)]);
+        expect(pickAcross([face('a', 1), face('b', 2)], face('c', 3), false)).toEqual([face('b', 2), face('c', 3)]);
+    });
+
+    it('replaces the pick on the same component, and adds or removes with Shift or Ctrl', () => {
+        expect(pickAcross([face('a', 1), face('b', 2)], face('b', 4), false)).toEqual([face('a', 1), face('b', 4)]);
+        expect(pickAcross([face('a', 1)], face('a', 2), true)).toEqual([face('a', 1), face('a', 2)]);
+        expect(pickAcross([face('a', 1), face('b', 2)], face('a', 1), true)).toEqual([face('b', 2)]);
     });
 });

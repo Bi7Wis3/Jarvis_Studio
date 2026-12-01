@@ -66,6 +66,8 @@ export interface ToolDef {
     hint?: string;
     shortcut?: string;
     needsPart?: boolean;
+    /** The open form is kept when another component is selected: it picks across components. */
+    keepOnSelect?: boolean;
     /** Present but not usable yet; the text is the tooltip. */
     soon?: string;
     /** Runs on click without a popup. */

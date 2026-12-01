@@ -1,0 +1,29 @@
+.face-bar {
+    position: fixed;
+    z-index: 30;
+    display: flex;
+    gap: 4px;
+    padding: 4px;
+    border: 1px solid var(--line);
+    border-radius: 7px;
+    background: rgba(12, 16, 24, 0.94);
+}
+
+.face-bar button {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    padding: 4px 9px;
+    border: 0;
+    border-radius: 5px;
+    background: transparent;
+    color: var(--text);
+    font-size: 12px;
+    font-weight: 600;
+    white-space: nowrap;
+    cursor: pointer;
+}
+
+.face-bar button:hover {
+    background: rgba(255, 255, 255, 0.09);
+}

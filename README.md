@@ -35,8 +35,10 @@ Design notes are in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). The order of w
 - **Assemblies:** several parts in one project, joined by mates (coincident, parallel, perpendicular, tangent,
   concentric, lock, distance and angle) between faces, edges, points, planes and axes. The assembly tree shows each
   part as fixed or how free it still is, keeps the mates in their own folder, and lets you reorder parts by dragging
-  and group them in folders. Parts move within the freedom their mates leave. Hidden parts are left unbuilt until you
-  show them again, so a project opens on the parts you can see.
+  and group them in folders. Click a face or edge on one part, then one on another, and choose Mate, or pick both
+  with the Mate form open: the parts slide into place as you pick. A click on a flat face also offers Lay flat, which
+  stands the part on that face on the ground. Parts move within the freedom their mates leave. Hidden parts are left
+  unbuilt until you show them again, so a project opens on the parts you can see.
 - **Project files:** File > Save and Save As write a `.jarvis` file wherever you like, holding the design with every
   imported file and picture it uses and a preview picture; File > Open brings one back as a project. The format is in
   [docs/FILE_FORMAT.md](docs/FILE_FORMAT.md). Inside the studio every change is saved as you work. To see a whole
