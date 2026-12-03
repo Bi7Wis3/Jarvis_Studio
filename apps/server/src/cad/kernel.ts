@@ -295,6 +295,11 @@ export class CadKernel {
         await worker?.terminate();
     }
 
+    /** Whether a job is running or waiting. */
+    get busy(): boolean {
+        return this.current !== null || this.queue.length > 0;
+    }
+
     /** What the kernel is doing now: the job running and how far it is, and the jobs waiting (see activity.ts). */
     activity(): KernelActivity {
         return this.tracker.activity();

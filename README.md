@@ -72,7 +72,8 @@ and speech input, install Python 3 and run **Set up voice and speech** from the 
   features cannot make; such a body still opens in a form with its named dimensions and the code itself.
 - **Tool forms:** open in the left panel in place of the tree, with see-through previews over the model. A preview
   builds only as far as the step being made or edited and shows just what that step does, so it stays quick on a long
-  history; the steps after it are rebuilt on OK.
+  history; the steps after it are rebuilt on OK. While other parts are still being built, previews are made by a second kernel
+  so they do not wait for those.
 - **Assemblies:** several parts in one project, joined by mates (coincident, parallel, perpendicular, tangent,
   concentric, lock, distance and angle) between faces, edges, points, planes and axes. The assembly tree shows each
   part as fixed or how free it still is, keeps the mates in their own folder, and lets you reorder parts by dragging

@@ -85,7 +85,24 @@ export class MeshService {
     /** What each part was last built from, to know which of its steps the kernel still has. */
     private built = new Map<string, BuiltSpec>();
 
-    constructor(private kernel: CadKernel, private changed: (status: MeshStatus) => void) {}
+    /**
+     * `spare`: a second kernel (started when first asked for) for tool previews while the first is busy building other
+     * parts, so that a form's preview does not wait behind them.
+     */
+    constructor(private kernel: CadKernel, private changed: (status: MeshStatus) => void, private spare?: () => CadKernel) {}
+
+    /**
+     * The kernel that builds a preview of a part: the main one while it is free (it has the part's steps built already),
+     * and while the part itself is waiting to be rebuilt there (that rebuild leaves the steps a preview starts from;
+     * the spare kernel would build them a second time). Otherwise the spare one.
+     */
+    private previewKernel(partId: string): CadKernel {
+        if (!this.spare || !this.kernel.busy) {
+            return this.kernel;
+        }
+        const wanted = this.wanted.get(partId);
+        return wanted && !this.meshes.has(wanted) ? this.kernel : this.spare();
+    }
 
     getQuality(): MeshQuality {
         return this.quality;
@@ -322,10 +339,10 @@ export class MeshService {
                 // Later steps would be built again only to be thrown away: the view shows what the form's steps do over
                 // the model as it is, so the build stops after them. What the later steps make of it shows on OK.
                 const upTo = { ...effective, features: (effective.features ?? []).slice(0, range.to + 1) };
-                return { key: null, ...(await this.buildHighlight(upTo, print, range, context)) };
+                return { key: null, ...(await this.buildHighlight(upTo, print, range, context, this.previewKernel(part.id))) };
             }
             if (range) {
-                const { key, change } = await this.buildWithChange(effective, print, range, context);
+                const { key, change } = await this.buildWithChange(effective, print, range, context, this.previewKernel(part.id));
                 const notes = this.meshes.get(key)?.notes;
                 return { key, change, ...(notes?.length ? { notes } : {}) };
             }
@@ -343,8 +360,8 @@ export class MeshService {
      * Only the mesh of what the steps of `range` do to `part` (whose steps end there), under a key of its own, with
      * what the build says about them. The part itself is not meshed, and nothing is kept under its own key.
      */
-    private async buildHighlight(part: Part, print: NonNullable<Project['print']>, range: ChangeRange, context?: CombineContext):
-        Promise<{ change: string | null; notes?: string[] }> {
+    private async buildHighlight(part: Part, print: NonNullable<Project['print']>, range: ChangeRange, context: CombineContext | undefined,
+        kernel: CadKernel): Promise<{ change: string | null; notes?: string[] }> {
         const quality = this.quality;
         const changeKey = createHash('sha1').update(`${this.key(part, print, context, quality)} only ${range.steps?.join(',') ?? `${range.from}-${range.to}`}`)
             .digest('hex').slice(0, 24);
@@ -352,7 +369,7 @@ export class MeshService {
         if (known && (!known.change || this.meshes.has(changeKey))) {
             return known;
         }
-        const { mesh, change } = await this.kernel.meshWithChange(part, print, range, context, quality, true);
+        const { mesh, change } = await kernel.meshWithChange(part, print, range, context, quality, true);
         if (change) {
             this.remember(changeKey, change);
         }
@@ -365,8 +382,8 @@ export class MeshService {
     }
 
     /** Like build, with the mesh of what the steps of `range` do, kept under a key of its own (absent: nothing). */
-    private async buildWithChange(part: Part, print: NonNullable<Project['print']>, range: ChangeRange, context?: CombineContext):
-        Promise<{ key: string; change: string | null }> {
+    private async buildWithChange(part: Part, print: NonNullable<Project['print']>, range: ChangeRange, context: CombineContext | undefined,
+        kernel: CadKernel): Promise<{ key: string; change: string | null }> {
         const quality = this.quality;
         const key = this.key(part, print, context, quality);
         // A key like the others (24 hex digits), so /api/mesh2 serves it.
@@ -376,7 +393,7 @@ export class MeshService {
             return { key, change: known ? changeKey : null };
         }
         try {
-            const { mesh, change } = await this.kernel.meshWithChange(part, print, range, context, quality);
+            const { mesh, change } = await kernel.meshWithChange(part, print, range, context, quality);
             this.remember(key, mesh);
             this.failed.delete(key);
             if (change) {

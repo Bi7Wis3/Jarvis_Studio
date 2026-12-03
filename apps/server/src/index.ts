@@ -48,7 +48,11 @@ const store = new ProjectStore();
 const settings = new SettingsStore();
 // Real geometry: OpenCascade in a worker thread builds every part; browsers fetch the meshes by key.
 const kernel = CadKernel.start();
-const meshes = new MeshService(kernel, (status) => broadcast({ type: 'meshes', ...status }));
+// A second kernel for tool previews while the first is busy with other parts; started when first needed (it takes as
+// much memory again). JARVIS_PREVIEW_KERNEL=0 does without.
+let previewKernel: CadKernel | null = null;
+const meshes = new MeshService(kernel, (status) => broadcast({ type: 'meshes', ...status }),
+    process.env.JARVIS_PREVIEW_KERNEL === '0' ? undefined : () => (previewKernel ??= CadKernel.start()));
 // What the kernel is doing, for the busy display: the job and step running, jobs waiting, parts being rebuilt.
 const cad = new CadActivityFeed(kernel, meshes, () => store.get(), (activity) => broadcast({ type: 'cad', ...activity }));
 const voice = new Voice();
@@ -60,6 +64,7 @@ const shutdown = () => {
     voice.close();
     ears.close();
     void kernel.close();
+    void previewKernel?.close();
     process.exit(0);
 };
 process.on('SIGINT', shutdown);
