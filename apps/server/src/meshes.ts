@@ -55,6 +55,14 @@ function shownPart(original: Part, parts: Part[], project: Project): Part {
  * Keeps real kernel meshes in step with the project: every time the model changes, parts whose geometry
  * changed are rebuilt, and browsers are told which mesh key each part now has.
  */
+/** Steps that build nothing themselves: a history that goes on with only these is as good as ended. */
+const REFERENCE_OPS: ReadonlySet<string> = new Set(['sketch', 'plane', 'axis', 'point', 'helix']);
+
+/** Whether the part has a step after `index` that changes its body. */
+export function buildsAfter(part: Pick<Part, 'features'>, index: number): boolean {
+    return (part.features ?? []).some((f, i) => i > index && !f.suppressed && !REFERENCE_OPS.has(f.op));
+}
+
 export class MeshService {
     private meshes = new Map<string, MeshData>();
     private encoded = new Map<string, Buffer>();
@@ -67,6 +75,8 @@ export class MeshService {
     private quality: MeshQuality = 'normal';
     /** Preview change meshes asked for (key of the part's mesh, then the range), and whether there was anything. */
     private changes = new Map<string, boolean>();
+    /** Highlight-only previews asked for (buildHighlight), by the key of their mesh. */
+    private highlights = new Map<string, { change: string | null; notes?: string[] }>();
     /** The mesh key each part shown wants since the last update, and those keys (builds for others are dropped). */
     private wanted = new Map<string, string>();
     private wantedKeys = new Set<string>();
@@ -308,6 +318,12 @@ export class MeshService {
         const print = project.print ?? DEFAULT_PRINT;
         const context = combineContext(part, shown);
         try {
+            if (range && buildsAfter(effective, range.to)) {
+                // Later steps would be built again only to be thrown away: the view shows what the form's steps do over
+                // the model as it is, so the build stops after them. What the later steps make of it shows on OK.
+                const upTo = { ...effective, features: (effective.features ?? []).slice(0, range.to + 1) };
+                return { key: null, ...(await this.buildHighlight(upTo, print, range, context)) };
+            }
             if (range) {
                 const { key, change } = await this.buildWithChange(effective, print, range, context);
                 const notes = this.meshes.get(key)?.notes;
@@ -321,6 +337,31 @@ export class MeshService {
             const key = this.key(effective, print, context);
             return { key: this.meshes.has(key) ? key : null, error: error instanceof Error ? error.message : String(error) };
         }
+    }
+
+    /**
+     * Only the mesh of what the steps of `range` do to `part` (whose steps end there), under a key of its own, with
+     * what the build says about them. The part itself is not meshed, and nothing is kept under its own key.
+     */
+    private async buildHighlight(part: Part, print: NonNullable<Project['print']>, range: ChangeRange, context?: CombineContext):
+        Promise<{ change: string | null; notes?: string[] }> {
+        const quality = this.quality;
+        const changeKey = createHash('sha1').update(`${this.key(part, print, context, quality)} only ${range.steps?.join(',') ?? `${range.from}-${range.to}`}`)
+            .digest('hex').slice(0, 24);
+        const known = this.highlights.get(changeKey);
+        if (known && (!known.change || this.meshes.has(changeKey))) {
+            return known;
+        }
+        const { mesh, change } = await this.kernel.meshWithChange(part, print, range, context, quality, true);
+        if (change) {
+            this.remember(changeKey, change);
+        }
+        const answer = { change: change ? changeKey : null, ...(mesh.notes?.length ? { notes: mesh.notes } : {}) };
+        this.highlights.set(changeKey, answer);
+        if (this.highlights.size > MAX_ENCODED) {
+            this.highlights.delete(this.highlights.keys().next().value!);
+        }
+        return answer;
     }
 
     /** Like build, with the mesh of what the steps of `range` do, kept under a key of its own (absent: nothing). */

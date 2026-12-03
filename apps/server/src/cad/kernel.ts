@@ -209,11 +209,13 @@ export class CadKernel {
 
     /**
      * Mesh of a part as `mesh` gives it, built afresh from step `range.from` on, with the mesh of what the steps of
-     * `range` do (for a tool preview). Not cached: the caller keeps the meshes.
+     * `range` do (for a tool preview). Not cached: the caller keeps the meshes. `only`: just the mesh of what the
+     * steps do; the part's own mesh comes back empty (with its notes), which saves meshing a body nobody is shown.
      */
     meshWithChange(part: Pick<Part, 'shape' | 'features'>, print: PrintSettings, range: ChangeRange, context?: CombineContext,
-        quality: MeshQuality = 'normal'): Promise<MeshWithChange> {
-        return this.run({ type: 'change', part: { shape: part.shape, features: part.features }, print, context, quality, range }, part) as Promise<MeshWithChange>;
+        quality: MeshQuality = 'normal', only = false): Promise<MeshWithChange> {
+        return this.run({ type: 'change', part: { shape: part.shape, features: part.features }, print, context, quality, range,
+            ...(only ? { only: true } : {}) }, part) as Promise<MeshWithChange>;
     }
 
     /** STEP (AP214) of the assembled project, Z-up like the STL export, parts named and coloured. */

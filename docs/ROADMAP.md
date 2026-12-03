@@ -83,7 +83,8 @@ Tree
 - [ ] Edit part in assembly context, references between parts, sub-assemblies, BOM.
 - [ ] Next (asked 2026-12-01): Measure in the assembly, between faces, edges and points of any components (today the
   tool works only in the part workspace).
-- [ ] To design (asked 2026-12-01): show and hide mates as other tree items are shown and hidden.
+- [x] Show and hide mates (asked 2026-12-01, decided 2026-12-03): hiding a mate is suppressing it. Suppress and
+  Unsuppress on a mate, a selection of mates or a mate folder do it, with the eye icons other tree items hide with.
 
 ## Phase 4: Inspection and output
 
@@ -104,3 +105,12 @@ Tree
 
 CAM depends on Phase 0 (picked faces and contours that survive edits) and Phase 4's exact B-rep access, so those
 come first. The OpenCascade kernel already gives the exact geometry toolpaths need.
+
+## The app itself
+
+- [ ] To design (asked 2026-12-03): a small status window for a big task given to Jarvis, showing what is really
+  going on while it works: the agents it started and what each is doing, the step it is on, what is done and what
+  is still to come.
+- [ ] To design (asked 2026-12-03): automatic updating of the installed app from the published releases, with its
+  options in Options (check on start or never, install by itself or ask first, check now, the version in use and the
+  newest one). Checking contacts the release page, so it can be switched off; nothing of a project is ever sent.

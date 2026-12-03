@@ -129,6 +129,8 @@ function mateMenu(mate: Mate, status: MateStatus | undefined, selected: string[]
         { label: 'Edit mate', icon: 'mate', hint: 'double-click', onSelect: () => editMate(mate.id), disabled: ids.length > 1 },
         {
             label: mate.suppressed ? 'Unsuppress' : 'Suppress',
+            // Hiding a mate is suppressing it (the owner's choice), so it carries the eye other tree items hide with.
+            icon: mate.suppressed ? 'eye' : 'eye-off',
             onSelect: () => void tool('mates_update', { updates: ids.map((id) => ({ id, suppressed: !mate.suppressed })) }),
         },
         ...(status && status.state !== 'ok' && status.state !== 'suppressed' ? [{ label: 'What\'s wrong', onSelect: actions.wrong }] : []),
@@ -263,8 +265,8 @@ export function folderSuppressEntries(held: readonly Mate[]): MenuEntry[] {
     const on = held.some((m) => !m.suppressed);
     const off = held.some((m) => m.suppressed);
     return [
-        ...(on || !off ? [{ label: 'Suppress folder', title: 'Suppresses every mate in the folder', disabled: !on, onSelect: () => set(true) }] : []),
-        ...(off ? [{ label: 'Unsuppress folder', title: 'Brings back every mate in the folder', onSelect: () => set(false) }] : []),
+        ...(on || !off ? [{ label: 'Suppress folder', icon: 'eye-off' as const, title: 'Suppresses every mate in the folder', disabled: !on, onSelect: () => set(true) }] : []),
+        ...(off ? [{ label: 'Unsuppress folder', icon: 'eye' as const, title: 'Brings back every mate in the folder', onSelect: () => set(false) }] : []),
     ];
 }
 

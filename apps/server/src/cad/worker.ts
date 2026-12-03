@@ -24,7 +24,8 @@ export type WorkerRequest =
     /** `interim`: send a coarse mesh first when this one will take a while (interimMesh.ts). */
     | { id: number; type: 'mesh'; part: PartSpec; print: PrintSettings; context?: CombineContext; quality?: MeshQuality; interim?: boolean }
     /** A preview's mesh with, alongside, what the steps of `range` do (see change.ts). */
-    | { id: number; type: 'change'; part: PartSpec; print: PrintSettings; context?: CombineContext; quality?: MeshQuality; range: ChangeRange }
+    /** `only`: the part's own mesh is not wanted (its steps stop at the range), so it comes back empty. */
+    | { id: number; type: 'change'; part: PartSpec; print: PrintSettings; context?: CombineContext; quality?: MeshQuality; range: ChangeRange; only?: boolean }
     | { id: number; type: 'step'; project: Project }
     | { id: number; type: 'props'; part: PartSpec; print: PrintSettings; context?: CombineContext }
     | { id: number; type: 'project'; part: PartSpec; print: PrintSettings; context?: CombineContext; frame: PlaneFrame3; query: ModelQuery }
@@ -168,7 +169,8 @@ async function handle(request: WorkerRequest): Promise<void> {
                 port!.postMessage({ id: request.id, interim: early } satisfies WorkerResponse, meshTransfer(early));
             }
             // A part with no body yet (an empty shape with only sketches) meshes as nothing.
-            const mesh = { ...(built.shape ? meshSolid(built.shape, request.quality) : emptyMesh()), ...extra };
+            const only = request.type === 'change' && !!request.only;
+            const mesh = { ...(built.shape && !only ? meshSolid(built.shape, request.quality) : emptyMesh()), ...extra };
             Object.assign(mesh, withGraphics(mesh, request.part, null));
             if (watch) {
                 const change = watch.mesh(built.shape, mesh, request.quality);

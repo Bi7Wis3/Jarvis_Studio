@@ -10,7 +10,19 @@ import type { Ctx, Field, PopupApi, Result, ToolDef, Values } from './toolDefs';
 import { clearToolSession, publishToolSession, toolPreset } from './toolSession';
 import { PickList, PositionTarget, usePickBoxes } from './PickList';
 
-const PREVIEW_DELAY_MS = 250;
+/**
+ * How long a form waits after a change before it asks for a preview: next to nothing while the answers come quickly
+ * (a value dragged or typed follows at once), longer once an answer took a while, so that the first digit of a
+ * number being typed does not start a build that holds up the number meant.
+ */
+const QUICK_PREVIEW_DELAY_MS = 20;
+const SLOW_PREVIEW_DELAY_MS = 250;
+const SLOW_PREVIEW_MS = 200;
+
+/** The wait before the next preview, given how long the last answer took (null: none yet). */
+export function previewDelay(lastAnswerMs: number | null): number {
+    return lastAnswerMs !== null && lastAnswerMs > SLOW_PREVIEW_MS ? SLOW_PREVIEW_DELAY_MS : QUICK_PREVIEW_DELAY_MS;
+}
 
 /**
  * Live preview of a tool with `preview` set: after the values (or picked regions, or the project) change, the
@@ -25,13 +37,22 @@ function useToolPreview(tool: ToolDef, ctx: Ctx, values: Values, enabled: boolea
     latest.current = { values, ctx };
     const queue = useRef<LatestOnly<ToolCall[], PreviewResponse> | null>(null);
     const sent = useRef<{ calls: string; project: Ctx['project'] } | null>(null);
+    const lastAnswerMs = useRef<number | null>(null);
 
     useEffect(() => {
         if (!enabled) {
             return;
         }
         let shown = false;
-        const q = new LatestOnly<ToolCall[], PreviewResponse>(fetchPreview, (response) => {
+        const timed = async (calls: ToolCall[]): Promise<PreviewResponse> => {
+            const started = performance.now();
+            try {
+                return await fetchPreview(calls);
+            } finally {
+                lastAnswerMs.current = performance.now() - started;
+            }
+        };
+        const q = new LatestOnly<ToolCall[], PreviewResponse>(timed, (response) => {
             const failure = response.error ?? Object.values(response.errors)[0] ?? null;
             setNote(failure);
             setSaid(Object.values(response.notes ?? {}).flat().join(' ') || null);
@@ -87,7 +108,7 @@ function useToolPreview(tool: ToolDef, ctx: Ctx, values: Values, enabled: boolea
             }
             sent.current = { calls: key, project: c.project };
             queue.current?.push(calls);
-        }, PREVIEW_DELAY_MS);
+        }, previewDelay(lastAnswerMs.current));
         return () => clearTimeout(timer);
     }, [enabled, busy, values, picks, ctx.part, ctx.project, ctx.edit?.feature]);
 

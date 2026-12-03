@@ -123,15 +123,45 @@ function compound(shapes: Shape3D[]): Shape3D {
 
 /**
  * One tool from several possibly overlapping solids. (Cutting with a compound of overlapping solids leaves
- * stray internal faces, so tools are fused first.)
+ * stray internal faces, so solids that may overlap are fused first.) Solids whose boxes stay clear of each other
+ * cannot overlap and go into one compound as they are: fusing the copies of a pattern one after the other takes
+ * seconds for a few hundred, each fuse going through all that was joined before.
  */
 function fuseAll(shapes: Shape3D[]): Shape3D {
-    let result = shapes[0];
-    for (const shape of shapes.slice(1)) {
-        result = result.fuse(shape, { simplify: false });
+    if (shapes.length < 3) {
+        return shapes.slice(1).reduce((result, shape) => result.fuse(shape, { simplify: false }), shapes[0]);
     }
-    return result;
+    const boxes = shapes.map(shapeBounds);
+    const apart = (a: [Vec3, Vec3], b: [Vec3, Vec3]): boolean =>
+        [0, 1, 2].some((k) => a[0][k] - b[1][k] > BOX_CLEAR || b[0][k] - a[1][k] > BOX_CLEAR);
+    // Groups of solids whose boxes touch or overlap, directly or through others.
+    const group = shapes.map((_, i) => i);
+    const root = (i: number): number => {
+        while (group[i] !== i) {
+            group[i] = group[group[i]];
+            i = group[i];
+        }
+        return i;
+    };
+    for (let i = 0; i < shapes.length; i++) {
+        for (let j = i + 1; j < shapes.length; j++) {
+            if (!apart(boxes[i], boxes[j])) {
+                group[root(j)] = root(i);
+            }
+        }
+    }
+    const fused = new Map<number, Shape3D>();
+    shapes.forEach((shape, i) => {
+        const r = root(i);
+        const so = fused.get(r);
+        fused.set(r, so ? so.fuse(shape, { simplify: false }) : shape);
+    });
+    const tools = [...fused.values()];
+    return tools.length === 1 ? tools[0] : (makeCompound(tools) as Shape3D);
 }
+
+/** Boxes at least this far apart (mm) hold solids that do not touch. */
+const BOX_CLEAR = 1e-6;
 
 export function isValid(shape: Shape3D): boolean {
     const analyzer = new (getOC().BRepCheck_Analyzer)(shape.wrapped, true, false);

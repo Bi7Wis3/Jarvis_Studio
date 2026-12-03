@@ -70,7 +70,9 @@ and speech input, install Python 3 and run **Set up voice and speech** from the 
   named sketch per feature, cuts, patterns for repeated holes and pads, and fillet and chamfer steps. A sketch Jarvis
   wrote opens fully defined, with relations and dimensions from the origin. Code is kept for forms that sketches and
   features cannot make; such a body still opens in a form with its named dimensions and the code itself.
-- **Tool forms:** open in the left panel in place of the tree, with see-through previews over the model.
+- **Tool forms:** open in the left panel in place of the tree, with see-through previews over the model. A preview
+  builds only as far as the step being made or edited and shows just what that step does, so it stays quick on a long
+  history; the steps after it are rebuilt on OK.
 - **Assemblies:** several parts in one project, joined by mates (coincident, parallel, perpendicular, tangent,
   concentric, lock, distance and angle) between faces, edges, points, planes and axes. The assembly tree shows each
   part as fixed or how free it still is, keeps the mates in their own folder, and lets you reorder parts by dragging

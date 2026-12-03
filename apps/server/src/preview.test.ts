@@ -294,3 +294,36 @@ describe('quickThreads', () => {
         expect(quickThreads(old, old)).toBe(old);
     });
 });
+
+describe('a preview of a step with steps after it', () => {
+    it('builds only as far as the step and gives just its highlight', { timeout: SLOW }, async () => {
+        const tools = createTools(store);
+        const run = (name: string, args: unknown) => tools.find((t) => t.name === name)!.run(args);
+        run('parts_add', { parts: [{ id: 'early', name: 'Early', shape: { kind: 'box', size: [20, 10, 20] }, position: [40, 5, 0],
+            material: { color: '#9aa3b5', metalness: 0, roughness: 0.6 },
+            features: [{ id: 'bevel', op: 'chamfer', size: 1, edges: 'top' }, { id: 'round', op: 'fillet', radius: 2, edges: 'vertical' }] }] });
+        meshes.update(store.get());
+        await meshes.ready(store.get());
+        const committed = meshes.current().keys.early;
+
+        const early = await runPreview(store.get(), [{ name: 'features_update', args: { partId: 'early', updates: [{ id: 'bevel', size: 1.5 }] } }], meshes);
+        expect(early.errors).toEqual({});
+        // No mesh of the part as a whole: the fillet after the chamfer is not built for a preview.
+        expect(early.keys.early).toBeUndefined();
+        const highlight = early.changes.early;
+        expect(highlight).toBeTruthy();
+        expect(meshes.get(highlight!)).toBeTruthy();
+        expect(meshes.keyFor(early.parts[0], { ...store.get(), parts: store.get().parts.map((p) => (p.id === 'early' ? early.parts[0] : p)) }))
+            .not.toBe(committed);
+        expect(meshes.current().keys.early).toBe(committed);
+
+        // The last step is previewed as before, with the part's own mesh, so OK shows it at once.
+        const last = await runPreview(store.get(), [{ name: 'features_update', args: { partId: 'early', updates: [{ id: 'round', radius: 3 }] } }], meshes);
+        expect(last.keys.early).toBeTruthy();
+        expect(last.changes.early).toBeTruthy();
+
+        // A failing step still says so.
+        const failing = await runPreview(store.get(), [{ name: 'features_update', args: { partId: 'early', updates: [{ id: 'bevel', size: 500 }] } }], meshes);
+        expect(Object.keys(failing.errors)).toEqual(['early']);
+    });
+});
