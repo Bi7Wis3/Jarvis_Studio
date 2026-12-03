@@ -26,7 +26,7 @@ import { cast, getOC, measureVolume, Plane, type ChamferRadius, type Edge, type 
 import type { Vec3 } from '@jarvis/core';
 import { faceAngleAlong, falselySmooth, withCornersReset } from './edgeContinuity.js';
 import { blendLoop, closedLoops, LoopBlendError, type LoopBlend } from './loopBlend.js';
-import { insideCorner, runoutBlend, type RunoutBlend } from './runoutBlend.js';
+import { facesByEdge, insideCorner, runoutBlend, type RunoutBlend } from './runoutBlend.js';
 import { overflowsFace, sectionBlend, SectionBlendError, type SectionBlend } from './sectionBlend.js';
 
 /** How a blend was made: OpenCascade's builder (after clearing false smooth flags), or a fallback. */
@@ -353,7 +353,8 @@ function faceEdgeEnds(shape: Shape3D, edges: Edge[]): V[] {
  * the blend's edges, where OpenCascade's booleans give wrong volumes (thousands of mm³ for a correct blend).
  */
 export function strays(shape: Shape3D, edges: Edge[], out: Shape3D, size: number): string | null {
-    const kinds = edges.map((e) => insideCorner(shape, e));
+    const facesOf = facesByEdge(shape);
+    const kinds = edges.map((e) => insideCorner(shape, e, facesOf));
     if (kinds.some((k) => k === null) || (kinds.some((k) => k) && kinds.some((k) => !k))) {
         return null;
     }
@@ -478,7 +479,8 @@ function vertexShapes(shape: unknown): unknown[] {
  * Edges of both kinds together are not judged.
  */
 function blendGoesTheRightWay(shape: Shape3D, edges: Edge[], made: Shape3D): boolean {
-    const kinds = edges.map((e) => insideCorner(shape, e));
+    const facesOf = facesByEdge(shape);
+    const kinds = edges.map((e) => insideCorner(shape, e, facesOf));
     if (kinds.some((k) => k === null) || (kinds.some((k) => k) && kinds.some((k) => !k))) {
         return true;
     }

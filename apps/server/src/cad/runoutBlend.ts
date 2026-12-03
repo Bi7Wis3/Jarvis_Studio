@@ -251,13 +251,37 @@ function prism(oc: OC, r: <T>(x: T) => T, s: Straight, blend: RunoutBlend, corne
 }
 
 /**
+ * The faces of each edge of a body, found in one pass over it: asking the body per edge goes through every face and
+ * its edges each time, which takes tens of seconds for a few hundred edges on a body of a few hundred faces.
+ */
+export function facesByEdge(shape: Shape3D): (edge: Edge) => Face[] {
+    const byHash = new Map<number, { edge: Edge; faces: Face[] }[]>();
+    for (const face of shape.faces) {
+        for (const edge of face.edges) {
+            let list = byHash.get(edge.hashCode);
+            if (!list) {
+                list = [];
+                byHash.set(edge.hashCode, list);
+            }
+            const entry = list.find((x) => x.edge.isSame(edge));
+            if (!entry) {
+                list.push({ edge, faces: [face] });
+            } else if (!entry.faces.includes(face)) {
+                entry.faces.push(face);
+            }
+        }
+    }
+    return (edge) => byHash.get(edge.hashCode)?.find((x) => x.edge.isSame(edge))?.faces ?? [];
+}
+
+/**
  * Whether an edge between two faces is an inside corner (true: a blend there adds material) or an outside one (false:
  * it removes material), judged at its middle; null when it is neither (flat, or not between two faces).
  */
-export function insideCorner(shape: Shape3D, edge: Edge): boolean | null {
+export function insideCorner(shape: Shape3D, edge: Edge, facesOf?: (edge: Edge) => Face[]): boolean | null {
     const oc = getOC() as OC;
     try {
-        const faces = shape.faces.filter((f) => f.edges.some((e) => e.isSame(edge)));
+        const faces = facesOf ? facesOf(edge) : shape.faces.filter((f) => f.edges.some((e) => e.isSame(edge)));
         if (faces.length !== 2 || faces[0].isSame(faces[1])) {
             return null;
         }
