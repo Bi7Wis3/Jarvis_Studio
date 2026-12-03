@@ -487,7 +487,8 @@ Reference geometry
 
 - [ ] Measure: picked entities, arc/circle measurement mode (centre to centre, minimum, maximum), show XYZ deltas,
   point to point, projected on a plane, units/precision, history.
-  Missing first: measuring in the assembly, across components (the owner misses it).
+  There: faces and edges of one part, and in the assembly of any components as placed (Inspect on the assembly
+  toolbar). Missing: vertices and points, the clicked copy of a repeated component.
 - [ ] Mass properties: density, mass, volume, surface area, centre of mass, principal axes and moments of inertia,
   include hidden bodies, coordinate system, override.
 - [ ] Section view: planar (up to three planes) or zonal, offset, rotation, cap, reverse direction.

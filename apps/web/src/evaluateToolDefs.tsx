@@ -4,8 +4,9 @@
 import { useEffect, useMemo, useState } from 'react';
 import type { Part } from '@jarvis/core';
 import type { Ctx, ToolDef, Values } from './toolDefs';
-import { measureSections, sectionsText, type MeasureMesh, type MeasureSection } from './measure';
-import { useKernelMesh, type KernelMesh } from './meshes';
+import { Euler, MathUtils, Matrix4, Quaternion, Vector3 } from 'three';
+import { measureSections, placedMeshes, sectionsText, type MeasureMesh, type MeasureSection } from './measure';
+import { meshByKey, type KernelMesh } from './meshes';
 import { clearPicked, runTool, useStudio } from './state';
 
 // ---- Shared readout -------------------------------------------------------------------------------------------
@@ -247,32 +248,81 @@ export function measureMesh(kernel: KernelMesh): MeasureMesh {
     };
 }
 
+/** Where a part's own frame sits in the assembly: its position and rotation (a repeated part: its first copy). */
+export function partMatrix(part: Pick<Part, 'position' | 'rotation'>): number[] {
+    const [x, y, z] = part.rotation.map(MathUtils.degToRad);
+    return new Matrix4().compose(new Vector3(...part.position), new Quaternion().setFromEuler(new Euler(x, y, z)), new Vector3(1, 1, 1)).toArray();
+}
+
+/** The loaded meshes of the parts with these ids, by part id (a part still loading is left out). */
+function useKernelMeshes(partIds: string[]): Record<string, KernelMesh> {
+    const wanted = partIds.join('\n');
+    // One text of the parts' mesh keys, in order (a selector must not make a new list on every call).
+    const keys = useStudio((s) => partIds.reduce((text, id) => `${text}${s.meshes.keys[id] ?? ''}\n`, ''));
+    const [loaded, setLoaded] = useState<Record<string, KernelMesh>>({});
+    useEffect(() => {
+        let live = true;
+        const list = keys.split('\n').slice(0, partIds.length);
+        void Promise.all(list.map((key) => (key ? meshByKey(key) : null))).then((meshes) => {
+            if (live) {
+                setLoaded(Object.fromEntries(partIds.flatMap((id, i) => (meshes[i] ? [[id, meshes[i]]] : []))));
+            }
+        });
+        return () => {
+            live = false;
+        };
+    }, [wanted, keys]);
+    return loaded;
+}
+
 function MeasurePanel() {
     const workspace = useStudio((s) => s.workspace);
     const picked = useStudio((s) => s.picked);
-    const partId = picked[0]?.partId ?? '';
-    const kernel = useKernelMesh(partId);
+    const parts = useStudio((s) => s.project?.parts);
+    const assembly = workspace === 'assembly';
+    // In a part: the items of one part, in its own frame. In the assembly: of any components, as they are placed.
+    const partIds = useMemo(() => [...new Set((assembly ? picked : picked.slice(0, 1)).map((p) => p.partId))], [assembly, picked]);
+    const meshes = useKernelMeshes(partIds);
+    const ready = partIds.length > 0 && partIds.every((id) => meshes[id]);
     const sections = useMemo(() => {
-        if (!kernel || picked.length === 0) {
+        if (!ready) {
             return [];
         }
-        return measureSections(measureMesh(kernel), picked.filter((p) => p.partId === partId));
-    }, [kernel, picked, partId]);
+        const joined = placedMeshes(partIds.map((id) => {
+            const part = parts?.find((p) => p.id === id);
+            return { mesh: measureMesh(meshes[id]), matrix: assembly && part ? partMatrix(part) : null };
+        }));
+        const mine = picked.filter((p) => partIds.includes(p.partId));
+        const found = measureSections(joined.mesh, mine.map((p) => {
+            const offset = joined.offsets[partIds.indexOf(p.partId)];
+            return { kind: p.kind, index: p.index + (p.kind === 'face' ? offset.face : offset.edge) };
+        }));
+        // In the assembly each item says which component it is of, numbered as in that component.
+        return found.map((section, i) => {
+            const pick = i < mine.length && assembly ? mine[i] : null;
+            const name = pick && parts?.find((p) => p.id === pick.partId)?.name;
+            return pick && name ? { ...section, title: `${name}: ${section.title.replace(/\d+/, String(pick.index + 1))}` } : section;
+        });
+    }, [ready, meshes, picked, partIds, assembly, parts]);
     const text = sectionsText(sections);
     return (
         <div className="ev">
-            {workspace !== 'part' ? (
-                <p className="tb-note">Open a part to measure it: faces and edges are picked in the part workspace.</p>
+            {workspace !== 'part' && !assembly ? (
+                <p className="tb-note">Open a part or the assembly to measure: faces and edges are picked there.</p>
             ) : picked.length === 0 ? (
                 <p className="tb-note">
-                    Click a face or edge of the part. Shift+click adds a second one, for the distance and angle between them.
+                    {assembly
+                        ? 'Click a face or edge of a component, then one of another component, for the distance and angle between them. Shift+click adds more of the same component.'
+                        : 'Click a face or edge of the part. Shift+click adds a second one, for the distance and angle between them.'}
                 </p>
             ) : (
                 <>
-                    {!kernel && <p className="tb-note">Loading the part's mesh…</p>}
+                    {!ready && <p className="tb-note">Loading the mesh…</p>}
                     <Readout sections={sections} />
                     <p className="tb-note ev-small">
-                        Coordinates in the part's frame, mm. ≈ marks values read from the tessellated surface.
+                        Coordinates in {assembly ? 'the assembly\'s frame, with the components where they are placed' : 'the part\'s frame'}, mm.
+                        ≈ marks values read from the tessellated surface.
+                        {assembly && ' Of a repeated component the first copy is measured.'}
                     </p>
                 </>
             )}
@@ -288,7 +338,7 @@ const measureTool: ToolDef = {
     id: 'measure',
     label: 'Measure',
     icon: 'measure',
-    hint: 'sizes, distances and angles of picked faces and edges',
+    hint: 'sizes, distances and angles of picked faces and edges, in a part or between components',
     noApply: true,
     width: 340,
     top: () => <MeasurePanel />,

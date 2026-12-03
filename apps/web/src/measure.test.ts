@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
     analyseEdge, analyseFace, angleBetween, closestPointTriangle, closestSegmentSegment, fitCircle, isStraight, lineAngle,
-    measurePair, measureSections, minimumDistance, analysePick, polyline, type MeasureMesh,
+    measurePair, measureSections, minimumDistance, analysePick, placedMeshes, polyline, type MeasureMesh,
 } from './measure';
 import type { P3 } from './picking';
 
@@ -223,5 +223,24 @@ describe('measurePair and measureSections', () => {
         expect(Object.fromEntries(sections[2].rows)['Minimum distance']).toBe('40 mm');
         const three = measureSections(mesh, [{ kind: 'edge', index: 0 }, { kind: 'edge', index: 1 }, { kind: 'face', index: 3 }]);
         expect(Object.fromEntries(three[3].rows)['Total length (2 edges)']).toBe('80 mm');
+    });
+});
+
+describe('items of two components, as placed', () => {
+    it('measures between a face of one box and a face of another moved and turned', () => {
+        const box = boxMesh(40, 10, 20);
+        // The second box turned a quarter about Y (x -> -z, z -> x) and moved 100 along X, as three.js writes a matrix.
+        const matrix = [0, 0, -1, 0, 0, 1, 0, 0, 1, 0, 0, 0, 100, 0, 0, 1];
+        const { mesh, offsets } = placedMeshes([{ mesh: box }, { mesh: box, matrix }]);
+        expect(offsets).toEqual([{ face: 0, edge: 0 }, { face: 6, edge: 13 }]);
+        // x+ of the first (x = 40) against z- of the second, which now lies in the plane x = 100.
+        const a = analysePick(mesh, { kind: 'face', index: 1 })!;
+        const b = analysePick(mesh, { kind: 'face', index: offsets[1].face + 4 })!;
+        const pair = measurePair(mesh, a, b);
+        close(pair.planeDistance!, 60);
+        close(pair.separation!.distance, 60);
+        // The moved box keeps its sizes: its long edge is still 40.
+        const edge = analysePick(mesh, { kind: 'edge', index: offsets[1].edge })!;
+        close((edge as { edge: { length: number } }).edge.length, 40);
     });
 });

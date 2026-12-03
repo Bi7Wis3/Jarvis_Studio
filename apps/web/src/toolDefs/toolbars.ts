@@ -67,6 +67,7 @@ export const ASSEMBLY_GROUPS: ToolGroup[] = [
     { id: 'pattern', label: 'Pattern', icon: 'pattern', tools: [patternTool, explodeTool] },
     { id: 'material', label: 'Material', icon: 'material', tools: [materialTool, pictureTool] },
     { id: 'view', label: 'View', icon: 'views', collapse: 5, tools: [viewsTool, fitTool, gridTool, ...displayStyleTools, perspectiveTool, labelsTool] },
+    { id: 'inspect', label: 'Inspect', icon: 'measure', collapse: 1, tools: evaluateTools },
     { id: 'export', label: 'Export', icon: 'stl', collapse: 1, tools: exportTools },
     { id: 'history', label: 'History', icon: 'undo', tools: historyTools },
 ];

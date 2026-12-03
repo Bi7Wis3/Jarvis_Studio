@@ -18,6 +18,59 @@ export interface MeasurePick {
     index: number;
 }
 
+// ---- Several components as one mesh ----------------------------------------------------------------------------
+
+/**
+ * The meshes of several components as one, each where its component is placed (`matrix`: 16 numbers, column by column
+ * as three.js keeps them; none: left as it is), so that items of different components measure against each other in
+ * the assembly's frame. `offsets`: what to add to a face or edge ordinal of each mesh to find it in the joined one.
+ */
+export function placedMeshes(items: { mesh: MeasureMesh; matrix?: ArrayLike<number> | null }[]):
+    { mesh: MeasureMesh; offsets: { face: number; edge: number }[] } {
+    const move = (m: ArrayLike<number> | null | undefined, from: ArrayLike<number>, to: Float64Array, start: number): void => {
+        for (let i = 0; i + 2 < from.length; i += 3) {
+            const [x, y, z] = [from[i], from[i + 1], from[i + 2]];
+            to[start + i] = m ? m[0] * x + m[4] * y + m[8] * z + m[12] : x;
+            to[start + i + 1] = m ? m[1] * x + m[5] * y + m[9] * z + m[13] : y;
+            to[start + i + 2] = m ? m[2] * x + m[6] * y + m[10] * z + m[14] : z;
+        }
+    };
+    const total = (pick: (m: MeasureMesh) => ArrayLike<number>) => items.reduce((n, item) => n + pick(item.mesh).length, 0);
+    const positions = new Float64Array(total((m) => m.positions));
+    const indices = new Uint32Array(total((m) => m.indices));
+    const triFace = new Uint32Array(total((m) => m.triFace));
+    const edges = new Float64Array(total((m) => m.edges));
+    const segEdge = new Uint32Array(total((m) => m.segEdge));
+    const offsets: { face: number; edge: number }[] = [];
+    let [p, i, t, e, g, face, edge] = [0, 0, 0, 0, 0, 0, 0];
+    for (const { mesh, matrix } of items) {
+        offsets.push({ face, edge });
+        move(matrix, mesh.positions, positions, p);
+        for (let k = 0; k < mesh.indices.length; k++) {
+            indices[i + k] = mesh.indices[k] + p / 3;
+        }
+        let faces = 0;
+        for (let k = 0; k < mesh.triFace.length; k++) {
+            triFace[t + k] = mesh.triFace[k] + face;
+            faces = Math.max(faces, mesh.triFace[k] + 1);
+        }
+        move(matrix, mesh.edges, edges, e);
+        let count = 0;
+        for (let k = 0; k < mesh.segEdge.length; k++) {
+            segEdge[g + k] = mesh.segEdge[k] + edge;
+            count = Math.max(count, mesh.segEdge[k] + 1);
+        }
+        p += mesh.positions.length;
+        i += mesh.indices.length;
+        t += mesh.triFace.length;
+        e += mesh.edges.length;
+        g += mesh.segEdge.length;
+        face += faces;
+        edge += count;
+    }
+    return { mesh: { positions, indices, triFace, edges, segEdge }, offsets };
+}
+
 // ---- Vector helpers ----------------------------------------------------------------------------------------
 
 const sub = (a: P3, b: P3): P3 => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];

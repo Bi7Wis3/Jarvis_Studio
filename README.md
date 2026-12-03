@@ -85,6 +85,9 @@ and speech input, install Python 3 and run **Set up voice and speech** from the 
   key drag suppress the mates that hold it, say which, and take the parts mated to it along. A mate folder
   suppresses or unsuppresses all its mates at once. Hidden parts are left
   unbuilt until you show them again, so a project opens on the parts you can see.
+- **Measure and mass properties:** pick one or two faces or edges for their sizes and the distance and angle between
+  them, in a part or in the assembly between any two components as they are placed; mass, volume, centre of mass and
+  inertia per part or for the whole assembly.
 - **Project files:** File > Save and Save As write a `.jarvis` file wherever you like, holding the design with every
   imported file and picture it uses and a preview picture; File > Open brings one back as a project. The format is in
   [docs/FILE_FORMAT.md](docs/FILE_FORMAT.md). Inside the studio every change is saved as you work. To see a whole

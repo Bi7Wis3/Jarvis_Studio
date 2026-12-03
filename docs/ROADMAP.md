@@ -81,8 +81,8 @@ Tree
 - [ ] Mates/joints: coincident, concentric, distance, angle, rigid, revolute, slider, cylindrical, ball, gear.
 - [ ] Degrees of freedom shown, drag to move within mates, motion study, interference and clearance check.
 - [ ] Edit part in assembly context, references between parts, sub-assemblies, BOM.
-- [ ] Next (asked 2026-12-01): Measure in the assembly, between faces, edges and points of any components (today the
-  tool works only in the part workspace).
+- [x] Measure in the assembly (asked 2026-12-01): between faces and edges of any components, as they are placed.
+  Still to come there: points and vertices, and which copy of a repeated component was clicked.
 - [x] Show and hide mates (asked 2026-12-01, decided 2026-12-03): hiding a mate is suppressing it. Suppress and
   Unsuppress on a mate, a selection of mates or a mate folder do it, with the eye icons other tree items hide with.
 
