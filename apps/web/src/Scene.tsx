@@ -13,7 +13,7 @@ import { buildGeometry, instanceTransforms } from '@jarvis/core/geometry';
 import { layoutLabels } from './Labels';
 import { useKernelMesh, type KernelMesh } from './meshes';
 import { edgeSegments, faceSoup, facesAndEdges, nearestEdge, pixelSize, type P3, type PickedEntity } from './picking';
-import { clearPicked, pickEntity, select, setWorkspace, useStudio } from './state';
+import { clearPicked, pickEntity, select, setWorkspace, modelWorkspace, useStudio } from './state';
 import { chooseFace, sketchWasDiscarded, useSketcher } from './sketcher';
 import { planePickerSize, SketchLayer, SketchSteps, sketchView } from './SketchLayer';
 import { ReferenceGeometry } from './ReferenceGeometry';
@@ -1212,7 +1212,7 @@ export function Scene({ project }: { project: Project }) {
             <SectionClipping />
 
             {parts.map((part) => {
-                const look = partLook(part.id, { workspace, activePart: activeShown ? activePart : null, partView, focus });
+                const look = partLook(part.id, { workspace: modelWorkspace(workspace), activePart: activeShown ? activePart : null, partView, focus });
                 if (look === 'hidden') {
                     return null;
                 }

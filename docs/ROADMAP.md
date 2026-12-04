@@ -102,7 +102,9 @@ Tree
 - [x] Section view (up to three planes, caps), draft analysis, curvature colours and zebra stripes, wall-thickness
   analysis. Missing: zonal sections, curvature combs.
 - [x] STL, STEP, 3MF and DXF export; STEP, IGES, STL and SLDPRT import. Missing: DXF/SVG import into a sketch.
-- [ ] 2D drawings: standard/section/detail views, dimensions, GD&T, title block, PDF/DXF export.
+- [x] 2D drawings: standard/section/detail views, dimensions, GD&T, title block, PDF/DXF export (Drawing workspace,
+  see FEATURE_OPTIONS Drawings). Missing: shaded views, aligned/half/offset sections, ordinate and baseline
+  dimensions, balloons and BOM tables, DWG.
 - [ ] Rendering / appearances beyond materials.
 
 ## Phase 5: CAM

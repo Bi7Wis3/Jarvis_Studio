@@ -16,6 +16,7 @@ import { CadKernel } from './cad/kernel.js';
 import { CadActivityFeed } from './cadActivity.js';
 import { modelSketchRequest } from './modelSketch.js';
 import { createHostTools } from './hostTools.js';
+import { DrawingGeometry, drawingTools, drawingViewRequest } from './drawings.js';
 import { MeshService } from './meshes.js';
 import { registerMcpHttp } from './mcpHttp.js';
 import { guardHost } from './hostGuard.js';
@@ -127,14 +128,17 @@ function capture(options: { png?: boolean } = {}): Promise<Buffer> {
     });
 }
 
+const host = {
+    capture,
+    download: (filename: string) => broadcast({ type: 'download', url: `/api/exports/${filename}`, filename }),
+    meshes,
+    kernel,
+};
+const drawingGeometry = new DrawingGeometry(kernel);
 const tools = [
     ...createTools(store),
-    ...createHostTools(store, {
-        capture,
-        download: (filename) => broadcast({ type: 'download', url: `/api/exports/${filename}`, filename }),
-        meshes,
-        kernel,
-    }),
+    ...createHostTools(store, host),
+    ...drawingTools(store, host, drawingGeometry),
     ...mateTools(store, kernel),
     ...jarvisFileTools(store, { thumbnail: () => capture({ png: true }) }),
 ];
@@ -441,6 +445,15 @@ app.post('/api/preview', async (request, reply) => {
         }
         throw error;
     }
+});
+
+/** A drawing view's projection (2D drawings): the browser works out what the view shows, the kernel projects it. */
+app.post('/api/drawing-view', async (request, reply) => {
+    const parsed = drawingViewRequest.safeParse(request.body);
+    if (!parsed.success) {
+        return reply.code(400).send({ error: 'Expected a drawing view projection: source, frame and an optional section.' });
+    }
+    return drawingGeometry.get(store.get(), parsed.data);
 });
 
 /** Model geometry for an open sketch: the part's edges as seen from the sketch plane, picks, a section, a silhouette. */

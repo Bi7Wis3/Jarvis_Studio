@@ -17,6 +17,9 @@ import { ViewMenu } from './viewMenu';
 import { OptionsPage } from './OptionsPage';
 import { useOptions } from './options';
 import { qualityTitle } from './aiModels';
+import { DrawingWorkspace } from './drawing/DrawingWorkspace';
+import { DrawingPanel } from './drawing/DrawingPanel';
+import { DrawingToolbar } from './drawing/DrawingToolbar';
 
 const QUICK_ACTIONS: { label: string; action: ViewAction }[] = [
     { label: 'Explode', action: 'explode' },
@@ -243,21 +246,23 @@ export function App() {
     const project = useStudio((s) => s.project);
     const subtitle = useStudio((s) => s.subtitle);
     const error = useStudio((s) => s.error);
+    const drawing = useStudio((s) => s.workspace === 'drawing');
 
     return (
         <main>
             <ErrorBoundary>{project && <Scene project={project} />}</ErrorBoundary>
             <div className="vignette" />
-            {project && <Labels project={project} />}
+            {project && !drawing && <Labels project={project} />}
+            {project && drawing && <ErrorBoundary><DrawingWorkspace /></ErrorBoundary>}
             <header>
                 <FileMenu />
             </header>
-            <Browser />
+            {drawing ? <DrawingPanel /> : <Browser />}
             <Orb />
             <StatusChip />
             <Activity />
-            {project && <Toolbar />}
-            {project && <Hud />}
+            {project && (drawing ? <DrawingToolbar /> : <Toolbar />)}
+            {project && !drawing && <Hud />}
             <ViewMenu />
             <OptionsPage />
             <footer>

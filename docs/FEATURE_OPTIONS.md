@@ -517,6 +517,39 @@ Reference geometry
   the pull direction, the adjustment triad, custom class colours, critical features list for thickness (the kernel
   does not map thickness to features), curvature combs on faces, Jarvis tools for these analyses.
 
+## Drawings
+
+Reference: `docs/SOLIDWORKS_REFERENCE.md` Part F. A Drawing workspace (Part / Assembly / Drawing switch): the sheet
+in place of the 3D view, the drawing tree and the tool forms in the left panel, ghosts of new views and annotations
+following the pointer.
+
+- [~] Sheets: size (A0 to A4, ANSI A to E, custom), portrait, scale, first or third angle, next view and datum
+  labels, sheet format (border, zones, title block with the projection symbol) on or off, title block fields, drawing
+  options (decimals, text height, arrows, trailing zeros, parentheses, auto center marks), several sheets with tabs.
+  Not there: sheet format files, zone distribution options, custom property links.
+- [~] Standard 3 view and Model view: a part or the whole assembly; front, back, top, bottom, left, right,
+  isometric, dimetric, trimetric; wireframe, hidden lines visible, hidden lines removed; tangent edges visible, with
+  font or removed; quality automatic, high (exact) or draft (mesh, for threads and springs); scale sheet or custom;
+  projected or true dimensions; label; lock. Not there: shaded styles, mirror views, configurations, exploded state,
+  annotations imported from the model.
+- [x] Projected view: eight directions (diagonals pictorial), parent's scale and style, aligned (can be broken).
+- [~] Section view: horizontal, vertical or auxiliary cutting line, flip, label, partial, slice, depth, hatch
+  (ANSI31, ANSI32, ANSI37, solid; scale, angle), emphasize outline. Not there: aligned and half sections, offsets,
+  custom cutting lines, hatch per component.
+- [~] Detail view: circle, five styles, full or no outline, label, scale. Not there: profile details, jagged outline,
+  pin position.
+- [~] Smart dimension: length, distance, angle, diameter, radius from picked edges, vertices and circles;
+  horizontal, vertical or aligned by placement; tolerance (none, basic, bilateral, symmetric, limit, min, max),
+  decimals, prefix, suffix, override, parentheses; dangling dimensions shown in their own colour. Not there: ordinate,
+  baseline, chain and chamfer dimensions, fits, dual units, Model Items.
+- [~] Annotations: note (border, leader, align, angle, bold, uppercase), center mark (extended, size, automatic on
+  new views), centerline (two edges), geometric tolerance (14 symbols, diameter zone, modifier, up to three datums),
+  datum feature, surface finish (symbol, roughness, method, lay, all around). Not there: balloons, BOM and hole
+  tables, weld symbols, revision tables, cosmetic threads, rich text and symbol library, layers.
+- [~] Save as PDF (all sheets), DXF (R12, a layer and line type per pen) and SVG; the Jarvis tools `drawing_create`,
+  `drawing_add_views`, `drawing_get`, `drawing_view_geometry`, `drawings_set`, `drawing_remove`, `drawing_export`.
+  Not there: DWG, images, weight computed for the title block.
+
 ## Settings, view and selection behaviour
 
 Not started unless marked; each item is described in `docs/SOLIDWORKS_REFERENCE.md` part E.

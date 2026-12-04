@@ -48,7 +48,7 @@ function fitsBed(size: Vec3, bed: Vec3): boolean {
 }
 
 /** World placements of every copy of a part: its own position and rotation, then its repeat copies. */
-function placements(part: Part): Placement[] {
+export function placements(part: Part): Placement[] {
     const [rx, ry, rz] = part.rotation.map((d) => MathUtils.degToRad(d));
     const local = new Matrix4().compose(new Vector3(...part.position),
         new Quaternion().setFromEuler(new Euler(rx, ry, rz, 'XYZ')), new Vector3(1, 1, 1));
@@ -84,7 +84,7 @@ interface MeasureItemArgs {
 const vec3 = z.tuple([z.number(), z.number(), z.number()]);
 
 /** A placement as 16 numbers, column by column (three.js order). */
-function placementMatrix(p: Placement): number[] {
+export function placementMatrix(p: Placement): number[] {
     const r = p.rotation;
     return [r[0][0], r[1][0], r[2][0], 0, r[0][1], r[1][1], r[2][1], 0, r[0][2], r[1][2], r[2][2], 0, ...p.translation, 1];
 }

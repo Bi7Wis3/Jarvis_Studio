@@ -5,7 +5,7 @@
 import { useMemo, useState, type DragEvent } from 'react';
 import { Icon } from './icons';
 import { useSketcher } from './sketcher';
-import { useStudio } from './state';
+import { modelWorkspace, useStudio } from './state';
 import { familyOf } from './toolFamilies';
 import { ASSEMBLY_GROUPS, PART_GROUPS, SKETCH_GROUPS, type ToolDef, type ToolGroup } from './toolDefs';
 import {
@@ -26,7 +26,7 @@ export function modeGroups(mode: ToolbarMode): ToolGroup[] {
 export function useToolbarMode(): ToolbarMode {
     const workspace = useStudio((s) => s.workspace);
     const sketching = useSketcher((s) => s.active);
-    return sketching ? 'sketch' : workspace;
+    return sketching ? 'sketch' : modelWorkspace(workspace);
 }
 
 const SIZES: { value: IconSize; label: string }[] = [{ value: 'small', label: 'Small' }, { value: 'medium', label: 'Medium' }, { value: 'large', label: 'Large' }];

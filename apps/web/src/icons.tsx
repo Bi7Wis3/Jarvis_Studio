@@ -13,6 +13,7 @@ import { DISPLAY_STYLE_ICONS } from './displayStyleIcons';
 import { IMPORT_ICONS } from './importIcons';
 import { MATE_ICONS } from './mates/mateIcons';
 import { HELIX_ICONS } from './helixIcons';
+import { DRAWING_ICONS } from './drawing/drawingIcons';
 
 const PATHS: Record<string, ReactNode> = {
     sketch: (
@@ -658,6 +659,7 @@ const PATHS: Record<string, ReactNode> = {
     ...IMPORT_ICONS,
     ...MATE_ICONS,
     ...HELIX_ICONS,
+    ...DRAWING_ICONS,
 };
 
 export type IconName = keyof typeof PATHS;

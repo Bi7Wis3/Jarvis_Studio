@@ -1,6 +1,8 @@
 // The CAD kernel as the server sees it: OpenCascade runs in a worker thread, one job at a time, with meshes
 // cached by meshKey.
 
+import type { ViewProjection } from '@jarvis/core/drawing';
+import type { ViewGeometry } from '@jarvis/core/drawingCompose';
 import type { Vec3 } from '@jarvis/core';
 import type { MeasureExactResult, MeasureRef } from './measureExact.js';
 import type { Interference, InterferenceOptions } from './interference.js';
@@ -106,7 +108,8 @@ type JobRequest = Omit<Extract<WorkerRequest, { type: 'mesh' }>, 'id'> | Omit<Ex
     | Omit<Extract<WorkerRequest, { type: 'entities' }>, 'id'>
     | Omit<Extract<WorkerRequest, { type: 'measure' }>, 'id'>
     | Omit<Extract<WorkerRequest, { type: 'interference' }>, 'id'>
-    | Omit<Extract<WorkerRequest, { type: 'faceOutline' }>, 'id'>;
+    | Omit<Extract<WorkerRequest, { type: 'faceOutline' }>, 'id'>
+    | Omit<Extract<WorkerRequest, { type: 'drawingView' }>, 'id'>;
 
 interface Job {
     request: JobRequest;
@@ -307,6 +310,15 @@ export class CadKernel {
         return this.run({ type: 'faceOutline', part: { shape: part.shape, features: part.features }, print, context, pick }, part) as Promise<DxfEntity[]>;
     }
 
+    /** A drawing view's projection of placed solids (drawingView.ts). Not cached here (see drawings.ts). */
+    drawingView(parts: { part: Pick<Part, 'shape' | 'features'>; context?: CombineContext }[], print: PrintSettings,
+        items: { shape: number; matrix: number[] | null }[], projection: Pick<ViewProjection, 'frame' | 'section' | 'quality'>): Promise<ViewGeometry> {
+        return this.run({
+            type: 'drawingView', print, items, projection,
+            parts: parts.map(({ part, context }) => ({ part: { shape: part.shape, features: part.features }, ...(context ? { context } : {}) })),
+        }) as Promise<ViewGeometry>;
+    }
+
     /** Reads a CAD file (STEP, STL...) and stores its bodies as assets, in the worker; see import/job.ts. */
     importFile(job: ImportJob): Promise<ImportJobResult> {
         return this.run({ type: 'import', job }) as Promise<ImportJobResult>;
@@ -412,7 +424,8 @@ export class CadKernel {
                 : 'mesh' in message ? message.mesh : 'props' in message ? message.props : 'model' in message ? message.model
                 : 'freecad' in message ? message.freecad : 'imported' in message ? message.imported
                     : 'entities' in message ? message.entities : 'measured' in message ? message.measured
-                    : 'interferences' in message ? message.interferences : 'outline' in message ? message.outline : message.step);
+                    : 'interferences' in message ? message.interferences : 'outline' in message ? message.outline
+                    : 'drawing' in message ? message.drawing : message.step);
         } else {
             current.job.reject(new CadBuildError(message.error, message.partial));
         }

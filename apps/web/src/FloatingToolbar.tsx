@@ -9,7 +9,7 @@ import {
 } from './floatingToolbars';
 import { ContextMenu, type MenuEntry } from './menus';
 import { useSketcher } from './sketcher';
-import { useStudio } from './state';
+import { modelWorkspace, useStudio } from './state';
 import type { ToolDef } from './toolDefs';
 import { arrangeToolbars, type ArrangedToolbar, type ToolbarMode } from './toolbarLayout';
 import { modeGroups } from './toolbarOptions';
@@ -204,7 +204,7 @@ export function FloatingToolbars({ toolbars, button }: { toolbars: readonly Arra
 
 /** The mode the toolbar is in now: sketching, else the workspace. */
 export function toolbarModeNow(): ToolbarMode {
-    return useSketcher.getState().active ? 'sketch' : useStudio.getState().workspace;
+    return useSketcher.getState().active ? 'sketch' : modelWorkspace(useStudio.getState().workspace);
 }
 
 /** View > Toolbars for the mode the app is in now (the view's right-click menu). */

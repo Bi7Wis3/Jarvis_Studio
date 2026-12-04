@@ -2,7 +2,7 @@ import { Vector3, type Camera } from 'three';
 import { shapeHalfExtents, type Part, type Project, type Vec3 } from '@jarvis/core';
 import { partLook } from './partView';
 import { useSketcher } from './sketcher';
-import { useStudio } from './state';
+import { modelWorkspace, useStudio } from './state';
 
 const ROW_GAP = 36;
 const COLUMN_GAP = 120;
@@ -48,7 +48,7 @@ export function labelledParts(project: Project, view: LabelView): Part[] {
 
 function currentView(): LabelView {
     const { workspace, activePart, partView } = useStudio.getState();
-    return { workspace, activePart, partView, sketching: useSketcher.getState().active };
+    return { workspace: modelWorkspace(workspace), activePart, partView, sketching: useSketcher.getState().active };
 }
 
 function spread(rows: Anchor[], height: number): void {
@@ -133,7 +133,7 @@ export function Labels({ project }: { project: Project }) {
     const activePart = useStudio((s) => s.activePart);
     const partView = useStudio((s) => s.partView);
     const sketching = useSketcher((s) => s.active);
-    const parts = labelledParts(project, { workspace, activePart, partView, sketching });
+    const parts = labelledParts(project, { workspace: modelWorkspace(workspace), activePart, partView, sketching });
     return (
         <div className={`labels ${project.view.labels ? 'on' : ''}`}>
             <svg>

@@ -28,9 +28,10 @@ interface StudioState {
     mode: 'select' | 'sketch';
     /**
      * CAD workspace. part: edit one part's history (sketches and features) in isolation;
-     * assembly: place, fasten, pattern and explode parts. Local to this browser.
+     * assembly: place, fasten, pattern and explode parts; drawing: 2D drawing sheets of the parts and the assembly.
+     * Local to this browser.
      */
-    workspace: 'part' | 'assembly';
+    workspace: 'part' | 'assembly' | 'drawing';
     /** The part being edited in the part workspace. */
     activePart: string | null;
     /**
@@ -403,9 +404,14 @@ export function refit(): void {
     useStudio.setState((s) => ({ refit: s.refit + 1 }));
 }
 
+/** The 3D workspace the model views follow: the drawing workspace shows the assembly behind its sheets. */
+export function modelWorkspace(workspace: StudioState['workspace']): 'part' | 'assembly' {
+    return workspace === 'part' ? 'part' : 'assembly';
+}
+
 /** Switches workspace. Entering the part workspace edits `partId`, else the selected part, else the first. */
 export function setWorkspace(
-    workspace: 'part' | 'assembly',
+    workspace: 'part' | 'assembly' | 'drawing',
     partId?: string,
     partView?: 'isolated' | 'inContext',
 ): void {
