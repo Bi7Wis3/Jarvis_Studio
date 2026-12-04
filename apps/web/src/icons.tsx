@@ -261,6 +261,40 @@ const PATHS: Record<string, ReactNode> = {
             <path d="M6.5 8.5v3M9.5 8.5v2M12.5 8.5v3M15.5 8.5v2M18.5 8.5v3" />
         </g>
     ),
+    section: (
+        <>
+            <path d="M4 9l8-4 8 4v6l-8 4-8-4z" opacity="0.45" />
+            <path d="M12 5v14M4 9l8 4 8-4" opacity="0.45" />
+            <path d="M3 4l18 16" />
+            <path d="M12 13l8-4v6l-8 4z" fill="currentColor" opacity="0.35" />
+        </>
+    ),
+    'draft-analysis': (
+        <>
+            <path d="M7 20l2-14h6l2 14z" />
+            <path d="M12 2v5M10 4.5l2 2.5 2-2.5" />
+            <path d="M8 13h8" opacity="0.5" />
+        </>
+    ),
+    'thickness-analysis': (
+        <>
+            <path d="M4 6h16M4 18h16" />
+            <path d="M12 8v8M10 10l2-2 2 2M10 14l2 2 2-2" />
+        </>
+    ),
+    curvature: (
+        <>
+            <path d="M3 18c4 0 5-12 9-12s5 12 9 12" />
+            <path d="M8 13l-2-2M12 9V6M16 13l2-2" opacity="0.6" />
+        </>
+    ),
+    interference: (
+        <>
+            <rect x="3" y="6" width="11" height="11" rx="1" />
+            <rect x="10" y="3" width="11" height="11" rx="1" />
+            <rect x="10" y="6" width="4" height="8" fill="currentColor" opacity="0.5" stroke="none" />
+        </>
+    ),
     mass: (
         <>
             <path d="M6.5 9h11l2.5 11.5h-16z" />

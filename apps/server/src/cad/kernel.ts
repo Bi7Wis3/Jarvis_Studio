@@ -1,6 +1,10 @@
 // The CAD kernel as the server sees it: OpenCascade runs in a worker thread, one job at a time, with meshes
 // cached by meshKey.
 
+import type { Vec3 } from '@jarvis/core';
+import type { MeasureExactResult, MeasureRef } from './measureExact.js';
+import type { Interference, InterferenceOptions } from './interference.js';
+import type { DxfEntity } from '../export/dxf.js';
 import { Worker } from 'node:worker_threads';
 import type { Feature, Part, PrintSettings, Project } from '@jarvis/core';
 import { meshKey } from './key.js';
@@ -99,7 +103,10 @@ type JobRequest = Omit<Extract<WorkerRequest, { type: 'mesh' }>, 'id'> | Omit<Ex
     | Omit<Extract<WorkerRequest, { type: 'props' }>, 'id'> | Omit<Extract<WorkerRequest, { type: 'project' }>, 'id'>
     | Omit<Extract<WorkerRequest, { type: 'freecad' }>, 'id'>
     | Omit<Extract<WorkerRequest, { type: 'import' }>, 'id'>
-    | Omit<Extract<WorkerRequest, { type: 'entities' }>, 'id'>;
+    | Omit<Extract<WorkerRequest, { type: 'entities' }>, 'id'>
+    | Omit<Extract<WorkerRequest, { type: 'measure' }>, 'id'>
+    | Omit<Extract<WorkerRequest, { type: 'interference' }>, 'id'>
+    | Omit<Extract<WorkerRequest, { type: 'faceOutline' }>, 'id'>;
 
 interface Job {
     request: JobRequest;
@@ -274,6 +281,32 @@ export class CadKernel {
         return promise;
     }
 
+    /**
+     * Exact sizes, distances and angles of items on parts (measureExact.ts): `parts` to build, `items` naming one of
+     * them by index with the placement of the copy and what was picked (part frame). Not cached.
+     */
+    measure(parts: { part: Pick<Part, 'shape' | 'features'>; context?: CombineContext }[], print: PrintSettings,
+        items: { shape: number; matrix: number[] | null; ref: MeasureRef }[]): Promise<MeasureExactResult> {
+        return this.run({
+            type: 'measure', print, items,
+            parts: parts.map(({ part, context }) => ({ part: { shape: part.shape, features: part.features }, ...(context ? { context } : {}) })),
+        }) as Promise<MeasureExactResult>;
+    }
+
+    /** Interferences between placed component copies (interference.ts). Not cached. */
+    interference(parts: { part: Pick<Part, 'shape' | 'features'>; context?: CombineContext }[], print: PrintSettings,
+        components: { shape: number; matrix: number[] | null }[], options: InterferenceOptions): Promise<Interference[]> {
+        return this.run({
+            type: 'interference', print, components, options,
+            parts: parts.map(({ part, context }) => ({ part: { shape: part.shape, features: part.features }, ...(context ? { context } : {}) })),
+        }) as Promise<Interference[]>;
+    }
+
+    /** A flat face's outline in the face's own 2D frame, for DXF (faceOutline.ts). Not cached. */
+    faceOutline(part: Pick<Part, 'shape' | 'features'>, print: PrintSettings, pick: { at: Vec3; normal?: Vec3 }, context?: CombineContext): Promise<DxfEntity[]> {
+        return this.run({ type: 'faceOutline', part: { shape: part.shape, features: part.features }, print, context, pick }, part) as Promise<DxfEntity[]>;
+    }
+
     /** Reads a CAD file (STEP, STL...) and stores its bodies as assets, in the worker; see import/job.ts. */
     importFile(job: ImportJob): Promise<ImportJobResult> {
         return this.run({ type: 'import', job }) as Promise<ImportJobResult>;
@@ -378,7 +411,8 @@ export class CadKernel {
             current.job.resolve('change' in message ? { mesh: message.mesh, change: message.change, changeMs: message.changeMs }
                 : 'mesh' in message ? message.mesh : 'props' in message ? message.props : 'model' in message ? message.model
                 : 'freecad' in message ? message.freecad : 'imported' in message ? message.imported
-                    : 'entities' in message ? message.entities : message.step);
+                    : 'entities' in message ? message.entities : 'measured' in message ? message.measured
+                    : 'interferences' in message ? message.interferences : 'outline' in message ? message.outline : message.step);
         } else {
             current.job.reject(new CadBuildError(message.error, message.partial));
         }

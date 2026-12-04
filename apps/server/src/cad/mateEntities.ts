@@ -85,7 +85,7 @@ function normalAt(face: Face, at: Vec3): Vec3 | null {
 }
 
 /** A face's analytic geometry: plane, cylinder, cone or sphere, else a surface no standard mate takes. */
-function faceGeometry(face: Face, at: Vec3): MateGeom {
+export function faceGeometry(face: Face, at: Vec3): MateGeom {
     const oc = getOC();
     const [r, gc] = localGC();
     try {

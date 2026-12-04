@@ -977,6 +977,10 @@ export type Repeat =
     | { kind: 'linear'; count: number; step: Vec3 };
 
 export interface Material {
+    /** What it is made of, e.g. "PETG" (mass properties and the BOM use it). */
+    name?: string;
+    /** g/cm³, for mass properties. */
+    density?: number;
     color: string;
     metalness: number;
     roughness: number;

@@ -1,11 +1,16 @@
 // Evaluate tools (measure, mass properties, ...), kept apart from toolDefs.tsx. The Inspect group of the part and
 // assembly toolbars includes them after Check. Neither changes the model.
 
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { create } from 'zustand';
+import { instanceTransforms } from '@jarvis/core/geometry';
 import type { Part } from '@jarvis/core';
 import type { Ctx, ToolDef, Values } from './toolDefs';
 import { Euler, MathUtils, Matrix4, Quaternion, Vector3 } from 'three';
-import { measureSections, placedMeshes, sectionsText, type MeasureMesh, type MeasureSection } from './measure';
+import { analysePick, measureSections, placedMeshes, sectionsText, type ArcMode, type MeasureMesh, type MeasureOptions, type MeasureSection } from './measure';
+import { useMeasureMode } from './measureMode';
+import { optionsNow } from './options';
+import { facesAndEdges, samePick, type P3, type PickedEntity } from './picking';
 import { meshByKey, type KernelMesh } from './meshes';
 import { clearPicked, runTool, useStudio } from './state';
 
@@ -161,8 +166,9 @@ function massSections(numbers: MassNumbers): MeasureSection[] {
 }
 
 function MassResults({ values, ctx }: { values: Values; ctx: Ctx }) {
+    const own = values.material === 'own';
     const density = Number(values.density);
-    const valid = Number.isFinite(density) && density > 0 && density <= 30;
+    const valid = own || (Number.isFinite(density) && density > 0 && density <= 30);
     const partId = ctx.part?.id;
     // Rerun when any part is rebuilt (an edit, undo, another part combined into this one).
     const meshes = useStudio((s) => JSON.stringify(s.meshes.keys));
@@ -175,7 +181,7 @@ function MassResults({ values, ctx }: { values: Values; ctx: Ctx }) {
         let live = true;
         const timer = setTimeout(() => {
             setBusy(true);
-            void runTool('mass_properties', { ...(partId ? { partIds: [partId] } : {}), density }).then((r) => {
+            void runTool('mass_properties', { ...(partId ? { partIds: [partId] } : {}), ...(own ? {} : { density }) }).then((r) => {
                 if (live) {
                     setAnswer(r);
                     setBusy(false);
@@ -186,7 +192,7 @@ function MassResults({ values, ctx }: { values: Values; ctx: Ctx }) {
             live = false;
             clearTimeout(timer);
         };
-    }, [partId, density, valid, meshes]);
+    }, [partId, density, own, valid, meshes]);
     const parsed = useMemo(() => (answer && !answer.isError ? parseMassAnswer(answer.text) : null), [answer]);
     return (
         <div className="ev">
@@ -216,13 +222,19 @@ const massTool: ToolDef = {
     fields: () => [
         {
             key: 'material', label: 'Material', kind: 'select',
-            options: [...DENSITIES.map((d) => ({ value: d.value, label: `${d.label} (${d.density} g/cm³)` })), { value: 'custom', label: 'Custom' }],
+            options: [
+                { value: 'own', label: 'Each part\'s own material' },
+                ...DENSITIES.map((d) => ({ value: d.value, label: `${d.label} (${d.density} g/cm³)` })),
+                { value: 'custom', label: 'Custom' },
+            ],
         },
-        { key: 'density', label: 'Density', kind: 'number', unit: 'g/cm³', step: 0.01, min: 0.01 },
+        { key: 'density', label: 'Density', kind: 'number', unit: 'g/cm³', step: 0.01, min: 0.01, show: (v) => v.material !== 'own' },
     ],
     defaults: (ctx) => {
         const d = defaultDensity(ctx);
-        return { material: d.value, density: String(d.density) };
+        const parts = ctx.part ? [ctx.part] : (ctx.project?.parts ?? []);
+        // Parts given a density in the Material form keep it, unless one is chosen here.
+        return { material: parts.some((p) => p.material.density) ? 'own' : d.value, density: String(d.density) };
     },
     onChange: (key, v): Values | undefined => {
         if (key === 'material') {
@@ -248,10 +260,22 @@ export function measureMesh(kernel: KernelMesh): MeasureMesh {
     };
 }
 
-/** Where a part's own frame sits in the assembly: its position and rotation (a repeated part: its first copy). */
+/** Where a part's own frame sits in the assembly: its position and rotation (copy 0 of a repeated part). */
 export function partMatrix(part: Pick<Part, 'position' | 'rotation'>): number[] {
     const [x, y, z] = part.rotation.map(MathUtils.degToRad);
     return new Matrix4().compose(new Vector3(...part.position), new Quaternion().setFromEuler(new Euler(x, y, z)), new Vector3(1, 1, 1)).toArray();
+}
+
+/**
+ * Where one copy of a part sits: in the assembly the copy's repeat step after the part's placement, as the view
+ * draws it; in a part only the repeat step (the part's own frame). Null for the first copy in a part.
+ */
+export function copyMatrix(part: Pick<Part, 'position' | 'rotation' | 'repeat'>, copy: number, assembly: boolean): number[] | null {
+    const instance = instanceTransforms(part)[copy] ?? new Matrix4();
+    if (!assembly) {
+        return copy ? instance.toArray() : null;
+    }
+    return instance.clone().multiply(new Matrix4().fromArray(partMatrix(part))).toArray();
 }
 
 /** The loaded meshes of the parts with these ids, by part id (a part still loading is left out). */
@@ -275,54 +299,166 @@ function useKernelMeshes(partIds: string[]): Record<string, KernelMesh> {
     return loaded;
 }
 
-function MeasurePanel() {
+const PLANES: Record<string, { name: string; normal: P3 }> = {
+    top: { name: 'Top plane', normal: [0, 1, 0] },
+    front: { name: 'Front plane', normal: [0, 0, 1] },
+    right: { name: 'Right plane', normal: [1, 0, 0] },
+};
+
+/** The form's values as measuring options (the projection face, when chosen, is found from the picks). */
+export function measureOptions(v: Values): MeasureOptions {
+    const mode = (x: unknown): ArcMode => (x === 'minimum' || x === 'maximum' ? x : 'centre');
+    const arc = String(v.arc ?? 'centre');
+    const decimals = Math.round(Number(v.decimals));
+    return {
+        arcs: arc === 'custom' ? [mode(v.arcFirst), mode(v.arcSecond)] : [mode(arc), mode(arc)],
+        xyz: v.xyz !== false,
+        unit: (['mm', 'cm', 'm', 'in'] as const).find((u) => u === v.unit) ?? 'mm',
+        decimals: Number.isFinite(decimals) ? Math.min(8, Math.max(0, decimals)) : 3,
+        projection: PLANES[String(v.project)] ?? null,
+    };
+}
+
+/** Earlier readouts of this session, newest first (Measurement history). */
+const useMeasureHistory = create<{ entries: { at: string; text: string }[] }>(() => ({ entries: [] }));
+const HISTORY_SIZE = 20;
+
+function remember(text: string): void {
+    if (!text) {
+        return;
+    }
+    const at = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+    useMeasureHistory.setState((s) => (s.entries[0]?.text === text ? s : { entries: [{ at, text }, ...s.entries].slice(0, HISTORY_SIZE) }));
+}
+
+function MeasureHistory() {
+    const entries = useMeasureHistory((s) => s.entries);
+    if (entries.length === 0) {
+        return null;
+    }
+    return (
+        <details className="ev-history">
+            <summary>Measurement history ({entries.length})</summary>
+            {entries.map((entry, i) => (
+                <div key={`${entry.at}-${i}`} className="ev-block">
+                    <div className="ev-title">{entry.at}</div>
+                    <pre className="tb-result">{entry.text}</pre>
+                    <div className="ev-actions"><CopyButton text={entry.text} /></div>
+                </div>
+            ))}
+            <div className="ev-actions">
+                <button type="button" onClick={() => useMeasureHistory.setState({ entries: [] })}>Clear history</button>
+            </div>
+        </details>
+    );
+}
+
+function MeasurePanel({ values }: { values: Values }) {
     const workspace = useStudio((s) => s.workspace);
     const picked = useStudio((s) => s.picked);
     const parts = useStudio((s) => s.project?.parts);
     const assembly = workspace === 'assembly';
+    const pointToPoint = values.pointToPoint === true;
+    // Clicks near edge ends pick vertices while the form is open (measureMode.ts); vertices and points go with it.
+    useEffect(() => {
+        useMeasureMode.setState({ open: true, pointToPoint });
+    }, [pointToPoint]);
+    useEffect(() => () => {
+        useMeasureMode.setState({ open: false, pointToPoint: false });
+        const { picked: now } = useStudio.getState();
+        if (now.some((p) => p.kind === 'vertex' || p.kind === 'point')) {
+            useStudio.setState({ picked: facesAndEdges(now) });
+        }
+    }, []);
     // In a part: the items of one part, in its own frame. In the assembly: of any components, as they are placed.
-    const partIds = useMemo(() => [...new Set((assembly ? picked : picked.slice(0, 1)).map((p) => p.partId))], [assembly, picked]);
+    const partIds = useMemo(() => [...new Set((assembly ? picked : picked.filter((p) => p.partId === picked[0]?.partId)).map((p) => p.partId))],
+        [assembly, picked]);
     const meshes = useKernelMeshes(partIds);
     const ready = partIds.length > 0 && partIds.every((id) => meshes[id]);
+    const options = measureOptions(values);
+    const optionsKey = JSON.stringify(values);
     const sections = useMemo(() => {
         if (!ready) {
             return [];
         }
-        const joined = placedMeshes(partIds.map((id) => {
-            const part = parts?.find((p) => p.id === id);
-            return { mesh: measureMesh(meshes[id]), matrix: assembly && part ? partMatrix(part) : null };
-        }));
+        // One mesh per picked copy of each part, each where that copy is.
         const mine = picked.filter((p) => partIds.includes(p.partId));
-        const found = measureSections(joined.mesh, mine.map((p) => {
-            const offset = joined.offsets[partIds.indexOf(p.partId)];
-            return { kind: p.kind, index: p.index + (p.kind === 'face' ? offset.face : offset.edge) };
+        const keyOf = (p: PickedEntity) => `${p.partId}#${p.copy ?? 0}`;
+        const placed = [...new Set(mine.map(keyOf))];
+        const joined = placedMeshes(placed.map((key) => {
+            const [id, copy] = key.split('#');
+            const part = parts?.find((p) => p.id === id);
+            return { mesh: measureMesh(meshes[id]), matrix: part ? copyMatrix(part, Number(copy), assembly) : null };
         }));
-        // In the assembly each item says which component it is of, numbered as in that component.
+        const transform = (p: PickedEntity, point: P3): P3 => {
+            const part = parts?.find((x) => x.id === p.partId);
+            const m = part && copyMatrix(part, p.copy ?? 0, assembly);
+            return m ? new Vector3(...point).applyMatrix4(new Matrix4().fromArray(m)).toArray() as P3 : point;
+        };
+        // Projected on a face: the last planar face picked is the plane, and is not measured itself.
+        let items = mine;
+        let projection = options.projection;
+        if (values.project === 'face') {
+            const last = [...mine].reverse().find((p) => p.kind === 'face');
+            if (last) {
+                const offset = joined.offsets[placed.indexOf(keyOf(last))];
+                const face = analysePick(joined.mesh, { kind: 'face', index: last.index + offset.face });
+                if (face?.kind === 'face' && face.face.normal) {
+                    projection = { name: 'the face', normal: face.face.normal };
+                    items = mine.filter((p) => p !== last);
+                }
+            }
+        }
+        const found = measureSections(joined.mesh, items.map((p) => {
+            if (p.point) {
+                return { kind: p.kind, index: -1, point: transform(p, p.point) };
+            }
+            const offset = joined.offsets[placed.indexOf(keyOf(p))];
+            return { kind: p.kind, index: p.index + (p.kind === 'face' ? offset.face : offset.edge) };
+        }), undefined, { ...options, projection });
+        // In the assembly each item says which component (and copy) it is of, numbered as in that component.
         return found.map((section, i) => {
-            const pick = i < mine.length && assembly ? mine[i] : null;
-            const name = pick && parts?.find((p) => p.id === pick.partId)?.name;
-            return pick && name ? { ...section, title: `${name}: ${section.title.replace(/\d+/, String(pick.index + 1))}` } : section;
+            const pick = i < items.length && assembly ? items[i] : null;
+            const part = pick && parts?.find((p) => p.id === pick.partId);
+            if (!pick || !part) {
+                return section;
+            }
+            const copies = instanceTransforms(part).length;
+            const name = copies > 1 ? `${part.name} (copy ${(pick.copy ?? 0) + 1} of ${copies})` : part.name;
+            return { ...section, title: `${name}: ${pick.point ? section.title : section.title.replace(/\d+/, String(pick.index + 1))}` };
         });
-    }, [ready, meshes, picked, partIds, assembly, parts]);
+    }, [ready, meshes, picked, partIds, assembly, parts, optionsKey]);
     const text = sectionsText(sections);
+    // A readout goes into the history when the picks move on to another measurement (not when one is added to them).
+    const shown = useRef({ text: '', picked });
+    useEffect(() => {
+        const before = shown.current;
+        const extended = before.picked.every((p, i) => picked[i] && samePick(p, picked[i]));
+        if (!extended) {
+            remember(before.text);
+        }
+        shown.current = { text, picked };
+    }, [text, picked]);
+    useEffect(() => () => remember(shown.current.text), []);
+    const help = pointToPoint
+        ? 'Click two spots on the model for the distance between them.'
+        : assembly
+            ? 'Click a face, edge or corner of a component, then one of another component, for the distance and angle between them. Shift+click adds more of the same component.'
+            : 'Click a face, edge or corner of the part. Shift+click adds a second one, for the distance and angle between them.';
     return (
         <div className="ev">
             {workspace !== 'part' && !assembly ? (
-                <p className="tb-note">Open a part or the assembly to measure: faces and edges are picked there.</p>
+                <p className="tb-note">Open a part or the assembly to measure: faces, edges and corners are picked there.</p>
             ) : picked.length === 0 ? (
-                <p className="tb-note">
-                    {assembly
-                        ? 'Click a face or edge of a component, then one of another component, for the distance and angle between them. Shift+click adds more of the same component.'
-                        : 'Click a face or edge of the part. Shift+click adds a second one, for the distance and angle between them.'}
-                </p>
+                <p className="tb-note">{help}</p>
             ) : (
                 <>
                     {!ready && <p className="tb-note">Loading the mesh…</p>}
                     <Readout sections={sections} />
                     <p className="tb-note ev-small">
-                        Coordinates in {assembly ? 'the assembly\'s frame, with the components where they are placed' : 'the part\'s frame'}, mm.
+                        Coordinates in {assembly ? 'the assembly\'s frame, with the components where they are placed' : 'the part\'s frame'}, {options.unit}.
                         ≈ marks values read from the tessellated surface.
-                        {assembly && ' Of a repeated component the first copy is measured.'}
+                        {values.project === 'face' && !sections.some((s) => s.rows.some(([k]) => k.includes('the face'))) && ' Pick a flat face last to project on it.'}
                     </p>
                 </>
             )}
@@ -330,18 +466,47 @@ function MeasurePanel() {
                 <button type="button" disabled={picked.length === 0} onClick={clearPicked}>Clear selection</button>
                 <CopyButton text={text} />
             </div>
+            <MeasureHistory />
         </div>
     );
 }
+
+const ARC_MODES = [
+    { value: 'centre', label: 'Centre to centre' },
+    { value: 'minimum', label: 'Minimum distance' },
+    { value: 'maximum', label: 'Maximum distance' },
+];
 
 const measureTool: ToolDef = {
     id: 'measure',
     label: 'Measure',
     icon: 'measure',
-    hint: 'sizes, distances and angles of picked faces and edges, in a part or between components',
+    hint: 'sizes, distances and angles of picked faces, edges and corners, in a part or between components',
     noApply: true,
     width: 340,
-    top: () => <MeasurePanel />,
+    keepOnSelect: true,
+    fields: () => [
+        { key: 'arc', label: 'Circles and arcs', kind: 'select', section: 'Arc/circle measurements', options: [...ARC_MODES, { value: 'custom', label: 'Custom' }] },
+        { key: 'arcFirst', label: 'First item', kind: 'select', section: 'Arc/circle measurements', options: ARC_MODES, show: (v) => v.arc === 'custom' },
+        { key: 'arcSecond', label: 'Second item', kind: 'select', section: 'Arc/circle measurements', options: ARC_MODES, show: (v) => v.arc === 'custom' },
+        { key: 'xyz', label: 'Show dX, dY, dZ', kind: 'check', section: 'Options' },
+        { key: 'pointToPoint', label: 'Point to point', kind: 'check', section: 'Options' },
+        {
+            key: 'project', label: 'Projected on', kind: 'select', section: 'Options',
+            options: [{ value: 'none', label: 'None' }, { value: 'top', label: 'Top plane' }, { value: 'front', label: 'Front plane' },
+                { value: 'right', label: 'Right plane' }, { value: 'face', label: 'A picked flat face' }],
+        },
+        {
+            key: 'unit', label: 'Units', kind: 'select', section: 'Units and precision',
+            options: [{ value: 'mm', label: 'Millimetres' }, { value: 'cm', label: 'Centimetres' }, { value: 'm', label: 'Metres' }, { value: 'in', label: 'Inches' }],
+        },
+        { key: 'decimals', label: 'Decimals', kind: 'number', section: 'Units and precision', step: 1, min: 0, max: 8 },
+    ],
+    defaults: () => ({
+        arc: 'centre', arcFirst: 'centre', arcSecond: 'centre', xyz: true, pointToPoint: false, project: 'none', unit: 'mm',
+        decimals: String(Math.min(8, Math.max(0, optionsNow().units?.lengthDecimals ?? 3))),
+    }),
+    top: (api) => <MeasurePanel values={api.values} />,
 };
 
 export const evaluateTools: ToolDef[] = [measureTool, massTool];

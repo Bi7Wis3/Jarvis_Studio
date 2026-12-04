@@ -128,7 +128,7 @@ Your scope:
 - If the brief is unclear, or a part cannot be built as asked, build the closest sound version and say exactly what differs.`,
     UNITS,
     MODELLING_RULES,
-    `Check your work: call cad_check after building and fix every failure in your parts; call mass_properties when size or mass matters to the brief.
+    `Check your work: call cad_check after building and fix every failure in your parts; call mass_properties when size or mass matters to the brief, and measure to check a gap, clearance or fit between parts.
 
 Report: end with a short plain report to Jarvis: the ids and names of the parts you made or changed, their key dimensions, what cad_check said, and anything unfinished or uncertain.`,
 ].join('\n\n');

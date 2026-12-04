@@ -4,7 +4,7 @@
 import { useEffect, useMemo } from 'react';
 import type { KernelMesh } from './meshes';
 import { activeEntities, entityOf, itemFor, pickTolerance, usePickSession, type PickItem, type PickMesh } from './pickField';
-import { facePlane, type P3 } from './picking';
+import { facePlane, facesAndEdges, type P3 } from './picking';
 import { modelPick, positionFromPick, vertexAtClick } from './pickRefs';
 import { clearPicked, useStudio } from './state';
 
@@ -46,7 +46,7 @@ export function usePartPicks(partId: string, kernel: KernelMesh | null) {
         if (!owner || !view || !s.pick || !s.boxes.some((b) => !b.position)) {
             return;
         }
-        const before = useStudio.getState().picked.filter((p) => p.partId === partId);
+        const before = facesAndEdges(useStudio.getState().picked).filter((p) => p.partId === partId);
         if (before.length === 0) {
             return;
         }

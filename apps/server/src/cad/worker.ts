@@ -1,5 +1,10 @@
 // worker_threads entry for the CAD kernel: loads OpenCascade once, then serves one job at a time.
 
+import type { Vec3 } from '@jarvis/core';
+import { faceOutline } from './faceOutline.js';
+import type { DxfEntity } from '../export/dxf.js';
+import { findInterferences, type Interference, type InterferenceOptions } from './interference.js';
+import { measureExact, type MeasureExactResult, type MeasureRef } from './measureExact.js';
 import { parentPort } from 'node:worker_threads';
 import { exportSTEP, type Shape3D } from 'replicad';
 import { DEFAULT_PRINT, effectivePart, type Feature, type Part, type PrintSettings, type Project } from '@jarvis/core';
@@ -32,7 +37,15 @@ export type WorkerRequest =
     | { id: number; type: 'freecad'; project: Project; partIds: string[] }
     | { id: number; type: 'import'; job: ImportJob }
     /** The geometry of entities picked for mates (mateEntities.ts). */
-    | { id: number; type: 'entities'; part: PartSpec; print: PrintSettings; context?: CombineContext; picks: ModelMatePick[] };
+    | { id: number; type: 'entities'; part: PartSpec; print: PrintSettings; context?: CombineContext; picks: ModelMatePick[] }
+    /** Exact measurements of items on several parts (measureExact.ts); items name a part by index. */
+    | { id: number; type: 'measure'; parts: { part: PartSpec; context?: CombineContext }[]; print: PrintSettings;
+        items: { shape: number; matrix: number[] | null; ref: MeasureRef }[] }
+    /** Interference between placed component copies (interference.ts); components name a part by index. */
+    | { id: number; type: 'interference'; parts: { part: PartSpec; context?: CombineContext }[]; print: PrintSettings;
+        components: { shape: number; matrix: number[] | null }[]; options: InterferenceOptions }
+    /** A flat face's outline laid flat, for DXF (faceOutline.ts). */
+    | { id: number; type: 'faceOutline'; part: PartSpec; print: PrintSettings; context?: CombineContext; pick: { at: Vec3; normal?: Vec3 } };
 
 export type WorkerResponse =
     | { type: 'ready' }
@@ -47,6 +60,9 @@ export type WorkerResponse =
     | { id: number; ok: true; freecad: FreecadExport }
     | { id: number; ok: true; imported: ImportJobResult }
     | { id: number; ok: true; entities: MateEntityAnswer[] }
+    | { id: number; ok: true; measured: MeasureExactResult }
+    | { id: number; ok: true; interferences: Interference[] }
+    | { id: number; ok: true; outline: DxfEntity[] }
     | { id: number; ok: false; error: string; partial?: MeshData }
     /** Before the answer to a mesh job: a coarse mesh of the same solid to show meanwhile. */
     | { id: number; interim: MeshData };
@@ -197,6 +213,19 @@ async function handle(request: WorkerRequest): Promise<void> {
         } else if (request.type === 'entities') {
             const built = build(request.part, request.print, request.context);
             port!.postMessage({ id: request.id, ok: true, entities: mateEntities(built.shape, request.picks) } satisfies WorkerResponse);
+        } else if (request.type === 'measure') {
+            const shapes = request.parts.map(({ part, context }) => build(part, request.print, context).shape);
+            port!.postMessage({ id: request.id, ok: true, measured: measureExact(shapes, request.items) } satisfies WorkerResponse);
+        } else if (request.type === 'interference') {
+            const shapes = request.parts.map(({ part, context }) => build(part, request.print, context).shape);
+            const found = findInterferences(request.components.map((c) => ({ shape: shapes[c.shape], matrix: c.matrix })), request.options);
+            port!.postMessage({ id: request.id, ok: true, interferences: found } satisfies WorkerResponse);
+        } else if (request.type === 'faceOutline') {
+            const built = build(request.part, request.print, request.context);
+            if (!built.shape) {
+                throw new Error(built.error ?? 'the part has no solid body');
+            }
+            port!.postMessage({ id: request.id, ok: true, outline: faceOutline(built.shape, request.pick).entities } satisfies WorkerResponse);
         } else if (request.type === 'import') {
             port!.postMessage({ id: request.id, ok: true, imported: await runImport(request.job) } satisfies WorkerResponse);
         } else {

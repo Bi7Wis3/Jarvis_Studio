@@ -9,6 +9,7 @@ import type { Vec3 } from '@jarvis/core';
 import type { PartLook } from './displayStyle';
 import { edgesWithDistance, outlineGeometry } from './edgeLines';
 import type { KernelMesh } from './meshes';
+import { SECTION_PLANES, useSectionClip } from './section';
 
 const noRaycast = () => null;
 
@@ -24,6 +25,7 @@ attribute vec3 centre;
 #endif
 uniform float viewportHeight;
 varying float vDash;
+#include <clipping_planes_pars_vertex>
 void main() {
 #ifdef OUTLINE
     // Keep a mesh edge inside a curved face only where one of its triangles faces the eye and the other does not.
@@ -39,6 +41,8 @@ void main() {
 #endif
     vec4 view = modelViewMatrix * vec4(position, 1.0);
     gl_Position = projectionMatrix * view;
+    vec4 mvPosition = view;
+    #include <clipping_planes_vertex>
     // Pixels per model unit here: the projection's vertical scale over the depth (none in a flat view).
     float scale = projectionMatrix[1][1] * viewportHeight * 0.5 / (projectionMatrix[3][3] == 1.0 ? 1.0 : max(-view.z, 1e-6));
     vDash = lineDistance * scale;
@@ -51,7 +55,9 @@ uniform float opacity;
 uniform float dash;
 uniform float gap;
 varying float vDash;
+#include <clipping_planes_pars_fragment>
 void main() {
+    #include <clipping_planes_fragment>
     if (dash > 0.0 && mod(vDash, dash + gap) > dash) {
         discard;
     }
@@ -87,11 +93,14 @@ function lineMaterial(look: LineLook): ShaderMaterial {
         depthWrite: false,
         depthFunc: look.hidden ? GreaterDepth : LessEqualDepth,
         toneMapped: false,
+        clipping: true,
+        clippingPlanes: SECTION_PLANES,
     });
 }
 
 function Lines({ geometry, look, renderOrder }: { geometry: BufferGeometry; look: LineLook; renderOrder: number }) {
     const material = useMemo(() => lineMaterial(look), [look.color, look.opacity, look.dash, look.gap, look.hidden, look.outline]);
+    material.clipIntersection = useSectionClip().clipIntersection;
     useEffect(() => () => material.dispose(), [material]);
     return <lineSegments geometry={geometry} material={material} raycast={noRaycast} renderOrder={renderOrder} frustumCulled={false} />;
 }

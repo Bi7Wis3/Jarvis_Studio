@@ -12,7 +12,7 @@ import { explodeOffsets, shapeHalfExtents, type Part, type Project, type Vec3 } 
 import { buildGeometry, instanceTransforms } from '@jarvis/core/geometry';
 import { layoutLabels } from './Labels';
 import { useKernelMesh, type KernelMesh } from './meshes';
-import { edgeSegments, faceSoup, nearestEdge, pixelSize, type P3, type PickedEntity } from './picking';
+import { edgeSegments, faceSoup, facesAndEdges, nearestEdge, pixelSize, type P3, type PickedEntity } from './picking';
 import { clearPicked, pickEntity, select, setWorkspace, useStudio } from './state';
 import { chooseFace, sketchWasDiscarded, useSketcher } from './sketcher';
 import { planePickerSize, SketchLayer, SketchSteps, sketchView } from './SketchLayer';
@@ -43,6 +43,11 @@ import { noteAssemblyPick } from './mates/assemblyPicks';
 import { setMatePickCopy, useMateForm } from './mates/mateState';
 import { ComponentDrag } from './mates/ComponentDrag';
 import { useComponentPicked } from './componentPicks';
+import { measureClick } from './measureMode';
+import { useSectionClip } from './section';
+import { InterferenceRegions } from './interferenceTool';
+import { AnalysisOverlay, useAnalysisDisplay, useAnalysisFor } from './analysisView';
+import { SectionCapPlanes, SectionClipping, SectionStencil } from './sectionCaps';
 
 export { anim };
 
@@ -240,7 +245,7 @@ function onEmptyClick(event: MouseEvent): void {
     }
 }
 
-type Entity = Pick<PickedEntity, 'kind' | 'index'>;
+type Entity = { kind: 'face' | 'edge'; index: number };
 
 /**
  * The face or edge of a kernel mesh under a pointer event: the edge nearest the hit point if it is within
@@ -294,7 +299,7 @@ function offerPartTarget(e: ThreeEvent<MouseEvent>, part: Part, kernel: KernelMe
     };
     const geom = modelPick(mesh, entity, point)?.geom;
     const pick = { partId: part.id, ...entity };
-    const picked = useStudio.getState().picked;
+    const picked = facesAndEdges(useStudio.getState().picked);
     const isPicked = picked.some((p) => p.partId === part.id && p.kind === entity.kind && p.index === entity.index);
     const picks = isPicked ? picked.filter((p) => p.partId === part.id) : [pick];
     // In the assembly, Mate from the menu starts with the face or edge right-clicked, as well as what is picked.
@@ -392,11 +397,13 @@ function edgesPoints(kernel: KernelMesh, edges: number[]): P3[] | null {
 function PickOverlay({ faces, edges, strong, color = SELECT_COLOR }: {
     faces: BufferGeometry | null; edges: P3[] | null; strong: boolean; color?: string;
 }) {
+    const clip = useSectionClip();
     return (
         <>
             {faces && (
                 <mesh geometry={faces} raycast={noRaycast} renderOrder={3}>
                     <meshBasicMaterial
+                        {...clip}
                         color={color}
                         transparent
                         opacity={strong ? 0.45 : 0.22}
@@ -428,6 +435,24 @@ function PickOverlay({ faces, edges, strong, color = SELECT_COLOR }: {
     );
 }
 
+/** Picked vertices and points (Measure), as dots that stay the same size on screen and show through the model. */
+function PickedPoints({ points }: { points: P3[] }) {
+    const geometry = useMemo(() => {
+        if (!points.length) {
+            return null;
+        }
+        const g = new BufferGeometry();
+        g.setAttribute('position', new BufferAttribute(new Float32Array(points.flat()), 3));
+        return g;
+    }, [JSON.stringify(points)]);
+    useEffect(() => () => geometry?.dispose(), [geometry]);
+    return geometry && (
+        <points geometry={geometry} raycast={noRaycast} renderOrder={5}>
+            <pointsMaterial color={SELECT_COLOR} size={9} sizeAttenuation={false} depthTest={false} transparent toneMapped={false} />
+        </points>
+    );
+}
+
 /** Keeps the cursor readout up to date: the hovered surface, else the ground plane under the pointer. */
 function CursorTracker() {
     const ground = useMemo(() => new Plane(new Vector3(0, 1, 0), 0), []);
@@ -447,12 +472,12 @@ const noRaycast = () => null;
 
 /** A face or edge clicked in the assembly: picked (Shift or Ctrl adds), and kept for Mate. */
 function pickInAssembly(e: ThreeEvent<MouseEvent>, part: Part, kernel: KernelMesh, entity: Entity, viewportHeight: number): void {
-    const picked = { partId: part.id, ...entity };
+    const copy = typeof e.object.userData.copy === 'number' ? e.object.userData.copy : 0;
+    const picked = { partId: part.id, ...entity, ...(copy ? { copy } : {}) };
     pickEntity(picked, e.shiftKey || e.ctrlKey || e.metaKey);
     const local = e.object.worldToLocal(e.point.clone());
     const point: P3 = [local.x, local.y, local.z];
     const n = e.face?.normal;
-    const copy = typeof e.object.userData.copy === 'number' ? e.object.userData.copy : 0;
     setMatePickCopy(copy);
     const view = meshOf(kernel);
     const ref = refFromClick(part.id, view, entity, point, n ? [n.x, n.y, n.z] : undefined, edgeReach(e, viewportHeight));
@@ -461,7 +486,9 @@ function pickInAssembly(e: ThreeEvent<MouseEvent>, part: Part, kernel: KernelMes
     }
 }
 
-function PartMesh({ part, offset, dimmed }: { part: Part; offset: Vec3; dimmed: boolean }) {
+function PartMesh({ part, offset, dimmed, order = 0 }: { part: Part; offset: Vec3; dimmed: boolean; order?: number }) {
+    const clip = useSectionClip();
+    const analysis = useAnalysisDisplay(useKernelMesh(part.id), useAnalysisFor(part.id));
     const sketching = useStudio((s) => s.mode === 'sketch');
     const placingDecal = useStudio((s) => !!s.placingDecal);
     const group = useRef<Group>(null);
@@ -547,14 +574,19 @@ function PartMesh({ part, offset, dimmed }: { part: Part; offset: Vec3; dimmed: 
         if (kernel && boxes?.lists) {
             return { faces: facesGeometry(kernel, boxes.faces), edges: edgesPoints(kernel, boxes.edges) };
         }
+        // Plain picks: shown on the copy of a repeated part they were picked on (copy: the instance number).
         const mine = allPicked.filter((p) => p.partId === part.id);
         if (!kernel || mine.length === 0) {
             return { faces: null, edges: null };
         }
-        return {
-            faces: facesGeometry(kernel, mine.filter((p) => p.kind === 'face').map((p) => p.index)),
-            edges: edgesPoints(kernel, mine.filter((p) => p.kind === 'edge').map((p) => p.index)),
-        };
+        const copies = new Map<number, PickedEntity[]>();
+        mine.forEach((p) => copies.set(p.copy ?? 0, [...(copies.get(p.copy ?? 0) ?? []), p]));
+        const perCopy = new Map([...copies].map(([copy, list]) => [copy, {
+            faces: facesGeometry(kernel, list.filter((p) => p.kind === 'face').map((p) => p.index)),
+            edges: edgesPoints(kernel, list.filter((p) => p.kind === 'edge').map((p) => p.index)),
+            points: list.flatMap((p) => (p.point ? [p.point] : [])),
+        }]));
+        return { faces: null, edges: null, perCopy };
     }, [kernel, allPicked, part.id, boxes?.lists, boxes?.faces, boxes?.edges, sketching, !!sketchPicks, modelPicked]);
     const rowOverlay = useMemo(() => {
         const row = boxes?.hover;
@@ -567,7 +599,10 @@ function PartMesh({ part, offset, dimmed }: { part: Part; offset: Vec3; dimmed: 
     }, [kernel, boxes?.hover?.kind, boxes?.hover?.index]);
     useEffect(() => () => rowOverlay.faces?.dispose(), [rowOverlay]);
     useEffect(() => () => hoverOverlay.faces?.dispose(), [hoverOverlay]);
-    useEffect(() => () => pickedOverlay.faces?.dispose(), [pickedOverlay]);
+    useEffect(() => () => {
+        pickedOverlay.faces?.dispose();
+        pickedOverlay.perCopy?.forEach((o) => o.faces?.dispose());
+    }, [pickedOverlay]);
     // Outline for the selection highlight while the kernel mesh (with its real edges) is still building.
     // A part built from sketches has no shape of its own to outline until its kernel mesh is there.
     const previewEdges = useMemo(
@@ -627,6 +662,18 @@ function PartMesh({ part, offset, dimmed }: { part: Part; offset: Vec3; dimmed: 
                 return;
             }
             onPartPointer('click', part, e);
+            if (pickable && kernel && e.delta <= CLICK_SLOP_PX && !boxes?.allow.length) {
+                // Measure: a vertex near the click, or the spot itself in point to point mode.
+                const local = e.object.worldToLocal(e.point.clone());
+                const spot = measureClick(kernel.edges.getAttribute('position').array, kernel.segEdge, [local.x, local.y, local.z],
+                    edgeReach(e, viewportHeight));
+                if (spot) {
+                    const copy = typeof e.object.userData.copy === 'number' ? e.object.userData.copy : 0;
+                    pickEntity({ partId: part.id, kind: spot.kind, index: -1, point: spot.point, ...(copy ? { copy } : {}) },
+                        e.shiftKey || e.ctrlKey || e.metaKey);
+                    return;
+                }
+            }
             if (pickable && kernel && e.delta <= CLICK_SLOP_PX) {
                 const entity = entityAt(e, kernel, viewportHeight, boxes?.allow.length ? boxes.allow : undefined);
                 if (entity && boxes?.allow.length) {
@@ -637,7 +684,8 @@ function PartMesh({ part, offset, dimmed }: { part: Part; offset: Vec3; dimmed: 
                 } else if (entity && useStudio.getState().workspace === 'assembly') {
                     pickInAssembly(e, part, kernel, entity, viewportHeight);
                 } else if (entity) {
-                    pickEntity({ partId: part.id, ...entity }, e.shiftKey);
+                    const copy = typeof e.object.userData.copy === 'number' ? e.object.userData.copy : 0;
+                    pickEntity({ partId: part.id, ...entity, ...(copy ? { copy } : {}) }, e.shiftKey);
                 }
             }
         },
@@ -664,6 +712,7 @@ function PartMesh({ part, offset, dimmed }: { part: Part; offset: Vec3; dimmed: 
                     >
                         {look.faces === 'shaded' && <PartDecals part={part} />}
                         <meshPhysicalMaterial
+                            {...clip}
                             color={m.color}
                             metalness={m.metalness}
                             roughness={m.roughness}
@@ -677,9 +726,16 @@ function PartMesh({ part, offset, dimmed }: { part: Part; offset: Vec3; dimmed: 
                             thickness={m.transmission ? 2 : 0}
                         />
                     </mesh>
+                    {!dimmed && (
+                        <group position={part.position} rotation={rotation}>
+                            <SectionStencil geometry={geometry} order={order} />
+                            {analysis && <AnalysisOverlay display={analysis} />}
+                        </group>
+                    )}
                     {bodyDisplay.seeThrough && look.faces === 'shaded' && (
                         <mesh geometry={bodyDisplay.seeThrough} position={part.position} rotation={rotation} raycast={noRaycast} renderOrder={1}>
                             <meshPhysicalMaterial
+                                {...clip}
                                 color={m.color}
                                 metalness={m.metalness}
                                 roughness={m.roughness}
@@ -701,7 +757,12 @@ function PartMesh({ part, offset, dimmed }: { part: Part; offset: Vec3; dimmed: 
                     )}
                     {(pickable || !!matePicks) && (
                         <group position={part.position} rotation={rotation}>
-                            <PickOverlay faces={pickedOverlay.faces} edges={pickedOverlay.edges} strong />
+                            {pickedOverlay.perCopy ? (
+                                <>
+                                    <PickOverlay faces={pickedOverlay.perCopy.get(i)?.faces ?? null} edges={pickedOverlay.perCopy.get(i)?.edges ?? null} strong />
+                                    <PickedPoints points={pickedOverlay.perCopy.get(i)?.points ?? []} />
+                                </>
+                            ) : <PickOverlay faces={pickedOverlay.faces} edges={pickedOverlay.edges} strong />}
                             <PickOverlay faces={hoverOverlay.faces} edges={hoverOverlay.edges} strong={false} />
                             <PickOverlay faces={rowOverlay.faces} edges={rowOverlay.edges} strong color={ROW_HOVER_COLOR} />
                         </group>
@@ -1144,17 +1205,24 @@ export function Scene({ project }: { project: Project }) {
             // The drawing buffer is kept so view_screenshot can read the canvas at any time. Anti-aliasing is fixed
             // when the canvas is made, so changing it (Options > Display) makes the canvas again.
             key={display.antialias ? 'antialias' : 'aliased'}
-            gl={{ antialias: display.antialias, preserveDrawingBuffer: true }}
+            gl={{ antialias: display.antialias, preserveDrawingBuffer: true, stencil: true }}
         >
             {/* Background, lights and environment: Options > Display and Lighting. */}
             <SceneLook />
+            <SectionClipping />
 
             {parts.map((part) => {
                 const look = partLook(part.id, { workspace, activePart: activeShown ? activePart : null, partView, focus });
                 if (look === 'hidden') {
                     return null;
                 }
-                return <PartMesh key={part.id} part={part} offset={offsets[part.id] ?? NO_OFFSET} dimmed={look === 'dimmed'} />;
+                const order = parts.indexOf(part);
+                return (
+                    <group key={part.id}>
+                        <PartMesh part={part} offset={offsets[part.id] ?? NO_OFFSET} dimmed={look === 'dimmed'} order={order} />
+                        {look !== 'dimmed' && <SectionCapPlanes order={order} color={part.material.color} />}
+                    </group>
+                );
             })}
             {ghosts.map((part) => (
                 <GhostPart key={part.id} part={part} offset={offsets[part.id] ?? NO_OFFSET} />
@@ -1175,6 +1243,7 @@ export function Scene({ project }: { project: Project }) {
                 offset={(sketchPart && offsets[sketchPart]) || [0, 0, 0]}
             />
 
+            <InterferenceRegions />
             <Manipulators offsets={offsets} />
             <ComponentDrag />
 
@@ -1190,7 +1259,7 @@ export function Scene({ project }: { project: Project }) {
             <LabelDriver project={project} offsets={offsets} />
             <CursorTracker />
             <GroundGrid />
-            <EffectComposer enabled={!plain} multisampling={display.antialias ? 8 : 0}>
+            <EffectComposer enabled={!plain} multisampling={display.antialias ? 8 : 0} stencilBuffer>
                 {display.bloom ? <Bloom mipmapBlur luminanceThreshold={1} intensity={display.bloomIntensity} radius={0.7} /> : <></>}
             </EffectComposer>
             {/* After the composer, so the triad is drawn on top of the post-processed frame. */}

@@ -258,6 +258,8 @@ const shape = z.discriminatedUnion('kind', [
 ]);
 
 const material = z.object({
+    name: z.string().optional().describe('What it is made of, e.g. PETG or aluminium 6061'),
+    density: z.number().positive().max(30).optional().describe('g/cm³, for mass properties'),
     color: z.string().describe('CSS hex colour, e.g. #c9d1d9'),
     metalness: z.number().min(0).max(1),
     roughness: z.number().min(0).max(1),

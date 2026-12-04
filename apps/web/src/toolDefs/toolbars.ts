@@ -6,6 +6,9 @@ import { dimensionForm } from '../sketchDimForms';
 import { drawCommandForms } from '../sketchDrawCommandForms';
 import { normalToTool } from '../sketchNormalTo';
 import { evaluateTools } from '../evaluateToolDefs';
+import { sectionTool } from '../sectionTool';
+import { analysisTools } from '../analysisTools';
+import { interferenceTool } from '../interferenceTool';
 import { referenceEditor, referenceTools } from '../referenceToolDefs';
 import { circularPatternTool, combineTool, linearPatternTool, patternEditor, splitTool } from '../patternToolDefs';
 import { derivedSketchTool, rapidSketchTool, sketchToggleTools } from '../sketchWholeTools';
@@ -34,8 +37,9 @@ export const PART_GROUPS: ToolGroup[] = [
     { id: 'reference', label: 'Reference geometry', short: 'Planes', icon: 'ref-plane', collapse: 2, tools: referenceTools },
     { id: 'pattern', label: 'Pattern', icon: 'pattern', tools: [linearPatternTool, circularPatternTool] },
     { id: 'material', label: 'Material', icon: 'material', tools: [materialTool, pictureTool] },
-    { id: 'view', label: 'View', icon: 'views', collapse: 3, tools: [viewsTool, fitTool, gridTool, ...displayStyleTools, perspectiveTool, othersTool, sketchesTool, sketchVisibilityTool] },
-    { id: 'inspect', label: 'Inspect', icon: 'check', collapse: 1, tools: [checkTool, ...evaluateTools] },
+    { id: 'view', label: 'View', icon: 'views', collapse: 3, tools: [viewsTool, fitTool, gridTool, ...displayStyleTools, sectionTool, perspectiveTool, othersTool, sketchesTool, sketchVisibilityTool] },
+    { id: 'inspect', label: 'Inspect', icon: 'check', collapse: 1, tools: [checkTool, ...evaluateTools, ...analysisTools] },
+    { id: 'export', label: 'Export', icon: 'stl', collapse: 0.5, tools: exportTools.filter((t) => t.id !== 'check') },
     { id: 'history', label: 'History', icon: 'undo', tools: historyTools },
 ];
 
@@ -66,8 +70,8 @@ export const ASSEMBLY_GROUPS: ToolGroup[] = [
     { id: 'transform', label: 'Transform', icon: 'move', collapse: 4, tools: transformTools },
     { id: 'pattern', label: 'Pattern', icon: 'pattern', tools: [patternTool, explodeTool] },
     { id: 'material', label: 'Material', icon: 'material', tools: [materialTool, pictureTool] },
-    { id: 'view', label: 'View', icon: 'views', collapse: 5, tools: [viewsTool, fitTool, gridTool, ...displayStyleTools, perspectiveTool, labelsTool] },
-    { id: 'inspect', label: 'Inspect', icon: 'measure', collapse: 1, tools: evaluateTools },
+    { id: 'view', label: 'View', icon: 'views', collapse: 5, tools: [viewsTool, fitTool, gridTool, ...displayStyleTools, sectionTool, perspectiveTool, labelsTool] },
+    { id: 'inspect', label: 'Inspect', icon: 'measure', collapse: 1, tools: [...evaluateTools, interferenceTool] },
     { id: 'export', label: 'Export', icon: 'stl', collapse: 1, tools: exportTools },
     { id: 'history', label: 'History', icon: 'undo', tools: historyTools },
 ];
