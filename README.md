@@ -87,7 +87,12 @@ and speech input, install Python 3 and run **Set up voice and speech** from the 
   unbuilt until you show them again, so a project opens on the parts you can see.
 - **Measure and mass properties:** pick one or two faces or edges for their sizes and the distance and angle between
   them, in a part or in the assembly between any two components as they are placed; mass, volume, centre of mass and
-  inertia per part or for the whole assembly.
+  inertia per part or for the whole assembly, with each part's material and density.
+- **Analyses:** section view with up to three planes and caps, draft, wall thickness and curvature or zebra stripe
+  analysis, and interference detection in the assembly.
+- **Drawings:** a Drawing workspace with sheets and a title block: standard three, model, projected, section and
+  detail views, smart dimensions with tolerances, notes, centre marks and centrelines, geometric tolerances, datums
+  and surface finish symbols, written to PDF, DXF or SVG.
 - **Project files:** File > Save and Save As write a `.jarvis` file wherever you like, holding the design with every
   imported file and picture it uses and a preview picture; File > Open brings one back as a project. The format is in
   [docs/FILE_FORMAT.md](docs/FILE_FORMAT.md). Inside the studio every change is saved as you work. To see a whole
@@ -97,7 +102,7 @@ and speech input, install Python 3 and run **Set up voice and speech** from the 
   - STEP, IGES, STL and .sldprt parts (read from the file's own Parasolid data);
   - feature histories exported from another CAD program with the macro in `tools/`, rebuilt as features, with
     assemblies keeping their placements and, where their faces are found again, their mates.
-- **Export:** STL, STEP and a FreeCAD macro. Export STL takes the part open in the part workspace, in its own
+- **Export:** STL, STEP, 3MF, DXF (a sketch, or a flat face laid flat) and a FreeCAD macro. Export STL takes the part open in the part workspace, in its own
   coordinates; in the assembly it takes the part selected, or else every part shown.
 - **Toolbars:** each mode (part, sketch, assembly) has its own toolbars, which you can rearrange in Options. Any
   toolbar, or any group from a pulldown such as the sketch relations, can float as a toolbar of its own anywhere on
