@@ -21,6 +21,8 @@ export const OPERATION_KINDS: Record<OperationType, { key: string; label: string
     scallop3d: { key: 'scallop', label: 'Scallop', sized: ['stepover'] },
     pencil3d: { key: 'pencil', label: 'Pencil', sized: [] },
     ramp3d: { key: 'ramp', label: 'Ramp', sized: ['maxStepdown'] },
+    morphedSpiral3d: { key: 'morphedSpiral', label: 'Morphed Spiral', sized: ['stepover'] },
+    adaptive3d: { key: 'adaptive3d', label: 'Adaptive Clearing', sized: ['optimalLoad', 'minCuttingRadius', 'maxStepdown', 'radialStock', 'axialStock', 'helixDiameter', 'noEngagementFeed'] },
     bore: { key: 'bore', label: 'Bore', sized: ['pitch', 'stepover'] },
     circular: { key: 'circular', label: 'Circular', sized: ['stepover', 'maxStepdown', 'leadRadius'] },
     manualNc: { key: 'manual', label: 'Manual NC', sized: [] },
@@ -37,7 +39,7 @@ export const OPERATION_KINDS: Record<OperationType, { key: string; label: string
 type Loose = Record<string, Record<string, unknown>>;
 
 /** The types that work on the whole part's surface, with nothing picked. */
-export const SURFACE_TYPES: readonly OperationType[] = ['pocket3d', 'parallel3d', 'contour3d', 'horizontal3d', 'radial3d', 'spiral3d', 'scallop3d', 'pencil3d', 'ramp3d'];
+export const SURFACE_TYPES: readonly OperationType[] = ['pocket3d', 'parallel3d', 'contour3d', 'horizontal3d', 'radial3d', 'spiral3d', 'scallop3d', 'pencil3d', 'ramp3d', 'adaptive3d', 'morphedSpiral3d'];
 export const onSurface = (op: CamOperation): boolean => SURFACE_TYPES.includes(op.type);
 
 /** An operation's own settings (its face, drill, contour or pocket part). */

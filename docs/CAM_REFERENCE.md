@@ -175,6 +175,13 @@ gouged; the roughing adds one more cell.
 - Scallop: tolerance, stepover, direction (also both ways), from the inside outwards, limit the number of stepovers.
   Passes run inwards from the part's edge an even distance apart, measured along the surface the tool's tip follows
   (not the part's own). Walls steeper than about 80 degrees are not followed: Contour is for those.
+- Adaptive Clearing: tolerance, optimal load, minimum cutting radius, maximum roughing stepdown, direction, flat area
+  detection, stock to leave (on from the start), keep tool down and stay-down distance, lift height, no-engagement
+  feedrate, ramp settings. Flat or bull nose tools only. Places too small for the entry helix are left; where a
+  link cannot stay down the tool retracts. No fine stepdown, order by depth or slot clearing.
+- Morphed Spiral: tolerance, stepover, direction, from the inside outwards, stock to leave. Neither the help digest
+  nor the owner's screens have a page for it, so these options are our own choice. Further spirals start where the
+  outline splits around a boss or a hole.
 - Ramp: tolerance, maximum stepdown, direction, stock to leave. Contour's steep-wall finishing with the tool ramping
   down along the wall; each chain is entered by a plunge. Shallow areas and floors are not finished.
 - Pencil: tolerance, bitangency angle, shortest pass kept. One pass along inside corners; no number of stepovers,
@@ -192,6 +199,11 @@ end. Built: Comment (a comment line), Stop (`M0`, with an optional message as a 
 (`M1`), Dwell (`G4 P` seconds), Pass Through (one line exactly as typed, not checked). Not offered, because a GRBL
 control has nothing to carry them out: Tool Break Control, Measure Tool, chip transport, door, Calibrate, Verify,
 Clean, Action, Print and Display Message, Alarm, Alert, Force Tool Change, Call Program.
+
+**Simulation: shaft and holder (2026-12-05).** Besides rapids into the stock and cuts deeper than the flutes, the
+simulation reports the shaft (where it is thicker than the cutter) and the holder (when the tool has one from the
+library) entering the stock. Looked at every few cells of travel, not at every move, against the stock as cut so
+far, which includes the part once it is cut free of the stock around it. Fixtures and clamps are not known to it.
 
 **Warnings of a job.** Besides the machine's travel and speeds, the preview warns when an operation cuts below the
 stock's bottom (ours).
@@ -254,7 +266,9 @@ its chuck-side tangent point; for a grooving or parting insert, its chuck-side c
 **Operations.** Each has the tabs Tool (tool, coolant, the operation's own tool settings, Feed & speed: constant
 surface speed, spindle speed, surface speed, maximum and minimum spindle speed, direction, feed per revolution and
 the cutting, lead-in and lead-out feeds the operation uses, each shown with the mm/min it comes to at the spindle
-speed), Geometry (typed values: picking is not built for turning), Passes and Linking.
+speed), Geometry (typed values, each of which a click on a face, an edge or a point of the part can fill with its Z
+along the spindle, its radius or its diameter; the chamfer's corner takes the outline corner nearest the click; the
+number is taken at the click and does not follow the model afterwards), Passes and Linking.
 - Turning Face: face Z, frontside stock offset, outer and inner radius; multiple passes (number of stepovers,
   stepover), finishing passes (stepover, multiple finishing passes, finishing feed), axial stock to leave; safe and
   retract distance. Passes from outside in, one stepover deeper each time.
@@ -282,7 +296,7 @@ tool's X and Z are set before resuming. Each threading pass is one line "G33 Z..
 revolution and no F word; G33 needs $40 set and hard limits on, and the output warns to check the flashed build reads
 G33 the same way. After the spindle starts or changes speed the program dwells (G4) 2 seconds. File name ".nc".
 
-**Not built.** Picking on the model for turning; simulation of turning (Simulate says so); boring and inside
+**Not built.** Geometry that follows the model after it changes (the clicked values are numbers); simulation of turning (Simulate says so); boring and inside
 profiling (no bore is read from the mesh and the stock has no hole), inside grooves; left-hand tools (refused for
 face, profile and chamfer) and left-hand threads; tailstock, go to home, compensation types other than in the
 toolpath, retraction policies, confinement, rest machining, smoothing, pass direction, roughing overlap, allow

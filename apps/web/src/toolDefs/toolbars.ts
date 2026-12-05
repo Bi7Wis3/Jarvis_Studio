@@ -130,7 +130,7 @@ export const CAM_GROUPS: ToolGroup[] = [
     },
     {
         id: 'cam-3d', label: '3D Milling', icon: 'cam3d', tools: [
-            ...menu('3d', 'cam3d', ['Adaptive Clearing']),
+            cam('3d-adaptive-clearing', 'Adaptive Clearing', 'cam3d', op('adaptive3d', 'Rough the whole part level by level with an even load on the tool')),
             cam('3d-pocket-clearing', 'Pocket Clearing', 'cam3d', op('pocket3d', 'Rough the whole part out of the stock, level by level')),
             cam('3d-horizontal', 'Horizontal', 'cam3d', op('horizontal3d', 'Finish the flat areas of the part')),
             cam('3d-contour', 'Contour', 'cam3d', op('contour3d', 'Finish steep walls with passes at fixed heights')),
@@ -139,7 +139,7 @@ export const CAM_GROUPS: ToolGroup[] = [
             cam('3d-pencil', 'Pencil', 'cam3d', op('pencil3d', 'Clean out inside corners with one pass along them')),
             cam('3d-radial', 'Radial', 'cam3d', op('radial3d', 'Finish the surface with passes out from a centre')),
             cam('3d-spiral', 'Spiral', 'cam3d', op('spiral3d', 'Finish the surface with one spiral pass')),
-            ...menu('3d', 'cam3d', ['Morphed Spiral']),
+            cam('3d-morphed-spiral', 'Morphed Spiral', 'cam3d', op('morphedSpiral3d', 'Finish the surface with one spiral from the part\'s outline inwards')),
             cam('3d-ramp', 'Ramp', 'cam3d', op('ramp3d', 'Finish steep walls, ramping down along them')),
             ...menu('3d', 'cam3d', ['Project', 'Morph', 'Flow']),
         ],

@@ -10,6 +10,8 @@ import type { SpiralOperation } from './spiral3d';
 import type { ScallopOperation } from './scallop3d';
 import type { PencilOperation } from './pencil3d';
 import type { RampOperation } from './ramp3d';
+import type { Adaptive3dOperation } from './adaptive3d';
+import type { MorphedSpiralOperation } from './morphedSpiral3d';
 import type { CamTool } from './tools';
 import type { TurnChamferSettings } from './turnChamfer';
 import type { TurnFaceSettings } from './turnFace';
@@ -482,7 +484,7 @@ export interface AdaptiveOperation extends OperationBase {
 
 export type MillOperation = FaceOperation | DrillOperation | ContourOperation | PocketOperation | BoreOperation | CircularOperation | AdaptiveOperation
     | ChamferOperation | SlotOperation | ThreadOperation | TraceOperation
-    | ParallelOperation | Contour3dOperation | Pocket3dOperation | HorizontalOperation | RadialOperation | SpiralOperation | ScallopOperation | PencilOperation | RampOperation;
+    | ParallelOperation | Contour3dOperation | Pocket3dOperation | HorizontalOperation | RadialOperation | SpiralOperation | ScallopOperation | PencilOperation | RampOperation | Adaptive3dOperation | MorphedSpiralOperation;
 
 /** What a turning operation has: no milling feeds, heights or linking; its speeds are in its own settings. */
 export interface TurnOperationBase {

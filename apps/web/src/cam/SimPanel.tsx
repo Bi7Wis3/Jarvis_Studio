@@ -1,7 +1,7 @@
 // The left panel in simulation mode: the player, what is shown, the readouts, the operations and the checks.
 
 import { useMemo, useState, type ReactNode } from 'react';
-import type { Simulation } from '@jarvis/core/cam';
+import type { Collision, Simulation } from '@jarvis/core/cam';
 import { NumberField, SelectField } from './fields';
 import {
     comparison, jumpToMove, pause, play, seek, setColour, setSpeed, setTolerance, setToolpathShown, setToolShown, simActions, SPEEDS, step,
@@ -77,6 +77,11 @@ function useDistances(sim: Simulation | null) {
 }
 
 /** Simulation mode's form for the left panel. Reads and drives the simulation store. */
+const CLASH: Record<Collision['kind'], string> = {
+    'rapid into stock': 'Rapid into the stock', 'deeper than the flutes': 'Deeper than the flutes',
+    'shaft into stock': 'Shaft into the stock', 'holder into stock': 'Holder into the stock',
+};
+
 export function SimPanel() {
     const { sim, error, jobName, position, playing, speed, colour, tool, toolpath, model, tolerance } = useSim();
     const done = useDistances(sim);
@@ -179,17 +184,17 @@ export function SimPanel() {
 
                 <Section title="Checks">
                     {collisions.length === 0
-                        ? <p className="cam-note">No rapid into the stock and no cut deeper than the flutes {atEnd ? 'in the program' : 'so far'}.</p>
+                        ? <p className="cam-note">No rapid into the stock, no cut deeper than the flutes and no shaft or holder in the stock {atEnd ? 'in the program' : 'so far'}.</p>
                         : collisions.slice(0, 300).map((c) => (
                             <button key={`${c.kind}:${c.move}`} type="button" className="sim-row sim-clash" title="Go to this move" onClick={() => jumpToMove(c.move)}>
-                                <span>{c.kind === 'rapid into stock' ? 'Rapid into the stock' : 'Deeper than the flutes'}</span>
+                                <span>{CLASH[c.kind]}</span>
                                 <em>{sim.operations[c.operation]?.name}, move {c.move + 1}: {mm(c.depth, 3)} mm at X {mm(c.at[0], 3)} Y {mm(c.at[1], 3)}</em>
                             </button>
                         ))}
                     {collisions.length > 300 && <p className="cam-note">And {collisions.length - 300} more.</p>}
                     {sim.collisionsCapped && <p className="cam-note">Only the first {collisions.length} are kept.</p>}
                     {!atEnd && <p className="cam-note">Checks cover the program up to the furthest point played; go to the end to check all of it.</p>}
-                    <p className="cam-note">Shaft and holder collisions are not checked yet.</p>
+                    <p className="cam-note">The shaft is checked where it is thicker than the cutter, and the holder when the tool has one in the library, against the stock every few cells of travel. The part's fixture and clamps are not known.</p>
                     {compared ? (
                         <>
                             <dl className="sim-readouts">

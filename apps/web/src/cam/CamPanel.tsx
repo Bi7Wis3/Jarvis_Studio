@@ -286,7 +286,7 @@ const NOT_PICKED: Record<MillOperationType, Height['mode'][]> = {
     face: ['hole top', 'hole bottom', 'contour'], drill: ['contour'], contour2d: ['hole top', 'hole bottom'], pocket2d: ['hole top', 'hole bottom'],
     bore: ['contour'], circular: ['contour'], adaptive2d: ['hole top', 'hole bottom'],
     chamfer2d: ['hole top', 'hole bottom'], slot: ['hole top', 'hole bottom'], thread: ['contour'], trace: ['hole top', 'hole bottom'],
-    pocket3d: SURFACE_ONLY, parallel3d: SURFACE_ONLY, contour3d: SURFACE_ONLY, horizontal3d: SURFACE_ONLY, radial3d: SURFACE_ONLY, spiral3d: SURFACE_ONLY, scallop3d: SURFACE_ONLY, pencil3d: SURFACE_ONLY, ramp3d: SURFACE_ONLY,
+    pocket3d: SURFACE_ONLY, parallel3d: SURFACE_ONLY, contour3d: SURFACE_ONLY, horizontal3d: SURFACE_ONLY, radial3d: SURFACE_ONLY, spiral3d: SURFACE_ONLY, scallop3d: SURFACE_ONLY, pencil3d: SURFACE_ONLY, ramp3d: SURFACE_ONLY, adaptive3d: SURFACE_ONLY, morphedSpiral3d: SURFACE_ONLY,
 };
 const BARRED: Record<HeightName, Height['mode'][]> = {
     clearance: [], retract: ['retract'], feed: ['retract', 'feed'], top: ['retract', 'feed', 'top'], bottom: ['retract', 'feed', 'bottom'],
@@ -328,6 +328,8 @@ const WHAT: Record<MillOperationType, { tool: string; box: string; note: string 
     horizontal3d: { tool: 'Choose a milling tool with a flat end.', box: '', note: 'Finishing for flat areas: every level face of the part is cleared at its own height.' },
     radial3d: { tool: 'Choose a ball end mill, or another milling tool.', box: '', note: 'Finishing: passes out from a centre like spokes, each following the surface.' },
     scallop3d: { tool: 'Choose a ball end mill, or another milling tool.', box: '', note: 'Finishing: passes inwards from the part\'s edge, an even distance apart measured along the surface. Walls steeper than about 80 degrees are left to Contour.' },
+    adaptive3d: { tool: 'Choose a flat or bull nose end mill.', box: '', note: 'Roughing: the stock around and above the part is cleared level by level with an even load on the tool, leaving the stock to leave on every surface. Places too small for the entry helix are left.' },
+    morphedSpiral3d: { tool: 'Choose a ball end mill, or another milling tool.', box: '', note: 'Finishing: one spiral that starts as the part\'s outline and winds inwards along the surface. Where the outline splits around a boss or a hole, further spirals start.' },
     ramp3d: { tool: 'Choose a milling tool.', box: '', note: 'Finishing for steep walls: the tool ramps down along the wall without stopping, in place of stepping from level to level. Shallow areas and floors are left to Scallop, Parallel or Horizontal.' },
     pencil3d: { tool: 'Choose a ball end mill.', box: '', note: 'Finishing: one pass along the inside corners the tool cannot reach into, where two surfaces meet.' },
     spiral3d: { tool: 'Choose a ball end mill, or another milling tool.', box: '', note: 'Finishing: one spiral pass from a centre outwards, following the surface.' },
@@ -584,6 +586,8 @@ function OperationForm({ editing }: { editing: Editing }) {
                     <>
                         <Section title={OPERATION_KINDS[op.type].label}>
                             {number('tolerance', 'Tolerance')}
+                            {number('optimalLoad', 'Optimal load')}
+                            {number('minCuttingRadius', 'Minimum cutting radius')}
                             {number('stepover', op.type === 'pocket3d' || op.type === 'horizontal3d' ? 'Maximum stepover' : 'Stepover')}
                             {number('passAngle', 'Pass direction', 'deg')}
                             {number('angularStep', 'Angular step', 'deg')}
@@ -617,6 +621,21 @@ function OperationForm({ editing }: { editing: Editing }) {
             {tab === 'linking' && onSurface(op) && (
                 <>
                     {rapids}
+                    {op.type === 'adaptive3d' && (
+                        <>
+                            <Section title="Leads & transitions">
+                                <CheckField label="Keep tool down" value={l.keepDown} onChange={(keepDown) => linking({ keepDown })} />
+                                {l.keepDown && mm('Maximum stay-down distance', l.stayDown, (stayDown) => linking({ stayDown }))}
+                                {mm('Lift height', op.adaptive3d.liftHeight, (liftHeight) => set({ adaptive3d: { ...op.adaptive3d, liftHeight } }))}
+                                {rate('No-engagement feedrate', op.adaptive3d.noEngagementFeed, (noEngagementFeed) => set({ adaptive3d: { ...op.adaptive3d, noEngagementFeed } }))}
+                            </Section>
+                            <Section title="Ramp">
+                                {mm('Ramping angle', op.adaptive3d.rampAngle, (rampAngle) => set({ adaptive3d: { ...op.adaptive3d, rampAngle } }), 'deg')}
+                                {mm('Ramp clearance height', op.adaptive3d.rampClearance, (rampClearance) => set({ adaptive3d: { ...op.adaptive3d, rampClearance } }))}
+                                {mm('Helical ramp diameter', op.adaptive3d.helixDiameter, (helixDiameter) => set({ adaptive3d: { ...op.adaptive3d, helixDiameter } }))}
+                            </Section>
+                        </>
+                    )}
                     {op.type === 'pocket3d' && (
                         <Section title="Ramp">
                             {mm('Ramping angle', op.pocket3d.rampAngle, (rampAngle) => set({ pocket3d: { ...op.pocket3d, rampAngle } }), 'deg')}

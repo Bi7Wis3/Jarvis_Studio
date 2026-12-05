@@ -1,10 +1,14 @@
 // The form of a turning operation: the same PropertyManager layout as milling, built from a short table per type.
 
-import { useState, type ReactNode } from 'react';
+import { useMemo, useState, type ReactNode } from 'react';
 import {
     num, OPERATION_KINDS, ownSettings, turnCorners, TURN_INFEED_MODES,
     type TurnOperation, type TurnOperationType, type TurnSpeed,
 } from '@jarvis/core/cam';
+import { PickList, usePickBoxes } from '../PickList';
+import type { PickItem } from '../pickField';
+import { useStudio } from '../state';
+import type { Ctx, Field, ToolDef, Values as PickValues } from '../toolDefs';
 import { chooseTool, useJobs, type Editing } from './camJobs';
 import { COOLANTS, Form, Section, TABS } from './camForm';
 import { CheckField, NumberField, SelectField } from './fields';
@@ -270,6 +274,74 @@ function CornerList({ op, put }: { op: Extract<TurnOperation, { type: 'turnChamf
     );
 }
 
+/** What a click on the part gives each typed place: its Z, its radius or its diameter about the spindle line. */
+const PICKABLE: Record<string, 'z' | 'radius' | 'diameter'> = {
+    faceZ: 'z', outerRadius: 'radius', innerRadius: 'radius', startRadius: 'radius', grooveFront: 'z', grooveBack: 'z', grooveBottomRadius: 'radius',
+    partZ: 'z', threadDiameter: 'diameter', threadStart: 'z', threadEnd: 'z',
+};
+
+/**
+ * Selection boxes that fill the typed places of a turning operation from a click on the part: a face, an edge or a
+ * point gives its Z along the spindle and its radius about it. The number is taken at the click; it does not follow
+ * the model afterwards.
+ */
+function TurnPicks({ editing, rows, corner, put }: { editing: Editing; rows: Row[]; corner: boolean; put: (change: Values) => void }) {
+    const part = useStudio((s) => s.history?.parts.find((p) => p.id === editing.job.part) ?? null);
+    const frame = useJobs((s) => s.preview?.geometry.frame);
+    const profile = useJobs((s) => s.preview?.turning?.profile);
+    const [picked, setPicked] = useState<PickValues>({});
+    const fields = useMemo((): Field[] => [
+        ...rows.filter(([key]) => PICKABLE[key]).map(([key, label]): Field => ({ key, label, kind: 'pick', entities: ['face', 'edge', 'vertex'] })),
+        ...(corner ? [{ key: 'corner', label: 'Corner', kind: 'pick', entities: ['edge', 'vertex'] } as Field] : []),
+    ], [rows, corner]);
+    const tool = useMemo(() => ({ id: 'cam-turn-geometry', label: 'Geometry', icon: '' }) as ToolDef, []);
+    const ctx = useMemo((): Ctx => ({ part, project: null, edit: null }), [part]);
+    const values = useMemo((): PickValues => Object.fromEntries(fields.map((f) => [f.key, picked[f.key] ?? []])), [fields, picked]);
+    const take = (key: string, items: PickItem[]) => {
+        const item = items[items.length - 1];
+        setPicked((old) => ({ ...old, [key]: item ? [item] : [] }));
+        if (!item || item.kind === 'ref' || !frame) {
+            return;
+        }
+        const d = [0, 1, 2].map((k) => item.at[k] - frame.origin[k]);
+        const along = (axis: readonly number[]) => d[0] * axis[0] + d[1] * axis[1] + d[2] * axis[2];
+        const z = Number(along(frame.z).toFixed(4));
+        const radius = Number(Math.hypot(along(frame.x), along(frame.y)).toFixed(4));
+        if (key === 'corner') {
+            // The corner of the outline nearest the click.
+            const corners = profile ? turnCorners(profile) : [];
+            const nearest = corners.reduce<{ z: number; x: number } | null>((best, c) => !best || Math.hypot(c.z - z, c.x - radius) < Math.hypot(best.z - z, best.x - radius) ? c : best, null);
+            if (nearest) {
+                put({ corner: { z: nearest.z, x: nearest.x } });
+            }
+            return;
+        }
+        const what = PICKABLE[key];
+        put({ [key]: what === 'z' ? z : what === 'radius' ? radius : Number((2 * radius).toFixed(4)) });
+    };
+    usePickBoxes(tool, ctx, fields, values, (next) => {
+        for (const field of fields) {
+            if (next[field.key] !== values[field.key]) {
+                take(field.key, next[field.key] as PickItem[]);
+            }
+        }
+    });
+    if (!fields.length) {
+        return null;
+    }
+    return (
+        <Section title="From the part">
+            {fields.map((field) => (
+                <div key={field.key} className="cam-height-pick">
+                    <span className="tb-note">{field.label}</span>
+                    <PickList field={field} values={values} change={(key, items) => take(key, items as PickItem[])} />
+                </div>
+            ))}
+            <p className="tb-note">Click a face, an edge or a point on the part: its place along the spindle or its radius goes into the box above. The number is taken at the click and does not follow the model afterwards.</p>
+        </Section>
+    );
+}
+
 export function TurnOperationForm({ editing }: { editing: Editing }) {
     const [tab, setTab] = useState<typeof TABS[number][0]>('tool');
     const preview = useJobs((s) => s.preview);
@@ -340,7 +412,8 @@ export function TurnOperationForm({ editing }: { editing: Editing }) {
                 <>
                     {op.type === 'turnChamfer' && <Section title="Chamfers"><CornerList op={op} put={put} /></Section>}
                     <Blocks blocks={form.geometry} s={s} put={put} speed={speed} />
-                    <p className="tb-note">{form.geometryNote} Picking on the model is not built yet for turning: the values are typed.</p>
+                    <p className="tb-note">{form.geometryNote}</p>
+                    <TurnPicks editing={editing} rows={form.geometry.flatMap((b) => b.rows)} corner={op.type === 'turnChamfer'} put={put} />
                 </>
             )}
             {tab === 'passes' && <Blocks blocks={form.passes} s={s} put={put} speed={speed} />}

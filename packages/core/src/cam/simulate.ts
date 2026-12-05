@@ -238,7 +238,63 @@ export interface OperationSummary extends Distances {
     error: string | null;
 }
 
-export type CollisionKind = 'rapid into stock' | 'deeper than the flutes';
+export type CollisionKind = 'rapid into stock' | 'deeper than the flutes' | 'shaft into stock' | 'holder into stock';
+
+/** A silhouette above the flutes as points (radius, height above the tip), from the bottom up. */
+type Silhouette = [number, number][];
+
+/** What of a tool stands above its cutting part and is wider than it: the shaft and the holder. */
+export interface ToolUpper {
+    /** The cutter's own radius: inside it the flute check already speaks. */
+    radius: number;
+    reach: number;
+    shaft: Silhouette | null;
+    holder: Silhouette | null;
+}
+
+/** The shaft (where it is thicker than the cutter) and the holder of a milling tool, or null when it has neither. */
+export function toolUpper(tool: CamTool): ToolUpper | null {
+    const k = unitScale(tool);
+    const R = num(tool.body, 'diameter') * k / 2;
+    const flute = Math.max(0, num(tool.body, 'flute-length') * k);
+    const shoulder = Math.max(num(tool.body, 'shoulder-length') * k, flute);
+    const top = Math.max(num(tool.body, 'body-length') * k || shoulder, flute);
+    const shaftR = (num(tool.body, 'shaft-diameter') * k || 2 * R) / 2;
+    const shaft: Silhouette | null = shaftR > R + 1e-6 && top > shoulder + 1e-9 ? [[R, Math.min(shoulder, top)], [shaftR, Math.min(shoulder, top)], [shaftR, top]] : null;
+    let holder: Silhouette | null = null;
+    if (tool.holder?.sections.length) {
+        let z = top;
+        holder = [[0, top]];
+        for (const s of tool.holder.sections) {
+            z += Math.max(0, s.length) * k;
+            holder.push([Math.max(0, s.diameter) * k / 2, z]);
+        }
+    }
+    const reach = Math.max(shaft ? shaftR : 0, ...(holder ?? []).map((p) => p[0]));
+    return (shaft || holder) && reach > R + 1e-6 ? { radius: R, reach, shaft, holder } : null;
+}
+
+/** The lowest height of a silhouette at a distance d from the axis; Infinity where it does not reach that far. */
+function bottomAt(s: Silhouette, d: number): number {
+    let best = Infinity;
+    for (let i = 1; i < s.length; i++) {
+        const [r0, z0] = s[i - 1];
+        const [r1, z1] = s[i];
+        if (Math.max(r0, r1) < d) {
+            continue;
+        }
+        if (Math.min(r0, r1) >= d) {
+            best = Math.min(best, z0, z1);
+        } else {
+            const t = (d - r0) / (r1 - r0);
+            best = Math.min(best, z0 + (z1 - z0) * t, r0 > r1 ? z0 : z1);
+        }
+    }
+    return best;
+}
+
+/** Cells per side of the blocks the shaft and holder check looks at first. */
+const BLOCK = 8;
 
 export interface Collision {
     kind: CollisionKind;
@@ -327,6 +383,11 @@ export class Simulation {
     private collisionList: Collision[] | null = [];
     private dirtyBox: [number, number, number, number] | null = null;
     private tipScratch = 0;
+    /** Per operation, the shaft and holder to check, or null. */
+    private readonly uppers: (ToolUpper | null)[] = [];
+    /** The highest stock in each block of cells as last looked at: never lower than it is now (Infinity: not looked at). */
+    private blockMax = new Float32Array(0);
+    private upperAt: { op: number; at: Vec3 } | null = null;
 
     constructor(input: SimulationInput) {
         const g = input.geometry;
@@ -353,6 +414,7 @@ export class Simulation {
                 error = e instanceof Error ? e.message : String(e);
             }
             this.profiles.push(profile);
+            this.uppers.push(profile ? toolUpper(op.tool) : null);
             const summary: OperationSummary = {
                 id: op.id, name: op.name, tool: op.tool, rpm: op.rpm ?? null, firstMove: this.moves.length, endMove: this.moves.length,
                 startTime: clock, error: error ?? (op.path ? null : 'No toolpath'), ...zeroDistances(),
@@ -510,6 +572,7 @@ export class Simulation {
     /** Back to the fresh stock at the start. */
     reset(): void {
         this.heights.set(this.initial);
+        this.forgetBlocks();
         this.owner.fill(0);
         this.pos = { index: 0, fraction: 0 };
         this.markAll();
@@ -562,6 +625,7 @@ export class Simulation {
         }
         const c = this.checkpoints.get(best)!;
         this.heights.set(c.heights);
+        this.forgetBlocks();
         this.owner.set(c.owner);
         this.pos = { index: best, fraction: 0 };
         this.markAll();
@@ -613,6 +677,87 @@ export class Simulation {
             return;
         }
         this.cutSegment(a, b, p, m.operation, index, m.rapid);
+        this.checkUpper(b, m.operation, index);
+    }
+
+    /** The stock went back up (a reset or an earlier state): what was known of the blocks no longer holds. */
+    private forgetBlocks(): void {
+        this.blockMax.fill(Infinity);
+        this.upperAt = null;
+    }
+
+    /**
+     * Shaft and holder against the stock with the tip at `at`. Looked at every few cells of travel, not at every
+     * move: blocks of cells first by their highest stock, then cell by cell only where a block could be hit.
+     */
+    private checkUpper(at: Vec3, op: number, move: number): void {
+        const u = this.uppers[op];
+        if (!u) {
+            return;
+        }
+        const g = this.grid;
+        const last = this.upperAt;
+        const stride = BLOCK * Math.min(g.cellX, g.cellY) / 2;
+        if (last && last.op === op && Math.hypot(at[0] - last.at[0], at[1] - last.at[1]) < stride && at[2] > last.at[2] - 0.05) {
+            return;
+        }
+        this.upperAt = { op, at };
+        const bnx = Math.ceil(g.nx / BLOCK);
+        const bny = Math.ceil(g.ny / BLOCK);
+        if (this.blockMax.length !== bnx * bny) {
+            this.blockMax = new Float32Array(bnx * bny).fill(Infinity);
+        }
+        const H = this.heights;
+        const [x, y, z] = at;
+        const halfX = BLOCK * g.cellX / 2;
+        const halfY = BLOCK * g.cellY / 2;
+        const half = Math.hypot(halfX, halfY);
+        const low = (d: number) => Math.min(u.shaft ? bottomAt(u.shaft, d) : Infinity, u.holder ? bottomAt(u.holder, d) : Infinity);
+        const worst: Record<'shaft into stock' | 'holder into stock', { depth: number; at: Vec3 | null }> = {
+            'shaft into stock': { depth: 0, at: null }, 'holder into stock': { depth: 0, at: null },
+        };
+        const b0 = Math.max(0, Math.floor((x - u.reach - g.x0) / (BLOCK * g.cellX)));
+        const b1 = Math.min(bnx - 1, Math.floor((x + u.reach - g.x0) / (BLOCK * g.cellX)));
+        const c0 = Math.max(0, Math.floor((y - u.reach - g.y0) / (BLOCK * g.cellY)));
+        const c1 = Math.min(bny - 1, Math.floor((y + u.reach - g.y0) / (BLOCK * g.cellY)));
+        for (let bj = c0; bj <= c1; bj++) {
+            for (let bi = b0; bi <= b1; bi++) {
+                const near = Math.max(0, Math.hypot(g.x0 + bi * BLOCK * g.cellX + halfX - x, g.y0 + bj * BLOCK * g.cellY + halfY - y) - half);
+                if (near > u.reach) {
+                    continue;
+                }
+                const k = bj * bnx + bi;
+                if (this.blockMax[k] <= z + low(near) + 1e-6) {
+                    continue;
+                }
+                let top = -Infinity;
+                for (let j = bj * BLOCK; j < Math.min(g.ny, (bj + 1) * BLOCK); j++) {
+                    const py = g.y0 + (j + 0.5) * g.cellY;
+                    for (let i = bi * BLOCK; i < Math.min(g.nx, (bi + 1) * BLOCK); i++) {
+                        const h = H[j * g.nx + i];
+                        top = Math.max(top, h);
+                        const px = g.x0 + (i + 0.5) * g.cellX;
+                        const d = Math.hypot(px - x, py - y);
+                        // Under the cutter itself the flute check speaks.
+                        if (d > u.reach || d <= u.radius) {
+                            continue;
+                        }
+                        for (const [kind, s] of [['shaft into stock', u.shaft], ['holder into stock', u.holder]] as const) {
+                            const depth = s ? h - (z + bottomAt(s, d)) : 0;
+                            if (depth > 1e-3 && depth > worst[kind].depth) {
+                                worst[kind] = { depth, at: [px, py, z] };
+                            }
+                        }
+                    }
+                }
+                this.blockMax[k] = top;
+            }
+        }
+        for (const kind of ['shaft into stock', 'holder into stock'] as const) {
+            if (worst[kind].at) {
+                this.report(kind, move, op, worst[kind].at!, worst[kind].depth);
+            }
+        }
     }
 
     /** Lowers every cell under the tool swept from a to b to the tool's surface there. */

@@ -88,5 +88,8 @@ function fittedOp(op: CamOperation, machine: Machine | null): CamOperation {
     const cap = (feed: number) => Number((machine.maxFeed > 0 ? Math.min(feed * slower, machine.maxFeed) : feed * slower).toFixed(4));
     const fitted = { ...op, feeds: { ...f, rpm, cutting: cap(f.cutting), leadIn: cap(f.leadIn), leadOut: cap(f.leadOut), plunge: cap(f.plunge) } };
     // The moves between an adaptive clearing's cuts have a feedrate of their own.
+    if (fitted.type === 'adaptive3d') {
+        return { ...fitted, adaptive3d: { ...fitted.adaptive3d, noEngagementFeed: cap(fitted.adaptive3d.noEngagementFeed) } };
+    }
     return fitted.type === 'adaptive2d' ? { ...fitted, adaptive: { ...fitted.adaptive, noEngagementFeed: cap(fitted.adaptive.noEngagementFeed) } } : fitted;
 }

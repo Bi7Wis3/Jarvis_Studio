@@ -273,6 +273,43 @@ describe('simulation', () => {
     }, 60000);
 });
 
+describe('shaft and holder', () => {
+    // A slot along X through the middle, cut level by level down to 15 mm.
+    const slot = (): Move[] => [rapid(-10, 0, 5), ...[-5, -10, -15].flatMap((z) => [cut(-10, 0, z), cut(10, 0, z), rapid(10, 0, 5), rapid(-10, 0, 5)])];
+    const kinds = (t: CamTool) => {
+        const s = run([op(t, slot())], 0.25);
+        return [...new Set(s.collisions.map((c) => c.kind))].sort();
+    };
+
+    it('says nothing while the holder stays above the stock', () => {
+        const t = tool('flat end mill', 6, { 'flute-length': 20, 'shoulder-length': 20, 'body-length': 25, 'shaft-diameter': 6 });
+        t.holder = { description: 'Collet chuck', sections: [{ diameter: 30, length: 0 }, { diameter: 30, length: 20 }] };
+        expect(kinds(t)).toEqual([]);
+    });
+
+    it('finds the holder in the stock beside a slot deeper than the tool sticks out', () => {
+        const t = tool('flat end mill', 6, { 'flute-length': 8, 'shoulder-length': 8, 'body-length': 10, 'shaft-diameter': 6 });
+        t.holder = { description: 'Collet chuck', sections: [{ diameter: 30, length: 0 }, { diameter: 30, length: 20 }] };
+        const s = run([op(t, slot())], 0.25);
+        const hits = s.collisions.filter((c) => c.kind === 'holder into stock');
+        expect(hits.length).toBeGreaterThan(0);
+        // The holder's face is 10 mm above the tip: 5 mm into the stock at the last level.
+        expect(Math.max(...hits.map((c) => c.depth))).toBeCloseTo(5, 3);
+        expect(s.collisions.some((c) => c.kind === 'shaft into stock')).toBe(false);
+        // Played again from the start, the same is found.
+        s.reset();
+        s.advanceTo(s.moves.length - 1, 1);
+        expect(s.collisions.filter((c) => c.kind === 'holder into stock').length).toBe(hits.length);
+    });
+
+    it('finds a shaft thicker than the cutter in the stock, and none when it is no thicker', () => {
+        const thick = tool('flat end mill', 6, { 'flute-length': 8, 'shoulder-length': 8, 'body-length': 40, 'shaft-diameter': 10 });
+        expect(kinds(thick)).toEqual(['shaft into stock']);
+        const plain = tool('flat end mill', 6, { 'flute-length': 8, 'shoulder-length': 8, 'body-length': 40, 'shaft-diameter': 6 });
+        expect(kinds(plain)).toEqual([]);
+    });
+});
+
 function zigzag(z = -2): Move[] {
     const moves: Move[] = [rapid(-15, -10, 5), { kind: 'plunge', to: [-15, -10, z], feed: 100 }];
     for (let y = -10, i = 0; y <= 10; y += 2.5, i++) {
