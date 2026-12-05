@@ -31,7 +31,7 @@ import {
 
 export { threadEdge } from './thread.js';
 import { toleranceFor, type MeshQuality } from './meshQuality.js';
-import { toolTap, type StepWatch } from './changeTap.js';
+import { toolTap, type StepWatch, type ToolCopies } from './changeTap.js';
 import { progressTap } from './progressTap.js';
 import {
     extrudeRange, extrudeSketch, extrudeTool, isPlainExtrude, loftSketches, pathWire, revolveSketch, sweepProfile, throughRange,
@@ -974,8 +974,8 @@ function needBody(shape: Shape3D | null): Shape3D {
 }
 
 /** Joins or removes a tool; in add mode it starts the body when there is none yet. */
-function combine(shape: Shape3D | null, tool: Shape3D, mode: 'add' | 'cut', what: string): Shape3D {
-    toolTap.on?.(shape, tool, mode);
+function combine(shape: Shape3D | null, tool: Shape3D, mode: 'add' | 'cut', what: string, copies?: ToolCopies): Shape3D {
+    toolTap.on?.(shape, tool, mode, copies);
     if (mode === 'cut') {
         return cutChecked(needBody(shape), tool, `${what} cut`);
     }
@@ -1272,6 +1272,23 @@ function stepTool(shape: Shape3D | null, f: Feature, state: BuildState, index: n
     }
 }
 
+/** A turn of `degrees` about the axis through `point` along `direction`, as the 12 numbers of a 3 x 4 matrix, row by row. */
+export function turnAbout(degrees: number, point: Vec3, direction: Vec3): number[] {
+    const l = Math.hypot(...direction);
+    const [x, y, z] = direction.map((v) => v / l);
+    const t = (degrees * Math.PI) / 180;
+    const c = Math.cos(t);
+    const s = Math.sin(t);
+    const k = 1 - c;
+    const r = [
+        [c + x * x * k, x * y * k - z * s, x * z * k + y * s],
+        [y * x * k + z * s, c + y * y * k, y * z * k - x * s],
+        [z * x * k - y * s, z * y * k + x * s, c + z * z * k],
+    ];
+    // p' = R (p - point) + point
+    return r.flatMap((row, i) => [...row, point[i] - (row[0] * point[0] + row[1] * point[1] + row[2] * point[2])]);
+}
+
 function pattern(shape: Shape3D | null, f: Extract<Feature, { op: 'pattern' }>, state: BuildState): Shape3D {
     const count = Math.floor(f.count);
     if (!(count >= 2)) {
@@ -1285,6 +1302,8 @@ function pattern(shape: Shape3D | null, f: Extract<Feature, { op: 'pattern' }>, 
     // Instances as [n along direction 1, n along direction 2], numbered from 0 here (the seed is [0, 0]).
     const instances: [number, number][] = [];
     let move: (s: Shape3D, i: number, j: number) => Shape3D;
+    // The same move from one instance to another `i` and `j` further on, as a 3 x 4 matrix (for a preview's highlight).
+    let placement: (i: number, j: number) => number[];
     if (f.kind === 'linear') {
         const step = (direction: AxisRef | Vec3 | undefined, spacing: number | undefined, reverse: boolean | undefined, what: string): Vec3 => {
             if (direction === undefined) throw new Error(`a linear pattern needs ${what}: an axis or a direction vector`);
@@ -1306,6 +1325,7 @@ function pattern(shape: Shape3D | null, f: Extract<Feature, { op: 'pattern' }>, 
             }
         }
         move = (s, i, j) => s.translate(a[0] * i + b[0] * j, a[1] * i + b[1] * j, a[2] * i + b[2] * j);
+        placement = (i, j) => [1, 0, 0, a[0] * i + b[0] * j, 0, 1, 0, a[1] * i + b[1] * j, 0, 0, 1, a[2] * i + b[2] * j];
     } else {
         if (f.axis === undefined) throw new Error('a circular pattern needs an axis');
         const axis = resolveAxis(f.axis, earlier, 'pattern axis');
@@ -1327,6 +1347,7 @@ function pattern(shape: Shape3D | null, f: Extract<Feature, { op: 'pattern' }>, 
             instances.push([i, 0]);
         }
         move = (s, i) => s.rotate(angle * i, axis.point, axis.direction);
+        placement = (i) => turnAbout(angle * i, axis.point, axis.direction);
     }
     const placed = instances.filter(([i, j]) => (i || j) && !skipped.has(`${i + 1},${j + 1}`));
     if (placed.length === 0) {
@@ -1347,7 +1368,14 @@ function pattern(shape: Shape3D | null, f: Extract<Feature, { op: 'pattern' }>, 
             throw new Error(`step "${step.name ?? id}" (${step.op}) cannot be patterned: only steps that add or cut material can`);
         }
         const copies = placed.map(([i, j]) => move(made.tool.clone(), i, j));
-        body = combine(body, fuseAll(copies), made.mode, `pattern of "${step.name ?? id}"`);
+        // Only a preview asks. A copy of the first one: joining the copies uses them up.
+        const repeated: ToolCopies | undefined = toolTap.on
+            ? { first: copies[0].clone(), placements: placed.map(([i, j]) => placement(i - placed[0][0], j - placed[0][1])) } : undefined;
+        try {
+            body = combine(body, fuseAll(copies), made.mode, `pattern of "${step.name ?? id}"`, repeated);
+        } finally {
+            repeated?.first.delete();
+        }
     }
     return needBody(body);
 }

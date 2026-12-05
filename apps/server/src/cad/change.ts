@@ -8,6 +8,7 @@ import { getOC, makeCompound, type Face, type Shape3D } from 'replicad';
 import { mergeMeshes, meshTolerance, meshWithOpenCascade } from './build.js';
 import { cosmeticMarks, isCosmetic } from './bodies.js';
 import { toolTap, type StepWatch } from './changeTap.js';
+import { repeatMesh } from './repeatMesh.js';
 import type { MeshData } from './kernel.js';
 import { toleranceFor, type MeshQuality } from './meshQuality.js';
 import { ghostMesh, type ThreadGhost } from './thread.js';
@@ -23,7 +24,17 @@ interface Tapped {
     body: Shape3D | null;
     tool: Shape3D;
     mode: 'add' | 'cut';
+    /** A pattern's copies: the first of them, and where the others are from there. */
+    first?: Shape3D;
+    placements?: number[][];
 }
+
+/**
+ * From this many copies on, a pattern's highlight is its first copy's material repeated at the others instead of the
+ * material of all of them worked out and meshed (seconds for a few hundred holes). A copy that meets the body
+ * otherwise than the first (half off its edge) then shows as the first does.
+ */
+const REPEAT_FROM = 8;
 
 interface SurfaceHandle {
     delete(): void;
@@ -266,6 +277,8 @@ export class ChangeWatch implements StepWatch {
     private readonly steps: Set<number> | null;
     /** What the add and cut steps add or remove. */
     private volumes: Shape3D[] = [];
+    /** What the first copy of a pattern adds or removes, and where the copies are from there. */
+    private repeats: { volume: Shape3D; placements: number[][] }[] = [];
     /** The faces the other steps make. */
     private faces: Face[] = [];
     private ghosts: ThreadGhost[] = [];
@@ -294,8 +307,12 @@ export class ChangeWatch implements StepWatch {
         this.tapped = [];
         // A combine step builds the other part, whose own steps must not count.
         if (state.features[index]?.op !== 'combine') {
-            toolTap.on = (body, tool, mode) => {
-                this.tapped.push({ body: body ? body.clone() : null, tool: tool.clone(), mode });
+            toolTap.on = (body, tool, mode, copies) => {
+                const repeated = copies && copies.placements.length >= REPEAT_FROM;
+                this.tapped.push({
+                    body: body ? body.clone() : null, tool: tool.clone(), mode,
+                    ...(repeated ? { first: copies.first.clone(), placements: copies.placements } : {}),
+                });
             };
         }
     }
@@ -310,8 +327,12 @@ export class ChangeWatch implements StepWatch {
             this.ghosts.push(...(state.ghosts.slice(this.ghostsBefore) as ThreadGhost[]));
             if (this.tapped.length) {
                 for (const tapped of this.tapped) {
-                    const made = toolVolume(tapped);
-                    if (made) {
+                    // A first copy that does nothing (it misses the body) says nothing about the others.
+                    const first = tapped.first && toolVolume({ ...tapped, tool: tapped.first });
+                    const made = first ? null : toolVolume(tapped);
+                    if (first) {
+                        this.repeats.push({ volume: first, placements: tapped.placements! });
+                    } else if (made) {
                         this.volumes.push(made);
                     }
                 }
@@ -324,6 +345,7 @@ export class ChangeWatch implements StepWatch {
             for (const tapped of this.tapped) {
                 tapped.body?.delete();
                 tapped.tool.delete();
+                tapped.first?.delete();
             }
             this.tapped = [];
             this.was?.delete();
@@ -338,7 +360,8 @@ export class ChangeWatch implements StepWatch {
 
     /** Drops what was kept (the build failed). */
     discard(): void {
-        [...this.volumes, ...this.faces].forEach((s) => s.delete());
+        [...this.volumes, ...this.faces, ...this.repeats.map((r) => r.volume)].forEach((s) => s.delete());
+        this.repeats = [];
         this.volumes = [];
         this.faces = [];
         this.ghosts = [];
@@ -370,6 +393,9 @@ export class ChangeWatch implements StepWatch {
                     whole.delete();
                 }
             }
+            for (const { volume, placements } of this.repeats) {
+                meshes.push(repeatMesh(meshWithOpenCascade(volume, quality, part ? meshTolerance(part, quality) : undefined), placements));
+            }
             rest.forEach((f) => f.delete());
             const angular = toleranceFor(0, quality).angularTolerance;
             meshes.push(...this.ghosts.filter((g) => !isCosmetic(g)).map((g) => ghostMesh(g, angular)));
@@ -382,8 +408,9 @@ export class ChangeWatch implements StepWatch {
             }
             return meshes.length === 0 ? null : meshes.length === 1 ? meshes[0] : mergeMeshes(meshes);
         } finally {
-            this.volumes.forEach((v) => v.delete());
+            [...this.volumes, ...this.repeats.map((r) => r.volume)].forEach((v) => v.delete());
             this.volumes = [];
+            this.repeats = [];
             this.faces = [];
             this.ghosts = [];
             this.ms += performance.now() - started;

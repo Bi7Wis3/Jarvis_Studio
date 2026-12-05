@@ -73,8 +73,6 @@ export class MeshService {
     private failed = new Map<string, string>();
     /** Display quality of the meshes the view gets (Options > Display); exports always use fine. */
     private quality: MeshQuality = 'normal';
-    /** Preview change meshes asked for (key of the part's mesh, then the range), and whether there was anything. */
-    private changes = new Map<string, boolean>();
     /** Highlight-only previews asked for (buildHighlight), by the key of their mesh. */
     private highlights = new Map<string, { change: string | null; notes?: string[] }>();
     /** The mesh key each part shown wants since the last update, and those keys (builds for others are dropped). */
@@ -335,24 +333,25 @@ export class MeshService {
         const print = project.print ?? DEFAULT_PRINT;
         const context = combineContext(part, shown);
         try {
-            if (range && buildsAfter(effective, range.to)) {
-                // Later steps would be built again only to be thrown away: the view shows what the form's steps do over
-                // the model as it is, so the build stops after them. What the later steps make of it shows on OK.
-                const upTo = { ...effective, features: (effective.features ?? []).slice(0, range.to + 1) };
-                return { key: null, ...(await this.buildHighlight(upTo, print, range, context, this.previewKernel(part.id))) };
-            }
             if (range) {
-                const { key, change } = await this.buildWithChange(effective, print, range, context, this.previewKernel(part.id));
-                const notes = this.meshes.get(key)?.notes;
-                return { key, change, ...(notes?.length ? { notes } : {}) };
+                // The view shows only what the form's steps do, over the model as it is: the part itself is not meshed
+                // for a preview (seconds on a part of many faces); that happens on OK. Later steps would be built only
+                // to be thrown away, so the build stops after the form's; what they make of it shows on OK too.
+                const upTo = buildsAfter(effective, range.to) ? { ...effective, features: (effective.features ?? []).slice(0, range.to + 1) } : effective;
+                return { key: null, ...(await this.buildHighlight(upTo, print, range, context, this.previewKernel(part.id))) };
             }
             const key = await this.build(effective, print, context);
             const failure = this.failed.get(key);
             const notes = this.meshes.get(key)?.notes;
             return { key, ...(failure ? { error: failure } : {}), ...(notes?.length ? { notes } : {}) };
         } catch (error) {
+            const message = error instanceof Error ? error.message : String(error);
+            if (range) {
+                // Steps that fail highlight nothing; the form says why.
+                return { key: null, change: null, error: message };
+            }
             const key = this.key(effective, print, context);
-            return { key: this.meshes.has(key) ? key : null, error: error instanceof Error ? error.message : String(error) };
+            return { key: this.meshes.has(key) ? key : null, error: message };
         }
     }
 
@@ -379,38 +378,6 @@ export class MeshService {
             this.highlights.delete(this.highlights.keys().next().value!);
         }
         return answer;
-    }
-
-    /** Like build, with the mesh of what the steps of `range` do, kept under a key of its own (absent: nothing). */
-    private async buildWithChange(part: Part, print: NonNullable<Project['print']>, range: ChangeRange, context: CombineContext | undefined,
-        kernel: CadKernel): Promise<{ key: string; change: string | null }> {
-        const quality = this.quality;
-        const key = this.key(part, print, context, quality);
-        // A key like the others (24 hex digits), so /api/mesh2 serves it.
-        const changeKey = createHash('sha1').update(`${key} change ${range.steps?.join(',') ?? `${range.from}-${range.to}`}`).digest('hex').slice(0, 24);
-        const known = this.changes.get(changeKey);
-        if (this.meshes.has(key) && known !== undefined && (!known || this.meshes.has(changeKey))) {
-            return { key, change: known ? changeKey : null };
-        }
-        try {
-            const { mesh, change } = await kernel.meshWithChange(part, print, range, context, quality);
-            this.remember(key, mesh);
-            this.failed.delete(key);
-            if (change) {
-                this.remember(changeKey, change);
-            }
-            this.changes.set(changeKey, !!change);
-            if (this.changes.size > MAX_ENCODED) {
-                this.changes.delete(this.changes.keys().next().value!);
-            }
-            return { key, change: change ? changeKey : null };
-        } catch (error) {
-            if (error instanceof CadBuildError && error.partial) {
-                this.remember(key, error.partial);
-                this.failed.set(key, error.message);
-            }
-            throw error;
-        }
     }
 
     private async build(part: Part, print: NonNullable<Project['print']>, context?: CombineContext,

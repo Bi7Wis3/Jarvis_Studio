@@ -11,5 +11,14 @@ export interface StepWatch {
     leave(index: number, shape: Shape3D | null, state: { ghosts: unknown[] }): void;
 }
 
+/**
+ * A tool that is one shape repeated (a pattern's copies): the first copy, and for every copy, the first included, the
+ * move that takes the first one there, as the 12 numbers of a 3 x 4 matrix, row by row.
+ */
+export interface ToolCopies {
+    first: Shape3D;
+    placements: number[][];
+}
+
 /** Called by build.ts for every tool an add or cut joins or removes, with the body as it was before. */
-export const toolTap: { on: ((body: Shape3D | null, tool: Shape3D, mode: 'add' | 'cut') => void) | null } = { on: null };
+export const toolTap: { on: ((body: Shape3D | null, tool: Shape3D, mode: 'add' | 'cut', copies?: ToolCopies) => void) | null } = { on: null };

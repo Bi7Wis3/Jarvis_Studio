@@ -66,7 +66,9 @@ describe('runPreview', () => {
         expect(result.errors).toEqual({});
         expect(result.parts.map((p) => p.id)).toEqual(['block']);
         expect(result.parts[0].features?.[0]).toMatchObject({ op: 'fillet', radius: 2 });
-        const key = result.keys.block;
+        // Only the fillet's own faces are meshed for the view; the part as a whole is not, until OK.
+        expect(result.keys.block).toBeUndefined();
+        const key = result.changes.block!;
         expect(key).toBeTruthy();
         expect(key).not.toBe(committed);
         const mesh = meshes.get(key)!;
@@ -317,10 +319,11 @@ describe('a preview of a step with steps after it', () => {
             .not.toBe(committed);
         expect(meshes.current().keys.early).toBe(committed);
 
-        // The last step is previewed as before, with the part's own mesh, so OK shows it at once.
+        // The last step gives just its highlight too: the part is meshed on OK, not for every value tried.
         const last = await runPreview(store.get(), [{ name: 'features_update', args: { partId: 'early', updates: [{ id: 'round', radius: 3 }] } }], meshes);
-        expect(last.keys.early).toBeTruthy();
+        expect(last.keys.early).toBeUndefined();
         expect(last.changes.early).toBeTruthy();
+        expect(meshes.get(last.changes.early!)).toBeTruthy();
 
         // A failing step still says so.
         const failing = await runPreview(store.get(), [{ name: 'features_update', args: { partId: 'early', updates: [{ id: 'bevel', size: 500 }] } }], meshes);
