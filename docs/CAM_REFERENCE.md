@@ -1,0 +1,288 @@
+# CAM reference
+
+Our own digest of how HSMWorks 2018 R3 behaves, from its installed manual and the owner's screenshots. It is the
+specification for CAM, as docs/SOLIDWORKS_REFERENCE.md is for modelling. No text or pictures are copied from the
+manual. Sections are added before the matching feature is built.
+
+## Tool library (manual: Tool Library, Mill Tool Edit Dialog, Turn Tool Edit Dialog)
+
+**Window.** Library tree with the preview under it; a filter above a sortable table; buttons for new mill tool, mill
+holder, turning tool and library, and edit. The preview follows the values as they are typed.
+
+**Mill tool tabs**
+- General: number, length offset, diameter offset, manual tool change, break control, coolant, material,
+  description, comment, vendor, product ID.
+- Cutter: type, unit, diameter, tip diameter, corner radius, taper angle, tip angle, flute, shoulder, body and overall
+  length, shaft diameter, thread pitch (taps).
+- Shaft: segments of height, upper and lower diameter.
+- Holder: a holder from the library, with description, comment, vendor.
+- Holder geometry: the holder's segments.
+- Feed & speed: spindle speed (linked with surface speed), ramp spindle speed, cutting feedrate (linked with feed per
+  tooth), lead-in, lead-out, ramp, plunge (linked with feed per revolution) and retract feedrates, flutes, thread
+  pitch, direction of rotation.
+
+**Turning tool tabs**
+- General: number, compensation offset, turret and the descriptive fields.
+- Insert: type, unit, shape, size, corner radius, cross section, tolerance, relief angle, thickness; groove and thread
+  inserts have their own sizes.
+- Holder: style, hand, clamping, cutting width, head length, overall length, shank height and width, round shank.
+- Setup: orientation in the turret, compensation (tip, tip tangent, insert center), direction of rotation.
+- Feed & speed: constant surface speed or spindle speed, feed per minute or per revolution, cutting, lead-in and
+  lead-out feedrates; a diameter only for working out the linked values.
+
+### Built so far, and what differs
+
+Built: the window (All tools and the libraries, filter, sort, tools and holders), both tool dialogs, the holder
+dialog, `.hsmlib` import, duplicate, copy to a library, delete, marking of doubled numbers.
+
+Not built yet:
+- Shaft segments (the shaft is one diameter) and the tip angle.
+- Custom (sketched) form tools; slot, lollipop, thread, taper, dovetail mills, reamers, boring heads.
+- Open documents' tool tables, Show operations (there are no operations yet), groupings by type, material and coolant.
+- Renumbering, removing unused tools, search folders, export, spreadsheet editing.
+- Import of the tools stored inside part files.
+
+Differs:
+- The turning insert size is typed as the inscribed circle, not picked from the ISO size codes; cross section,
+  tolerance, holder style and clamping are typed, not picked from lists.
+- The turning holder is drawn schematically from its widths and lengths: the holder style does not change its
+  outline, and the insert is not rotated to the style's approach angle. Collision checks need better than this.
+- Mill previews are flat outlines, without the shaded 3D look.
+
+## Job, Face and output (first version, 2026-12-04)
+
+Sources: the installed manual (Job Setup, Facing, Heights, Post Processing) and the owner's Face screens. The full
+form layouts are in docs/CAM_FORMS_2D.md.
+
+**Built.** CAM only from Part mode; a job belongs to one part and uses the part's own coordinates. Operation manager
+with the job and operation right-click menus. Job: name, comment, stock (none, sides and top-bottom, all sides), WCS
+(Z and X model axes, origin on a point of the stock or model box), program name and comment, work offset G54 to G59.
+Face: tool from the libraries, coolant, linked speeds and feeds, the five heights, tolerance, stepover, pass
+direction and extension, stock offset, multiple depths with a finishing step, direction, from other side, axial stock
+to leave, high feedrate mode, rapid retract, keep tool down, vertical leads, the three transition methods. GRBL
+output: G0/G1 only, work offset, spindle, coolant (M8 for every coolant kind), a stop (M0) at each tool change.
+
+**Our own choices.** The lead radius starts at a tenth of the tool diameter (0.5 mm seen for one tool). Leads and
+smooth transitions are written as short lines within the tolerance, not as arcs. The toolpath is our own and will not
+match HSMWorks line for line.
+
+**Not built.** Job: stock from a solid or sketch, fixtures, machine, picking the origin or axes in
+the view, multiple work offsets. Face: stock contours, tool orientation, contour and selection heights, ramp feed and
+ramp spindle speed, use chip thinning, both sides, extend before retract. Operation manager: folders, notes, protect,
+optional, copy and paste, rename, move up and down, select all. No simulation yet.
+
+## Drill, 2D Contour, 2D Pocket and machines (first version, 2026-12-04)
+
+Sources: the installed manual (Drilling, 2D Contour, 2D Pocket, Job Setup) and the owner's screens; layouts in
+docs/CAM_FORMS_2D.md. The owner's rules: geometry is clicked on the model as in the reference program (surfaces as
+the usual way, edges and in places points), and starting values stay gentle for a light machine.
+
+**Geometry.** A selection box on the Geometry tab takes clicks on the part while that tab is open. The kernel reads
+the picks off the exact model (apps/server/src/cad/camGeometry.ts): a hole is a concave cylinder along the tool,
+picked by its wall or a round edge, coaxial walls of one diameter counting as one hole; a flat face square to the
+tool gives its outline and openings; an edge gives the closed outline it belongs to. Drilling also takes points.
+Picks are stored as points in the part's own frame and found again after the model changes; one that is lost or
+unusable stops the operation with the reason.
+
+**Drill.** Cycles: drilling, counterboring (dwell), chip breaking (partial retract, with accumulated depth for a
+full one), deep drilling (full retract). Select same diameter, order by depth, optimize order, drill tip through
+bottom with break-through depth, dwell. Heights can refer to the hole's top and bottom. Cycles are written as plain
+moves, since GRBL has no canned cycles; a dwell is G4 P in seconds.
+
+**2D Contour.** Around the outside of picked outlines and inside openings, climb or conventional, roughing passes,
+multiple depths, radial and axial stock to leave, horizontal lead-in and lead-out (radius, sweep, straight piece).
+Compensation is worked out in the toolpath (GRBL has none).
+
+**2D Pocket.** Clears inside the picked floor's outline around islands with passes from the inside outwards plus
+clean-up of what they leave, optional finishing pass along the walls, multiple depths, stock to leave, helix ramp
+(angle, diameter, clearance) or plunge.
+
+**Tabs (2D Contour, Geometry tab).** A ticked section: tab shape (rectangular or triangular), tab width, tab height
+and tab distance. Tabs are bridges left at the bottom of the cut so a part cut free of the stock stays held. They
+are spread evenly along the last pass, about the tab distance apart, and carried across to the roughing passes. At
+every depth below the tab height the tool lifts over each tab: straight up and down for a rectangular one (down at
+the plunge feedrate), along a slope for a triangular one. The width is the material left along the outline; the
+tool stays up over that and its own diameter. The cut starts between tabs. Tabs that do not fit along an outline
+are refused with a message.
+
+**Picking for contours and pockets.** Besides flat faces and their edges: a wall standing along the tool (flat,
+round or swept) stands for the outline at its foot; for a contour a fillet or chamfer stands for the outline at its
+lower rim; a level edge with no flat face beside it (a rim next to a fillet) gives the closed ring of level edges at
+its height, with the tool on the side the faces beside it look towards. A pocket picked by the rim of an opening
+goes down the wall to the floor. Openings in a pocket floor are cut across; islands are kept clear of only below
+their tops.
+
+**Bore and Circular (first version, 2026-12-05).** Both take holes as Drill does (walls or round rims along the
+tool; no points) and a milling tool smaller than the hole. Bore: tolerance, pitch, multiple passes (number of
+stepovers, stepover), finishing passes (finishing stepover), direction, repeat finishing pass, radial stock to
+leave. It makes the hole from solid: one helix down the wall at the pitch, a flat turn at the bottom, and helixes
+further in added by themselves so no core or ring is left standing (our choice; the reference assumes a hole that is
+already open). Circular: tolerance, multiple passes, multiple depths with maximum stepdown and even stepdowns,
+direction, repeat finishing pass, radial stock, horizontal lead radius and lead to centre. The hole must already be
+open: the tool goes straight down its middle to each level and mills full circles with arc leads. Not built for
+either: compensation in the control, wear compensation, entry positions, vertical lead radius, bosses (outside of
+a round boss) for Circular.
+
+**2D Adaptive Clearing, 2D Chamfer, Slot, Thread, Trace (first version, 2026-12-05).**
+- 2D Adaptive Clearing: geometry as 2D Pocket. Tolerance, optimal load, minimum cutting radius, multiple depths,
+  direction, stock to leave; linking: lift height, no-engagement feedrate, ramping angle, ramp clearance height,
+  helical ramp diameter. The cleared area grows by the load per pass from a helix at the deepest point; each level
+  ends with a pass along the walls. The width of cut is near the load, up to about 2.5 times it in tight gaps; a
+  slot too narrow for a helix is entered by a full-width zigzag ramp. Not built: machine cavities off (stock
+  contours), fine stepdown, wall taper, slot clearing, order by depth, smoothing, feed optimization, entry and
+  pre-drilled positions.
+- 2D Chamfer: geometry as 2D Contour, a tool with a tapered end. Chamfer width, chamfer tip offset, direction, leads.
+  One pass with the cone through both corners of the chamfer. A floor close under the edge is not checked. Not
+  built: chamfer clearance, multiple passes.
+- Slot: the floor of a slot; the tool runs along its centre line, ramping back and forth at the ramping angle to each
+  level, then one pass end to end. A tool narrower than the slot still runs the centre only. Not built: backoff
+  distance, preserve order, entry positions.
+- Thread: holes as Drill (the hole's diameter is the thread's largest), a thread mill taken as single-form. Pitch,
+  hand, pitch diameter offset, multiple passes, direction, repeat finishing pass, radial stock, lead radius, lead
+  to centre. Right-hand climbing runs bottom up, right-hand conventional top down; left-hand mirrors. Not built:
+  multiple threads, helical leads, compensation in the control, external threads on bosses.
+- Trace: picked edges only; edges that meet become one run. The tool's tip follows them at their own height plus the
+  axial offset; axial offset passes (stepdown, number), pass extension, both ways, repeat finishing pass. Not built:
+  left and right compensation, maximum angle, up/down milling, lead radii, retraction policy.
+
+**Simulation (first version, 2026-12-05).** Simulate in the CAM toolbar plays the job in hand: the left panel holds
+the player (start, back and forward by move and by operation, play, end, time line, speed), display choices (stock
+plain, by operation, or compared with the part: gouge, rest, to size; tool solid, see-through or hidden; toolpath
+whole, up to the tool or none), readouts (position, feed, spindle speed, operation and move, time and distance),
+the operations with their times, and checks (rapids through stock, cuts deeper than the flutes, gouges and rest
+against the part). The stock is a grid of heights seen from the tool's side (3-axis milling only), accurate to its
+cell size. Not built: holder, shaft and toolhead collisions, the holder drawn, turning, stock handed from job to
+job, the machine's own rapid rate (1500 mm/min is assumed).
+
+**3D milling (first version, 2026-12-05).** Pocket Clearing (roughing), Parallel, Contour, Horizontal, Radial and
+Spiral work on the whole part with nothing picked. The server reads the part's mesh onto a grid of heights seen
+from the tool (at most 400 x 400 cells over the stock) and works out, per cell, how low the tool's tip may go
+(drop-cutter, exact for the tool's end shape on that grid). Walls come out up to about one cell proud, never
+gouged; the roughing adds one more cell.
+- Pocket Clearing: tolerance, maximum stepover, maximum stepdown, direction, flat area detection, stock to leave
+  (on from the start), ramping angle, ramp clearance height, helical ramp diameter. Level by level from the stock
+  top; areas open to the outside are entered from beside the stock, closed ones by a helix.
+- Parallel: tolerance, stepover, pass direction, direction (also both ways), multiple depths, stock to leave.
+- Contour: tolerance, maximum stepdown, direction, stock to leave. Closed passes at fixed heights; each is entered
+  by a plunge from the feed height.
+- Horizontal: tolerance, maximum stepover, direction, stock to leave. Level faces only, each at its own height.
+- Radial: angular step, angle from and to, inner and outer radius, centre, direction, multiple depths.
+- Spiral: stepover, clockwise, inner and outer radius, centre, from the inside outwards, multiple depths.
+- Scallop: tolerance, stepover, direction (also both ways), from the inside outwards, limit the number of stepovers.
+  Passes run inwards from the part's edge an even distance apart, measured along the surface the tool's tip follows
+  (not the part's own). Walls steeper than about 80 degrees are not followed: Contour is for those.
+- Ramp: tolerance, maximum stepdown, direction, stock to leave. Contour's steep-wall finishing with the tool ramping
+  down along the wall; each chain is entered by a plunge. Shallow areas and floors are not finished.
+- Pencil: tolerance, bitangency angle, shortest pass kept. One pass along inside corners; no number of stepovers,
+  overthickness or direction, and it does not run down upright corners between two walls.
+- Ours: "Also machine beside the part" (off: passes stop at the part's edge), "Centre on the part".
+- Not built in any of them: machining boundary, rest machining, slope limits, shallow areas, cusp height, smoothing,
+  feed optimisation, leads, holder checks. Adaptive Clearing, Scallop, Pencil, Morphed Spiral, Ramp, Project, Morph
+  and Flow are not built.
+- Toolpaths are kept by the server until an operation's settings, picks, the stock or the part change, since the
+  roughing of a large part takes about a minute to work out.
+
+**Manual NC (first version, 2026-12-05).** A step in the job's list that cuts nothing and has no tool; in milling
+and turning jobs alike. Its lines go into the program before the operation that follows it, or before the program's
+end. Built: Comment (a comment line), Stop (`M0`, with an optional message as a comment before it), Optional Stop
+(`M1`), Dwell (`G4 P` seconds), Pass Through (one line exactly as typed, not checked). Not offered, because a GRBL
+control has nothing to carry them out: Tool Break Control, Measure Tool, chip transport, door, Calibrate, Verify,
+Clean, Action, Print and Display Message, Alarm, Alert, Force Tool Change, Call Program.
+
+**Warnings of a job.** Besides the machine's travel and speeds, the preview warns when an operation cuts below the
+stock's bottom (ours).
+
+**A height from a selection.** Every height's list has "From a face, edge or point": a selection box appears under
+it, and a click on the part sets the height to that of the clicked face, edge (its middle) or vertex along the tool,
+plus the offset. One box per height; a new click replaces the old one. The point is stored in the part's own frame.
+A sloped or curved face gives the height of the spot clicked.
+
+**Starting feedrates (our choice).** Tool libraries carry feeds for rigid industrial machines. A new operation
+starts at no more than 300 mm/min cutting and lead feeds and 60 mm/min plunge, whatever the tool's entry says; a
+machine profile caps it further. A pocket has no lead feedrates: where it retracts at a feed it uses the cutting
+feedrate.
+
+**Machines.** Profiles kept on this computer: name, maker, X/Y/Z travel, highest spindle speed and feedrate, output
+(GRBL milling). A job with a machine is warned when stock, tool travel, speed or feed exceed it, and new operations
+start within its speed and feed whatever the tool's library entry says.
+
+**Our own choices.** Multiple depths is on from the start for contour and pocket (the reference starts with it
+off). Pocket tolerance 0.01 mm. The pocket's finishing pass runs at every depth. Offsets use the Clipper library.
+
+**Not built, and limits to know.** Drill: the other cycles of the list (tapping, boring, reaming, thread milling and
+the rest), retract feedrate, tool orientation, auto-merge and inside-out ordering. Contour and pocket: sketches as
+geometry, open contours, tabs placed at picked points, rest machining, feed optimization, smoothing, finishing overlap, ramp types other than
+helix and plunge, lead-in for pockets, wall and floor finishing strategies. A pocket follows the floor's outline, so
+walls must be vertical. Contour leads are checked against their own outline only. A straight plunge is not checked
+against the tool's ability to cut at its centre. Feed height for a hole below a pocket floor assumes the pocket is
+cut first. Machines: one kind (3-axis milling), no posts to choose from, no tool-length or fixture checks.
+
+**Round stock (2026-12-05).** A milling job's Stock section has a Stock shape list: Box or Cylinder. A cylinder lies
+along the work coordinates' X, Y or Z (Z: standing along the tool) through the middle of the part's box on the other
+two axes. Its diameter is either fixed or, at 0, the smallest circle about that axis holding the part plus twice the
+radial stock; its ends take their own stock (top and bottom for Z, an amount at each end for X or Y). The stock mode
+list does not apply to a cylinder. Heights, origins and machine travel use the box around the cylinder. The
+simulation starts from the cylinder seen from the tool's side, so rapids into stock follow its round surface. Pocket
+Clearing still enters "from outside the stock" by the box, so with round stock it may cut some air beside the
+cylinder. Not built: a tube (inner diameter), stock from a solid.
+
+## Turning (first version, 2026-12-05)
+
+Sources: the core turning files (packages/core/src/cam/turn*.ts), docs/CAM_OPTIONS.md "Turning" for option names and
+order, and docs/CAM_PLAN.md "Lathe" and "Posts" for the owner's lathe and firmware.
+
+**Job.** A job's type is Milling or Turning, chosen while the job is new. A turning job has its own Stock section
+(stock diameter, 0 meaning the part's largest diameter plus twice the side stock; side, front and back stock) and
+Spindle section (spindle axis as a model axis pointing from the chuck to the part's free front end; highest and
+lowest spindle speed; highest speed for threading). The spindle line runs through the middle of the part's box. X0
+is the spindle centre line and X a radius; Z0 is the part's front face. The machine profiles are milling ones and
+are not used by turning jobs: the lathe's limits are job settings. A milling job takes only milling operations and a
+turning job only turning ones; the other kind is greyed in the menus and toolbar and refused by the server.
+
+**Outline.** The part's outside outline is read from its mesh about the spindle line, in slices 0.05 mm apart (fewer
+on parts over 500 mm), and simplified without dipping into the part. A step shows within one slice of its place, on
+the side of more material. Bores are not read.
+
+**Programmed point.** Every turning path is that of the tool's theoretical tip: X at the nose's lowest point, Z at
+its chuck-side tangent point; for a grooving or parting insert, its chuck-side corner. Tools are touched off that way
+(on a turned diameter and on a faced front). Nose-radius compensation is in the paths themselves.
+
+**Operations.** Each has the tabs Tool (tool, coolant, the operation's own tool settings, Feed & speed: constant
+surface speed, spindle speed, surface speed, maximum and minimum spindle speed, direction, feed per revolution and
+the cutting, lead-in and lead-out feeds the operation uses, each shown with the mm/min it comes to at the spindle
+speed), Geometry (typed values: picking is not built for turning), Passes and Linking.
+- Turning Face: face Z, frontside stock offset, outer and inner radius; multiple passes (number of stepovers,
+  stepover), finishing passes (stepover, multiple finishing passes, finishing feed), axial stock to leave; safe and
+  retract distance. Passes from outside in, one stepover deeper each time.
+- Turning Profile: outside only. Tool clearance angle back; tolerance, roughing passes (maximum roughing stepdown),
+  finishing passes (number of stepovers, maximum stepover, repeat finishing pass, finishing feed), radial and axial
+  stock to leave; safe and retract distance, straight lead-in and lead-out (angle, length). Roughing along Z, then
+  finishing along the outline; undercuts the tool cannot reach are bridged at its flank limits.
+- Turning Single Groove: groove front and back Z, bottom radius, start radius (starting at the outline's first dip);
+  plunges side by side, pecking, then a finishing pass down one wall, along the floor and up the other.
+- Turning Profile Groove: cuts what the tool of the last outside Turning Profile before it in the job cannot reach.
+  Without such an operation it says so (our choice: there is nothing to compare with).
+- Turning Part: part Z (starting at the back of the outline), pecking, pass over the centre, reduced feed radius,
+  reduced feed and reduced spindle speed (the tool backs out to change speed, never inside a cut).
+- Turning Thread: thread diameter (crest), start and end Z (starting on the first cylinder from the front), depth,
+  number of stepdowns or first cut depth, pitch, number of threads (multi-start), infeed mode (constant area or
+  constant infeed), infeed angle, spring passes, lead-in (air before the thread), safe distance. One spindle speed
+  throughout.
+- Turning Chamfer: a corner chosen from the outline's outside corners (listed as Z .. X ..), chamfer width, angle and
+  extension, stock to leave. One pass along the chamfer line with a lead-in.
+
+**Output for the owner's lathe (GRBL 1.1g L-Mega fork).** Millimetres, X as a radius, feeds in mm/min (feed per
+revolution is turned into mm/min at the speed in force; no G95), no G96 (constant surface speed is approximated by
+changing S between passes), no G76 or G8x cycles, no M6: a tool change is M5, M9, a comment and M0, and the next
+tool's X and Z are set before resuming. Each threading pass is one line "G33 Z.. K.." with K the pitch in mm per
+revolution and no F word; G33 needs $40 set and hard limits on, and the output warns to check the flashed build reads
+G33 the same way. After the spindle starts or changes speed the program dwells (G4) 2 seconds. File name ".nc".
+
+**Not built.** Picking on the model for turning; simulation of turning (Simulate says so); boring and inside
+profiling (no bore is read from the mesh and the stock has no hole), inside grooves; left-hand tools (refused for
+face, profile and chamfer) and left-hand threads; tailstock, go to home, compensation types other than in the
+toolpath, retraction policies, confinement, rest machining, smoothing, pass direction, roughing overlap, allow
+grooving, backoff distance, up/down direction, horizontal lead radii and lead extensions, fade thread end, threading
+cycles, transfer stock, the secondary spindle, groove side and tip alignment, tool orientation; the owner's .cps
+posts and output scripts; rapid rates for the time estimate.
+

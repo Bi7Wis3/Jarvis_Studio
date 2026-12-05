@@ -2,6 +2,7 @@
 // name, a switch between a row and a column, and × to dock it; under it the tools as plain buttons, drawn by the main
 // toolbar's own button (Toolbar.tsx), so they look and work the same. Kept inside the window as it changes size.
 
+import { useCam } from './cam/camState';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
 import {
     estimatedSize, floatListEntries, lockEntry, LOCKED_TIP, moveFloating, openFloats, placeAt, resolvePlace, setFloating, toolbarsMenu,
@@ -204,7 +205,7 @@ export function FloatingToolbars({ toolbars, button }: { toolbars: readonly Arra
 
 /** The mode the toolbar is in now: sketching, else the workspace. */
 export function toolbarModeNow(): ToolbarMode {
-    return useSketcher.getState().active ? 'sketch' : useStudio.getState().workspace;
+    return useSketcher.getState().active ? 'sketch' : useCam.getState().active ? 'cam' : useStudio.getState().workspace;
 }
 
 /** View > Toolbars for the mode the app is in now (the view's right-click menu). */

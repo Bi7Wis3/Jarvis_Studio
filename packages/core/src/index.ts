@@ -1,5 +1,6 @@
 // Shared project model and wire protocol. Units are millimetres, Y is up.
 
+import type { CamJob } from './cam/job';
 import type { CadActivity } from './cadActivity';
 import type { ImportedMates, ImportStep } from './imported';
 import type { AssemblyMates } from './mates/types';
@@ -1096,6 +1097,8 @@ export interface Project {
     assembly?: AssemblyMates;
     /** Folders of the assembly tree, nested ones too (componentFolders.ts). They group components only. */
     componentFolders?: FeatureFolder[];
+    /** CAM jobs of this project (@jarvis/core/cam). */
+    cam?: { jobs: CamJob[] };
 }
 
 /** Real geometry from the CAD kernel: mesh key per part (null while building) and build errors. */
@@ -1148,6 +1151,8 @@ export type ServerMessage =
     | { type: 'projects'; projects: ProjectEntry[]; current: string }
     | { type: 'download'; url: string; filename: string }
     | { type: 'error'; message: string }
+    /** The CAM tool library changed. */
+    | { type: 'cam' }
     /** What the CAD kernel is doing (cadActivity.ts). */
     | ({ type: 'cad' } & CadActivity);
 

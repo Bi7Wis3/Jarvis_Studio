@@ -28,9 +28,14 @@
     "./imported": "./src/imported.ts",
     "./mates": "./src/mates/index.ts",
     "./helix": "./src/helix.ts",
-    "./curveRefs": "./src/curveRefs.ts"
+    "./curveRefs": "./src/curveRefs.ts",
+    "./cam": "./src/cam/index.ts"
   },
   "dependencies": {
+    "clipper-lib": "^6.4.2",
     "three": "^0.187.0"
+  },
+  "devDependencies": {
+    "@types/clipper-lib": "^6.4.0"
   }
 }

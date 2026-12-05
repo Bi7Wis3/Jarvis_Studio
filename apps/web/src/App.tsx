@@ -15,13 +15,11 @@ import { Toolbar } from './Toolbar';
 import { Hud } from './Hud';
 import { ViewMenu } from './viewMenu';
 import { OptionsPage } from './OptionsPage';
+import { ToolLibraryHost } from './cam/ToolLibraryWindow';
 import { useOptions } from './options';
 import { qualityTitle } from './aiModels';
 
 const QUICK_ACTIONS: { label: string; action: ViewAction }[] = [
-    { label: 'Explode', action: 'explode' },
-    { label: 'Assemble', action: 'assemble' },
-    { label: 'Spin', action: 'spin' },
     { label: 'Undo', action: 'undo' },
 ];
 
@@ -260,6 +258,7 @@ export function App() {
             {project && <Hud />}
             <ViewMenu />
             <OptionsPage />
+            <ToolLibraryHost />
             <footer>
                 {error && <div className="bubble error">{error}</div>}
                 {subtitle && !error && <div className="bubble">{subtitle}</div>}

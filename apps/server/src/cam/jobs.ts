@@ -1,0 +1,842 @@
+// CAM jobs of the open project: saved with it (so Undo covers them), their toolpaths and their NC output.
+
+import { randomUUID } from 'node:crypto';
+import type { FastifyInstance } from 'fastify';
+import { z } from 'zod';
+import { DEFAULT_PRINT, effectivePart, type Part, type Project } from '@jarvis/core';
+import {
+    AXES, contourToolpath, defaultStock, defaultWcs, DRILL_CYCLES, drillToolpath, faceToolpath, HEIGHT_MODES, jobGeometry, newContourOperation,
+    newAdaptiveOperation, adaptiveToolpath, newParallelOperation, parallelToolpath, newContour3dOperation, contour3dToolpath, newPocket3dOperation, pocket3dToolpath,
+    newHorizontalOperation, horizontalToolpath, newRadialOperation, radialToolpath, newSpiralOperation, spiralToolpath, newScallopOperation, scallopToolpath, newPencilOperation, pencilToolpath, newRampOperation, rampToolpath, surfaceFromMesh, type Surface3d, newChamferOperation, chamferToolpath, newSlotOperation, slotToolpath, newThreadOperation, threadToolpath, newTraceOperation, traceToolpath, newBoreOperation, newCircularOperation, boreToolpath, circularToolpath, newDrillOperation, newFaceOperation, newPocketOperation, OPERATION_KINDS, ownSettings, fitToMachine, machineWarnings, pocketToolpath, postGrbl, RAMP_TYPES, RAPID_MODES, TAB_SHAPES, TRANSITIONS, wcsProblem, withTool,
+    defaultTurning, isManualOperation, manualLines, newManualOperation, MANUAL_COMMANDS, type CuttingOperation, isTurning, isTurnOperation, isTurnType, newTurnOperation, operationMismatch, postLatheGrbl, profilingToolFor, turnJobMachine, turnJobProfile, turnJobStock,
+    turnOperationPath, turnToolpath, TURN_INFEED_MODES, TURN_OPERATION_TYPES,
+    type CamJob, type CamOperation, type CamTool, type JobGeometry, type MillOperation, type MillOperationType, type OperationGeometry, type OperationType, type Toolpath,
+    type TurnOperation, type TurnPath, type TurnProfile, type TurnStock,
+} from '@jarvis/core/cam';
+import { combineContext, type CadKernel } from '../cad/kernel.js';
+import type { MeshService } from '../meshes.js';
+import type { ProjectStore } from '../store.js';
+import type { AnyTool } from '../tools.js';
+import type { MachineStore } from './machineStore.js';
+import { toolSchema, type ToolStore } from './toolStore.js';
+
+const n = z.number().finite();
+const side = z.enum(['min', 'center', 'max']);
+const stock = z.object({
+    mode: z.enum(['none', 'sides', 'all']),
+    side: n.min(0), top: n.min(0), bottom: n.min(0),
+    all: z.tuple([n.min(0), n.min(0), n.min(0), n.min(0), n.min(0), n.min(0)]),
+    shape: z.enum(['box', 'cylinder']).optional(), axis: z.enum(['x', 'y', 'z']).optional(), diameter: n.min(0).optional(),
+});
+const wcs = z.object({ z: z.enum(AXES), x: z.enum(AXES), from: z.enum(['stock', 'model']), point: z.tuple([side, side, side]) });
+const height = z.object({
+    mode: z.enum(HEIGHT_MODES), offset: n,
+    pick: z.object({ kind: z.enum(['face', 'edge', 'vertex']), at: z.tuple([n, n, n]), normal: z.tuple([n, n, n]).optional() }).optional(),
+});
+const feeds = z.object({
+    rpm: n.positive(), clockwise: z.boolean(), cutting: n.positive(), leadIn: n.positive(), leadOut: n.positive(), plunge: n.positive(),
+    coolant: z.string(),
+});
+const linking = z.object({
+    rapidMode: z.enum(RAPID_MODES), highFeed: n.positive(), rapidRetract: z.boolean(), keepDown: z.boolean(), stayDown: n.min(0),
+    leadIn: z.boolean(), leadRadius: n.min(0), leadOut: z.boolean(), sameAsLeadIn: z.boolean(), leadOutRadius: n.min(0),
+    transition: z.enum(TRANSITIONS),
+});
+const face = z.object({
+    stepover: n.positive(), passAngle: n, passExtension: n.min(0), stockOffset: n.min(0),
+    direction: z.enum(['climb', 'conventional', 'both']), fromOtherSide: z.boolean(), multipleDepths: z.boolean(),
+    maxStepdown: n.positive(), finishingStep: z.boolean(), finishStepdown: n.min(0), finishFeed: n.min(0), stockToLeave: z.boolean(), axialStock: n, tolerance: n.positive(),
+});
+const vec = z.tuple([n, n, n]);
+const geometry = z.object({ faces: z.array(z.object({ at: vec, normal: vec.optional() })), edges: z.array(vec).optional(), points: z.array(vec).optional() });
+const drill = z.object({
+    cycle: z.enum(DRILL_CYCLES), sameDiameter: z.boolean(), optimizeOrder: z.boolean(), orderByDepth: z.boolean(), tipThroughBottom: z.boolean(),
+    breakThrough: n.min(0), peckDepth: n.positive(), peckReduction: n.min(0), minPeck: n.positive(), accumulatedPeck: n.min(0), chipBreak: n.min(0),
+    dwell: z.boolean(), dwellSeconds: n.min(0),
+});
+const lead = z.object({ on: z.boolean(), radius: n.min(0), sweep: n.min(0).max(180), length: n.min(0) });
+const contour = z.object({
+    tolerance: n.positive(), direction: z.enum(['climb', 'conventional']), roughingPasses: z.boolean(), roughingCount: n.int().min(1).max(100),
+    roughingStepover: n.positive(), multipleDepths: z.boolean(), maxStepdown: n.positive(), stockToLeave: z.boolean(), radialStock: n, axialStock: n,
+    leadIn: lead, leadOut: lead, sameAsLeadIn: z.boolean(),
+    tabs: z.boolean().default(false), tabShape: z.enum(TAB_SHAPES).default('rectangular'), tabWidth: n.positive().default(6),
+    tabHeight: n.positive().default(2), tabDistance: n.positive().default(50),
+});
+const pocket = z.object({
+    tolerance: n.positive(), stepover: n.positive(), direction: z.enum(['climb', 'conventional']), finishingPass: z.boolean(), finishingStepover: n.positive(),
+    multipleDepths: z.boolean(), maxStepdown: n.positive(), stockToLeave: z.boolean(), radialStock: n, axialStock: n,
+    rampType: z.enum(RAMP_TYPES), rampAngle: n.positive().max(90), helixDiameter: n.positive(), rampClearance: n.min(0),
+});
+const passes = { multiplePasses: z.boolean(), stepovers: n.int().min(1).max(1000), stepover: n.positive(), direction: z.enum(['climb', 'conventional']),
+    repeatFinishingPass: z.boolean(), stockToLeave: z.boolean(), radialStock: n.min(0), tolerance: n.positive() };
+const bore = z.object({ ...passes, pitch: n.positive(), finishingPass: z.boolean(), finishingStepover: n.positive() });
+const circular = z.object({ ...passes, multipleDepths: z.boolean(), maxStepdown: n.positive(), evenStepdowns: z.boolean(), leadRadius: n.min(0), leadToCenter: z.boolean() });
+const adaptive = z.object({
+    tolerance: n.positive(), optimalLoad: n.positive(), minCuttingRadius: n.min(0), multipleDepths: z.boolean(), maxStepdown: n.positive(),
+    direction: z.enum(['climb', 'conventional']), stockToLeave: z.boolean(), radialStock: n.min(0), axialStock: n.min(0), rampAngle: n.positive().max(90),
+    helixDiameter: n.positive(), rampClearance: n.min(0), liftHeight: n.min(0), noEngagementFeed: n.positive(),
+});
+const chamfer = z.object({ tolerance: n.positive(), direction: z.enum(['climb', 'conventional']), chamferWidth: n.min(0), tipOffset: n.min(0), leadIn: lead, leadOut: lead, sameAsLeadIn: z.boolean() });
+const slot = z.object({ tolerance: n.positive(), multipleDepths: z.boolean(), maxStepdown: n.positive(), rampAngle: n.positive().max(90), repeatFinishingPass: z.boolean(), stockToLeave: z.boolean(), axialStock: n.min(0) });
+const thread = z.object({ ...passes, pitch: n.positive(), hand: z.enum(['right', 'left']), pitchDiameterOffset: n, leadRadius: n.min(0), leadToCenter: z.boolean() });
+const trace = z.object({ tolerance: n.positive(), axialOffset: n, axialPasses: z.boolean(), maxStepdown: n.positive(), stepdowns: n.int().min(1).max(1000), passExtension: n.min(0), bothWays: z.boolean(), repeatFinishingPass: z.boolean() });
+const dir2 = z.enum(['climb', 'conventional']);
+const dir3 = z.enum(['climb', 'conventional', 'both']);
+const left = { stockToLeave: z.boolean(), radialStock: n.min(0), axialStock: n.min(0) };
+const centre = { innerRadius: n.min(0), outerRadius: n.min(0), useModelCenter: z.boolean(), centerX: n, centerY: n, linkFromInsideToOutside: z.boolean(),
+    multipleDepths: z.boolean(), maxStepdown: n.positive(), machineOutside: z.boolean() };
+const parallel = z.object({ tolerance: n.positive(), stepover: n.positive(), passAngle: n, direction: dir3, multipleDepths: z.boolean(), maxStepdown: n.positive(), ...left, machineOutside: z.boolean() });
+const contour3d = z.object({ tolerance: n.positive(), maxStepdown: n.positive(), direction: dir2, ...left });
+const pocket3d = z.object({ tolerance: n.positive(), stepover: n.positive(), maxStepdown: n.positive(), direction: dir2, flatAreaDetection: z.boolean(), ...left,
+    rampAngle: n.positive().max(90), helixDiameter: n.positive(), rampClearance: n.min(0) });
+const horizontal = z.object({ tolerance: n.positive(), stepover: n.positive(), direction: dir2, ...left });
+const radial = z.object({ tolerance: n.positive(), angularStep: n.positive(), angleFrom: n, angleTo: n, direction: dir3, ...left, ...centre });
+const spiral = z.object({ tolerance: n.positive(), stepover: n.positive(), clockwise: z.boolean(), ...left, ...centre });
+const common = {
+    id: z.string().min(1), name: z.string(), suppressed: z.boolean(), tool: toolSchema, feeds,
+    heights: z.object({ clearance: height, retract: height, feed: height, top: height, bottom: height }), linking,
+};
+// Turning: each operation's settings as the core turn*.ts files define them.
+const count = (lo: number, hi: number) => n.int().min(lo).max(hi);
+const turnSpeed = z.object({
+    spindleSpeed: n.positive(), clockwise: z.boolean(), useConstantSurfaceSpeed: z.boolean(), surfaceSpeed: n.min(0),
+    maximumSpindleSpeed: n.positive(), minimumSpindleSpeed: n.min(0), useFeedPerRevolution: z.boolean(),
+    cuttingFeedrate: n.min(0), cuttingFeedratePerRevolution: n.min(0), leadInFeedrate: n.min(0), leadInFeedratePerRevolution: n.min(0),
+    leadOutFeedrate: n.min(0), leadOutFeedratePerRevolution: n.min(0), coolant: z.string(),
+});
+const clearanceBack = n.min(0).lt(90);
+const turnFace = z.object({
+    speed: turnSpeed, faceZ: n, frontsideStockOffset: n.min(0), axialStockToLeave: n.min(0), multiplePasses: z.boolean(), stepover: n.positive(),
+    numberOfStepovers: count(0, 10000), finishingPasses: z.boolean(), finishingStepover: n.positive(), multipleFinishingPasses: z.boolean(),
+    numberOfFinishingPasses: count(1, 100), finishingFeedratePerRevolution: n.min(0), finishingFeedrate: n.min(0), innerRadius: n, outerRadius: n,
+    safeDistance: n.positive(), retractDistance: n.positive(),
+});
+const turnProfile = z.object({
+    speed: turnSpeed, tolerance: n.positive(), machineInside: z.boolean(), toolClearanceAngleBack: clearanceBack, roughingPasses: z.boolean(),
+    maximumRoughingStepdown: n.positive(), finishingPasses: z.boolean(), numberOfStepovers: count(1, 100), maximumStepover: n.min(0),
+    repeatFinishingPass: z.boolean(), finishingFeedratePerRevolution: n.min(0), finishingFeedrate: n.min(0), radialStockToLeave: n.min(0),
+    axialStockToLeave: n.min(0), safeDistance: n.positive(), retractDistance: n.positive(), leadIn: z.boolean(), linearLeadInAngle: n.min(0).max(90),
+    linearLeadInLength: n.min(0), leadOut: z.boolean(), sameAsLeadIn: z.boolean(), linearLeadOutAngle: n.min(0).max(90), linearLeadOutDistance: n.min(0),
+});
+const turnGrooving = {
+    speed: turnSpeed, tolerance: n.positive(), maximumGroovingStepover: n.positive(), usePecking: z.boolean(), peckingDepth: n.positive(),
+    peckingRetract: n.positive(), roughingPasses: z.boolean(), finishingPasses: z.boolean(), maximumStepover: n.min(0),
+    finishingFeedratePerRevolution: n.min(0), finishingFeedrate: n.min(0), radialStockToLeave: n.min(0), axialStockToLeave: n.min(0),
+    safeDistance: n.positive(), startRadius: n.positive(),
+};
+const turnGroove = z.object({ ...turnGrooving, grooveFront: n, grooveBack: n, grooveBottomRadius: n.min(0) });
+const turnProfileGroove = z.object({ ...turnGrooving, toolClearanceAngleBack: clearanceBack });
+const turnPart = z.object({
+    speed: turnSpeed, partZ: n, axialStockToLeave: n.min(0), usePecking: z.boolean(), peckingDepth: n.positive(), peckingRetract: n.positive(),
+    passOver: n.min(0), reducedFeedRadius: n.min(0), reducedFeedratePerRevolution: n.min(0), reducedFeedrate: n.min(0), reducedSpindleSpeed: n.min(0),
+    safeDistance: n.positive(),
+});
+const turnThread = z.object({
+    speed: turnSpeed, machineInside: z.boolean(), threadingHand: z.enum(['right', 'left']), threadDiameter: n.positive(), threadStart: n, threadEnd: n,
+    threadPitch: n.positive(), threadDepth: n.positive(), numberOfThreads: count(1, 20), infeedMode: z.enum(TURN_INFEED_MODES),
+    numberOfStepdowns: count(0, 1000), firstCutDepth: n.min(0), infeedAngle: n.min(0).max(90), repeatFinishingPass: z.boolean(),
+    springPasses: count(0, 20), leadIn: n.positive(), safeDistance: n.positive(),
+});
+const turnChamfer = z.object({
+    speed: turnSpeed, corner: z.object({ z: n, x: n.min(0) }), chamferWidth: n.positive(), chamferAngle: n.gt(0).lt(90), chamferExtension: n.min(0),
+    radialStockToLeave: n.min(0), axialStockToLeave: n.min(0), safeDistance: n.positive(), toolClearanceAngleBack: clearanceBack,
+});
+type ManualStep = Extract<CamOperation, { type: 'manualNc' }>;
+const turnCommon = { id: z.string().min(1), name: z.string(), suppressed: z.boolean(), tool: toolSchema };
+const operationSchema = z.discriminatedUnion('type', [
+    z.object({ id: z.string().min(1), name: z.string(), suppressed: z.boolean(), type: z.literal('manualNc'),
+        manual: z.object({ command: z.enum(MANUAL_COMMANDS), text: z.string().max(200), seconds: n.min(0).max(3600) }) }),
+    z.object({ ...turnCommon, type: z.literal('turnFace'), turn: turnFace }),
+    z.object({ ...turnCommon, type: z.literal('turnProfile'), turn: turnProfile }),
+    z.object({ ...turnCommon, type: z.literal('turnGroove'), turn: turnGroove }),
+    z.object({ ...turnCommon, type: z.literal('turnProfileGroove'), turn: turnProfileGroove }),
+    z.object({ ...turnCommon, type: z.literal('turnPart'), turn: turnPart }),
+    z.object({ ...turnCommon, type: z.literal('turnThread'), turn: turnThread }),
+    z.object({ ...turnCommon, type: z.literal('turnChamfer'), turn: turnChamfer }),
+    z.object({ ...common, type: z.literal('face'), face }),
+    z.object({ ...common, type: z.literal('drill'), geometry, drill }),
+    z.object({ ...common, type: z.literal('contour2d'), geometry, contour }),
+    z.object({ ...common, type: z.literal('pocket2d'), geometry, pocket }),
+    z.object({ ...common, type: z.literal('bore'), geometry, bore }),
+    z.object({ ...common, type: z.literal('adaptive2d'), geometry, adaptive }),
+    z.object({ ...common, type: z.literal('chamfer2d'), geometry, chamfer }),
+    z.object({ ...common, type: z.literal('slot'), geometry, slot }),
+    z.object({ ...common, type: z.literal('thread'), geometry, thread }),
+    z.object({ ...common, type: z.literal('trace'), geometry, trace }),
+    z.object({ ...common, type: z.literal('parallel3d'), parallel }),
+    z.object({ ...common, type: z.literal('contour3d'), contour3d }),
+    z.object({ ...common, type: z.literal('pocket3d'), pocket3d }),
+    z.object({ ...common, type: z.literal('horizontal3d'), horizontal }),
+    z.object({ ...common, type: z.literal('radial3d'), radial }),
+    z.object({ ...common, type: z.literal('spiral3d'), spiral }),
+    z.object({ ...common, type: z.literal('scallop3d'), scallop: z.object({ tolerance: n.positive(), stepover: n.positive(), direction: dir3, linkFromInsideToOutside: z.boolean(),
+        limitStepovers: z.boolean(), numberOfStepovers: n.int().min(1).max(10000), ...left }) }),
+    z.object({ ...common, type: z.literal('ramp3d'), ramp: contour3d }),
+    z.object({ ...common, type: z.literal('pencil3d'), pencil: z.object({ tolerance: n.positive(), bitangencyAngle: n.positive().lt(90), minimumLength: n.min(0), ...left }) }),
+    z.object({ ...common, type: z.literal('circular'), geometry, circular }),
+]);
+
+const FRESH: Record<MillOperationType, (id: string, name: string, tool: CamTool) => MillOperation> = {
+    face: newFaceOperation, drill: newDrillOperation, contour2d: newContourOperation, pocket2d: newPocketOperation,
+    bore: newBoreOperation, circular: newCircularOperation, adaptive2d: newAdaptiveOperation,
+    chamfer2d: newChamferOperation, slot: newSlotOperation, thread: newThreadOperation, trace: newTraceOperation,
+    parallel3d: newParallelOperation, contour3d: newContour3dOperation, pocket3d: newPocket3dOperation, horizontal3d: newHorizontalOperation,
+    radial3d: newRadialOperation, spiral3d: newSpiralOperation, scallop3d: newScallopOperation, pencil3d: newPencilOperation, ramp3d: newRampOperation,
+};
+/** The types whose geometry is the floor of a pocket. */
+const onFloors = (op: MillOperation): boolean => op.type === 'pocket2d' || op.type === 'adaptive2d' || op.type === 'slot';
+/** The types whose geometry is round holes along the tool. */
+const onHoles = (op: MillOperation): boolean => op.type === 'drill' || op.type === 'bore' || op.type === 'circular' || op.type === 'thread';
+const KINDS = OPERATION_KINDS;
+const own = ownSettings;
+const turning = z.object({
+    axis: z.enum(AXES), stockDiameter: n.min(0), sideStock: n.min(0), frontStock: n.min(0), backStock: n.min(0),
+    maxRpm: n.positive(), minRpm: n.min(0), maxThreadingRpm: n.positive(),
+});
+const jobSchema = z.object({
+    id: z.string().min(1), name: z.string(), type: z.enum(['milling', 'turning']), comment: z.string(), part: z.string().min(1),
+    stock, wcs, program: z.string(), programComment: z.string(), workOffset: n.int().min(1).max(6), machine: z.string().optional(),
+    turning: turning.optional(), operations: z.array(operationSchema),
+});
+
+function checkedJob(input: unknown): CamJob {
+    const parsed = jobSchema.safeParse(input);
+    if (!parsed.success) {
+        const issue = parsed.error.issues[0];
+        throw new Error(`${issue.path.join(' ')}: ${issue.message}`);
+    }
+    const job = parsed.data as CamJob;
+    const problem = wcsProblem(job.wcs);
+    if (problem) {
+        throw new Error(problem);
+    }
+    if (job.type === 'turning') {
+        job.turning ??= defaultTurning();
+        if (job.turning.minRpm > job.turning.maxRpm) {
+            throw new Error('The lowest spindle speed is above the highest');
+        }
+    }
+    for (const op of job.operations) {
+        const wrong = operationMismatch(job.type, op.type);
+        if (wrong) {
+            throw new Error(`${op.name}: ${wrong}`);
+        }
+    }
+    return job;
+}
+
+/** A turning job's bar and the part's outline, with the lathe moves of each operation. */
+interface TurnResult {
+    stock: TurnStock;
+    profile: TurnProfile;
+    paths: { id: string; path: TurnPath | null; error: string | null }[];
+}
+
+/** The part a job machines (an instance: its source design). */
+export function jobPart(project: Project, job: Pick<CamJob, 'part'>): Part {
+    const part = project.parts.find((p) => p.id === job.part);
+    if (!part) {
+        throw new Error('The part of this job is no longer in the project');
+    }
+    return part;
+}
+
+/** Its mesh points in the part's own frame, at export quality. */
+async function modelPoints(project: Project, meshes: MeshService, job: CamJob): Promise<ArrayLike<number>> {
+    return (await modelMesh(project, meshes, job)).positions;
+}
+
+async function modelMesh(project: Project, meshes: MeshService, job: CamJob): Promise<{ positions: ArrayLike<number>; indices: ArrayLike<number> }> {
+    const part = jobPart(project, job);
+    await meshes.ready(project, 'fine', [part.id]);
+    const mesh = meshes.meshFor(part, project, 'fine');
+    if (!mesh) {
+        throw new Error(`"${part.name}" could not be built, so it cannot be machined`);
+    }
+    return mesh;
+}
+
+export interface OperationPath {
+    id: string;
+    path: Toolpath | null;
+    error: string | null;
+}
+
+const message = (error: unknown): string => error instanceof Error ? error.message : String(error);
+
+function pathOf(op: MillOperation, geometry: JobGeometry, picked: OperationGeometry | null, surface: () => Surface3d): Toolpath {
+    if (op.type === 'face') {
+        return faceToolpath(op, geometry);
+    }
+    switch (op.type) {
+        case 'parallel3d': return parallelToolpath(op, geometry, surface());
+        case 'contour3d': return contour3dToolpath(op, geometry, surface());
+        case 'pocket3d': return pocket3dToolpath(op, geometry, surface());
+        case 'horizontal3d': return horizontalToolpath(op, geometry, surface());
+        case 'radial3d': return radialToolpath(op, geometry, surface());
+        case 'spiral3d': return spiralToolpath(op, geometry, surface());
+        case 'scallop3d': return scallopToolpath(op, geometry, surface());
+        case 'pencil3d': return pencilToolpath(op, geometry, surface());
+        case 'ramp3d': return rampToolpath(op, geometry, surface());
+        default:
+    }
+    if (!picked) {
+        throw new Error(op.type === 'drill' ? 'Pick the holes to drill' : onHoles(op) ? 'Pick the holes to mill' : onFloors(op) ? 'Pick the floors or outlines of the pockets' : 'Pick the outlines to cut');
+    }
+    // A pick that cannot be used stops the operation: cutting only some of what was picked would go unnoticed.
+    if (picked.problems.length) {
+        throw new Error(picked.problems.join('. '));
+    }
+    if (op.type === 'adaptive2d') {
+        return adaptiveToolpath(op, geometry, picked);
+    }
+    if (op.type === 'chamfer2d') {
+        return chamferToolpath(op, geometry, picked);
+    }
+    if (op.type === 'slot') {
+        return slotToolpath(op, geometry, picked);
+    }
+    if (op.type === 'thread') {
+        return threadToolpath(op, geometry, picked);
+    }
+    if (op.type === 'trace') {
+        return traceToolpath(op, geometry, picked);
+    }
+    if (op.type === 'bore') {
+        return boreToolpath(op, geometry, picked);
+    }
+    if (op.type === 'circular') {
+        return circularToolpath(op, geometry, picked);
+    }
+    return op.type === 'drill' ? drillToolpath(op, geometry, picked) : op.type === 'contour2d' ? contourToolpath(op, geometry, picked) : pocketToolpath(op, geometry, picked);
+}
+
+export class CamJobs {
+    constructor(private store: ProjectStore, private meshes: MeshService, private tools: ToolStore, private kernel: CadKernel, private machines: MachineStore) { }
+
+    list = (): CamJob[] => this.store.get().cam?.jobs ?? [];
+
+    job(id: string): CamJob {
+        const found = this.list().find((j) => j.id === id || j.name === id);
+        if (!found) {
+            throw new Error(`There is no job ${id}`);
+        }
+        return found;
+    }
+
+    private put(job: CamJob): void {
+        this.store.mutate((draft) => {
+            const jobs = draft.cam?.jobs ?? [];
+            const at = jobs.findIndex((j) => j.id === job.id);
+            draft.cam = { jobs: at < 0 ? [...jobs, job] : jobs.map((j, i) => i === at ? job : j) };
+        });
+    }
+
+    blank(part?: string): CamJob {
+        const found = part ?? this.store.get().parts[0]?.id;
+        if (!found) {
+            throw new Error('There is no part to machine');
+        }
+        const count = this.list().length + 1;
+        return {
+            id: randomUUID(), name: `Job ${count}`, type: 'milling', comment: '', part: found, stock: defaultStock(), wcs: defaultWcs(),
+            program: this.store.get().name, programComment: '', workOffset: 1, operations: [],
+        };
+    }
+
+    /** Changes the keys given (stock, wcs and turning key by key) of a job, or of a new one. */
+    save(change: Record<string, unknown>): CamJob {
+        // An id of the caller's own is a new job when the part comes with it.
+        const existing = change.id && (!change.part || this.list().some((j) => j.id === change.id));
+        const base = existing ? this.job(String(change.id))
+            : { ...this.blank(change.part as string | undefined), ...(change.id ? { id: String(change.id) } : {}) };
+        if (existing && change.type !== undefined && change.type !== base.type) {
+            throw new Error('The type of a job cannot be changed: make a new job');
+        }
+        const type = change.type ?? base.type;
+        const job = checkedJob({
+            ...base, ...change, id: base.id, operations: base.operations,
+            stock: { ...base.stock, ...(change.stock as object | undefined) },
+            wcs: { ...base.wcs, ...(change.wcs as object | undefined) },
+            ...(type === 'turning' ? { turning: { ...(base.turning ?? defaultTurning()), ...(change.turning as object | undefined) } } : {}),
+        });
+        jobPart(this.store.get(), job);
+        this.put(job);
+        return job;
+    }
+
+    remove(id: string): void {
+        const job = this.job(id);
+        this.store.mutate((draft) => {
+            draft.cam = { jobs: draft.cam!.jobs.filter((j) => j.id !== job.id) };
+        });
+    }
+
+    /** Adds an operation (toolId: a tool from the libraries) or changes one; without a job, in the first or a new one. */
+    saveOperation(jobId: string | undefined, change: Record<string, unknown>): { job: CamJob; operation: CamOperation } {
+        const job = jobId ? this.job(jobId) : this.list()[0] ?? this.blank();
+        const old = change.id ? job.operations.find((o) => o.id === change.id) : undefined;
+        const type = (old?.type ?? change.type ?? (job.type === 'turning' ? 'turnFace' : 'face')) as OperationType;
+        if (change.id && !old && type !== 'manualNc' && !change.tool && !change.toolId) {
+            throw new Error(`There is no operation ${String(change.id)}`);
+        }
+        if (!KINDS[type]) {
+            throw new Error(`There is no operation type ${String(change.type)}: use ${Object.keys(KINDS).join(', ')}`);
+        }
+        if (old && change.type && change.type !== old.type) {
+            throw new Error('The type of an operation cannot be changed: add a new one');
+        }
+        const wrong = operationMismatch(job.type, type);
+        if (wrong) {
+            throw new Error(wrong);
+        }
+        const kind = KINDS[type];
+        // Likewise a new operation under the caller's id comes with its tool in full.
+        if (type === 'manualNc') {
+            const base = old && isManualOperation(old) ? old : newManualOperation(change.id ? String(change.id) : randomUUID(), `${kind.label}${job.operations.length + 1}`);
+            const parsed = operationSchema.safeParse({
+                ...base, name: change.name ?? base.name, suppressed: change.suppressed ?? base.suppressed, manual: { ...base.manual, ...(change.manual as object | undefined) },
+            });
+            if (!parsed.success) {
+                const issue = parsed.error.issues[0];
+                throw new Error(`${issue.path.join(' ')}: ${issue.message}`);
+            }
+            manualLines(parsed.data as ManualStep);
+            return this.keep(job, old, parsed.data as CamOperation);
+        }
+        if (old && isManualOperation(old)) {
+            throw new Error('The type of an operation cannot be changed: add a new one');
+        }
+        let tool = change.tool as CamTool | undefined;
+        if (change.toolId) {
+            tool = this.tools.list().flatMap((l) => l.tools).find((t) => t.id === change.toolId);
+            if (!tool) {
+                throw new Error(`There is no tool ${String(change.toolId)} in the libraries`);
+            }
+        }
+        if (!old && !tool) {
+            throw new Error('Choose a tool for the operation');
+        }
+        if (isTurnType(type)) {
+            return this.saveTurnOperation(job, type, old && isTurnOperation(old) ? old : undefined, tool, change);
+        }
+        if (old && isTurnOperation(old)) {
+            throw new Error('The type of an operation cannot be changed: add a new one');
+        }
+        if (tool && isTurning(tool.type)) {
+            throw new Error(`${kind.label} needs a milling tool, not a ${tool.type} tool`);
+        }
+        // A newly chosen tool brings its own feeds and the settings sized from it.
+        const fresh = tool && tool.id !== old?.tool.id
+            ? FRESH[type as MillOperationType](old?.id ?? (change.id ? String(change.id) : randomUUID()), old?.name ?? `${kind.label}${job.operations.length + 1}`, tool) : null;
+        // A new operation starts within the job's machine; a change of tool on an old one too.
+        const fitted = fresh ? fitToMachine(fresh, this.machines.find(job.machine)) : null;
+        const base: MillOperation = old ? fitted ? withTool(old, fitted) : old : fitted!;
+        const parsed = operationSchema.safeParse({
+            ...base, name: change.name ?? base.name, suppressed: change.suppressed ?? base.suppressed, tool: tool ?? base.tool,
+            feeds: { ...base.feeds, ...(change.feeds as object | undefined) },
+            heights: { ...base.heights, ...(change.heights as object | undefined) },
+            [kind.key]: { ...own(base), ...(change[kind.key] as object | undefined) },
+            linking: { ...base.linking, ...(change.linking as object | undefined) },
+            ...('geometry' in base ? { geometry: change.geometry ?? base.geometry } : {}),
+        });
+        if (!parsed.success) {
+            const issue = parsed.error.issues[0];
+            throw new Error(`${issue.path.join(' ')}: ${issue.message}`);
+        }
+        return this.keep(job, old, parsed.data as CamOperation);
+    }
+
+    private keep(job: CamJob, old: CamOperation | undefined, operation: CamOperation): { job: CamJob; operation: CamOperation } {
+        const saved = { ...job, operations: old ? job.operations.map((o) => o.id === operation.id ? operation : o) : [...job.operations, operation] };
+        this.put(saved);
+        return { job: saved, operation };
+    }
+
+    /** The stock, outline and limits a new turning operation starts from: the part must have been built (see `ready`). */
+    private turnContext(job: CamJob) {
+        const project = this.store.get();
+        const part = jobPart(project, job);
+        const mesh = this.meshes.meshFor(part, project, 'fine');
+        if (!mesh) {
+            throw new Error(`"${part.name}" is not built yet, so its outline cannot be read: try again in a moment`);
+        }
+        const geometry = jobGeometry(job, mesh.positions);
+        return { stock: turnJobStock(geometry), profile: turnJobProfile(mesh.positions, mesh.indices ?? null, geometry), machine: turnJobMachine(job) };
+    }
+
+    /** Builds the part of a job (or of the first job) so a turning operation can be added to it. */
+    async ready(jobId?: string): Promise<void> {
+        const job = jobId ? this.list().find((j) => j.id === jobId || j.name === jobId) : this.list()[0];
+        if (job) {
+            await this.meshes.ready(this.store.get(), 'fine', [jobPart(this.store.get(), job).id]);
+        }
+    }
+
+    private saveTurnOperation(job: CamJob, type: TurnOperation['type'], old: TurnOperation | undefined, tool: CamTool | undefined,
+        change: Record<string, unknown>): { job: CamJob; operation: CamOperation } {
+        const kind = KINDS[type];
+        let base: TurnOperation;
+        if (old && (!tool || tool.id === old.tool.id)) {
+            base = tool ? { ...old, tool } : old;
+        } else {
+            const fresh = newTurnOperation(type, old?.id ?? (change.id ? String(change.id) : randomUUID()),
+                old?.name ?? `${kind.label}${job.operations.length + 1}`, tool!, this.turnContext(job));
+            base = old ? withTool(old, fresh) : fresh;
+        }
+        const given = (change.turn ?? {}) as Record<string, unknown>;
+        const parsed = operationSchema.safeParse({
+            ...base, name: change.name ?? base.name, suppressed: change.suppressed ?? base.suppressed,
+            turn: { ...base.turn, ...given, speed: { ...base.turn.speed, ...(given.speed as object | undefined) } },
+        });
+        if (!parsed.success) {
+            const issue = parsed.error.issues[0];
+            throw new Error(`${issue.path.join(' ')}: ${issue.message}`);
+        }
+        return this.keep(job, old, parsed.data as CamOperation);
+    }
+
+    /** Moves an operation up (-1) or down (1) in its job: the order they are cut in. */
+    moveOperation(jobId: string, id: string, by: number): void {
+        const job = this.job(jobId);
+        const from = job.operations.findIndex((o) => o.id === id);
+        if (from < 0) {
+            throw new Error(`There is no operation ${id}`);
+        }
+        const to = Math.max(0, Math.min(job.operations.length - 1, from + Math.round(by)));
+        const operations = [...job.operations];
+        operations.splice(to, 0, ...operations.splice(from, 1));
+        this.put({ ...job, operations });
+    }
+
+    removeOperation(jobId: string, id: string): void {
+        const job = this.job(jobId);
+        if (!job.operations.some((o) => o.id === id)) {
+            throw new Error(`There is no operation ${id}`);
+        }
+        this.put({ ...job, operations: job.operations.filter((o) => o.id !== id) });
+    }
+
+    /** Geometry and toolpaths of a job as given (saved or still being edited). */
+    /** The last toolpath of each operation, with what it was made from. */
+    private readonly paths = new Map<string, { key: string; mesh: ArrayLike<number>; path: Toolpath }>();
+
+    /** The lathe moves of a turning job's operations, with errors per operation as for milling. */
+    private turnPaths(job: CamJob, mesh: { positions: ArrayLike<number>; indices?: ArrayLike<number> }, geometry: JobGeometry): TurnResult {
+        const stock = turnJobStock(geometry);
+        const profile = turnJobProfile(mesh.positions, mesh.indices ?? null, geometry);
+        const paths = job.operations.map((op) => {
+            if (op.suppressed) {
+                return { id: op.id, path: null, error: null };
+            }
+            try {
+                if (isManualOperation(op)) {
+                    manualLines(op);
+                    return { id: op.id, path: null, error: null };
+                }
+                if (!isTurnOperation(op)) {
+                    throw new Error('A turning job takes only turning operations');
+                }
+                const profiling = op.type === 'turnProfileGroove' ? profilingToolFor(op, job.operations.filter((o): o is CuttingOperation => !isManualOperation(o))) : undefined;
+                return { id: op.id, path: turnOperationPath(op, stock, profile, profiling), error: null };
+            } catch (error) {
+                return { id: op.id, path: null, error: message(error) };
+            }
+        });
+        return { stock, profile, paths };
+    }
+
+    async preview(input: unknown): Promise<{ geometry: JobGeometry; operations: OperationPath[]; warnings: string[]; turning?: { profile: TurnProfile; stock: TurnStock } }> {
+        const job = checkedJob(input);
+        const project = this.store.get();
+        const mesh = await modelMesh(project, this.meshes, job);
+        const geometry = jobGeometry(job, mesh.positions);
+        if (job.type === 'turning') {
+            const { stock, profile, paths } = this.turnPaths(job, mesh, geometry);
+            return {
+                geometry, warnings: [], turning: { profile, stock },
+                operations: paths.map((p) => ({ id: p.id, path: p.path ? turnToolpath(p.path) : null, error: p.error })),
+            };
+        }
+        const part = jobPart(project, job);
+        const operations: OperationPath[] = [];
+        // The part as a grid of heights, for the 3D operations: made once, when the first of them asks.
+        let grid: Surface3d | null = null;
+        const surface = () => grid ??= surfaceFromMesh(mesh.positions, mesh.indices, geometry.frame, geometry.stock);
+        for (const op of job.operations) {
+            if (!op.suppressed && isManualOperation(op)) {
+                let error: string | null = null;
+                try {
+                    manualLines(op);
+                } catch (e) {
+                    error = message(e);
+                }
+                operations.push({ id: op.id, path: null, error });
+                continue;
+            }
+            if (op.suppressed || isTurnOperation(op) || isManualOperation(op)) {
+                operations.push({ id: op.id, path: null, error: op.suppressed ? null : 'A milling job takes only milling operations' });
+                continue;
+            }
+            try {
+                // The exact faces picked, read off the model by the kernel.
+                const points = op.type === 'drill' ? op.geometry.points ?? [] : [];
+                let picked = 'geometry' in op && op.geometry.faces.length + (op.geometry.edges?.length ?? 0) > 0
+                    ? await this.kernel.camGeometry(effectivePart(part, project.parts), project.print ?? DEFAULT_PRINT, geometry.frame, op.geometry,
+                        { sameDiameter: op.type === 'drill' && op.drill.sameDiameter, pocket: onFloors(op), drill: onHoles(op), chains: op.type === 'trace', tolerance: op.type === 'drill' ? 0.01 : Math.max(own(op).tolerance as number, 0.0001) },
+                        combineContext(part, project.parts))
+                    : null;
+                if (points.length) {
+                    // A picked point is a place to drill: top and bottom at its own height, the depth set by the heights.
+                    const f = geometry.frame;
+                    const along = (p: number[], axis: number[]) => axis.reduce((sum, c, i) => sum + c * (p[i] - f.origin[i]), 0);
+                    picked = {
+                        regions: picked?.regions ?? [], problems: picked?.problems ?? [],
+                        holes: [...(picked?.holes ?? []), ...points.map((p) => ({ x: along(p, f.x), y: along(p, f.y), diameter: 0, top: along(p, f.z), bottom: along(p, f.z), through: false }))],
+                    };
+                }
+                // The same operation on the same part and stock gives the same path: kept, since some take a long time.
+                const { id: _id, name: _name, ...settings } = op;
+                const key = JSON.stringify([settings, geometry, picked]);
+                const kept = this.paths.get(op.id);
+                const path = kept && kept.key === key && kept.mesh === mesh.positions ? kept.path : pathOf(op, geometry, picked, surface);
+                this.paths.set(op.id, { key, mesh: mesh.positions, path });
+                operations.push({ id: op.id, path, error: null });
+            } catch (error) {
+                operations.push({ id: op.id, path: null, error: message(error) });
+            }
+        }
+        // The job against its machine: travel and spindle speed.
+        const machine = this.machines.find(job.machine);
+        const warnings = job.machine && !machine ? ['The machine of this job is no longer in the machine list']
+            : machine ? machineWarnings(machine, geometry, job.operations.filter((o): o is MillOperation => !o.suppressed && !isTurnOperation(o) && !isManualOperation(o))
+                .map((o) => ({ name: o.name, rpm: o.feeds.rpm, feed: o.type === 'drill' ? o.feeds.plunge : o.feeds.cutting, path: operations.find((p) => p.id === o.id)?.path ?? null }))) : [];
+        // A cut below the stock goes into whatever the stock lies on.
+        const floor = geometry.stock.min[2];
+        for (const op of job.operations) {
+            const path = operations.find((p) => p.id === op.id)?.path;
+            if (path && path.lowestZ < floor - 1e-6) {
+                warnings.push(`${op.name} cuts ${Number((floor - path.lowestZ).toFixed(4))} mm below the stock, into what the stock lies on`);
+            }
+        }
+        return { geometry, operations, warnings };
+    }
+
+    /** The NC program of a job's operations (all that are not suppressed, or those named). */
+    async post(jobId: string, only?: string[]): Promise<{ code: string; warnings: string[]; fileName: string; minutes: number }> {
+        const job = this.job(jobId);
+        const all = job.operations.filter((o) => !o.suppressed && (!only?.length || only.includes(o.id)));
+        // Manual NC steps become lines before the operation that follows them, or at the end.
+        const before = new Map<string, string[]>();
+        let pending: string[] = [];
+        const wanted: CuttingOperation[] = [];
+        for (const o of all) {
+            if (isManualOperation(o)) {
+                pending.push(...manualLines(o));
+            } else {
+                before.set(o.id, pending);
+                pending = [];
+                wanted.push(o);
+            }
+        }
+        const tail = pending;
+        if (!wanted.length) {
+            throw new Error('There is no operation to post');
+        }
+        const name = (job.program || job.name).replace(/[^\w.-]+/g, '_') || 'program';
+        if (job.type === 'turning') {
+            const draft = checkedJob(job);
+            const mesh = await modelMesh(this.store.get(), this.meshes, draft);
+            // The whole job's operations, so a profile groove still finds the profile before it.
+            const { paths } = this.turnPaths(draft, mesh, jobGeometry(draft, mesh.positions));
+            const ops = wanted.map((operation) => {
+                const found = paths.find((p) => p.id === operation.id)!;
+                if (found.error || !found.path) {
+                    throw new Error(`${operation.name}: ${found.error ?? 'no toolpath'}`);
+                }
+                return { name: operation.name, tool: operation.tool, path: found.path, before: before.get(operation.id) };
+            });
+            const out = postLatheGrbl({ program: job.program || job.name, comment: job.programComment || undefined, workOffset: job.workOffset, machine: turnJobMachine(job) }, ops, tail);
+            return { code: out.code, warnings: out.warnings, fileName: `${name}.nc`, minutes: out.minutes.total };
+        }
+        const { operations, warnings } = await this.preview({ ...job, operations: wanted });
+        const failed = operations.find((o) => o.error);
+        if (failed) {
+            throw new Error(`${wanted.find((o) => o.id === failed.id)!.name}: ${failed.error}`);
+        }
+        const paths = wanted.filter((o): o is MillOperation => !isTurnOperation(o)).map((operation) => ({ operation, path: operations.find((p) => p.id === operation.id)!.path!, before: before.get(operation.id) }));
+        const out = postGrbl(job, paths, tail);
+        return { ...out, warnings: [...warnings, ...out.warnings], fileName: `${name}.nc`, minutes: paths.reduce((sum, p) => sum + p.path.cuttingMinutes, 0) };
+    }
+}
+
+export function registerCamJobRoutes(app: FastifyInstance, jobs: CamJobs, machines: MachineStore): void {
+    const body = (request: { body?: unknown }) => (request.body ?? {}) as Record<string, unknown>;
+    const explain = (error: unknown) => ({ error: error instanceof Error ? error.message : String(error) });
+    app.post('/api/cam/preview', async (request, reply) => {
+        try {
+            return await jobs.preview(body(request).job);
+        } catch (error) {
+            return reply.code(400).send(explain(error));
+        }
+    });
+    const listed = () => ({ machines: machines.list() });
+    app.get('/api/cam/machines', async () => listed());
+    app.put('/api/cam/machines', async (request, reply) => {
+        try {
+            machines.save(request.body);
+            return listed();
+        } catch (error) {
+            return reply.code(400).send(explain(error));
+        }
+    });
+    app.delete('/api/cam/machines/:id', async (request, reply) => {
+        try {
+            machines.remove((request.params as { id: string }).id);
+            return listed();
+        } catch (error) {
+            return reply.code(400).send(explain(error));
+        }
+    });
+    app.post('/api/cam/post', async (request, reply) => {
+        try {
+            return await jobs.post(String(body(request).job));
+        } catch (error) {
+            return reply.code(400).send(explain(error));
+        }
+    });
+}
+
+const some = z.record(z.string(), z.unknown()).optional();
+
+export function camJobTools(jobs: CamJobs): AnyTool[] {
+    const describe = (job: CamJob) => [`${job.name} (${job.type}, id ${job.id}, G${53 + job.workOffset})`,
+        ...job.operations.map((o) => `  ${o.name} (${o.type}, id ${o.id})${o.suppressed ? ' suppressed' : ''}: ` + (isManualOperation(o) ? `${o.manual.command} ${o.manual.command === 'dwell' ? o.manual.seconds : o.manual.text}`
+            : `T${o.tool.nc.number} ${o.tool.description}, `)
+            + (isManualOperation(o) ? '' : isTurnOperation(o) ? `S${o.turn.speed.spindleSpeed}` : `S${o.feeds.rpm}, F${o.feeds.cutting}`))].join('\n');
+    return [
+        {
+            name: 'cam_job_list',
+            description: 'Lists the CAM jobs and operations of the open project. With a job id, gives that job in full (stock, wcs, heights, passes).',
+            schema: { job: z.string().optional() },
+            run: ({ job }) => job ? JSON.stringify(jobs.job(job)) : jobs.list().map(describe).join('\n') || 'There are no CAM jobs.',
+        },
+        {
+            name: 'cam_job_save',
+            description: 'Creates a milling or turning job (no id) or changes one. Lengths in mm. part: id of the part to machine. '
+                + 'type: milling (default) or turning, set only when the job is made. '
+                + 'Milling: stock: mode none|sides|all, side, top, bottom, all [-X,+X,-Y,+Y,-Z,+Z]; shape box (default) or cylinder: a cylinder lies along axis x|y|z '
+                + '(machining axes, default z) through the middle of the part, diameter (0: the part\'s own plus 2 x side), side is its radial stock, its ends take '
+                + 'bottom and top (axis z) or that axis\'s two entries of all (x or y), and the mode does not apply. wcs: z and x as model axes (+x -x +y -y +z -z; '
+                + 'the model is Y-up), from stock|model, point [x,y,z] each min|center|max. machine: id of a machine profile (the user manages them in the job form). '
+                + 'Turning: turning: axis (the model axis from the chuck towards the part\'s free front end), stockDiameter (0: the part\'s largest '
+                + 'diameter plus 2 x sideStock), sideStock (radial), frontStock, backStock, maxRpm, minRpm, maxThreadingRpm. The spindle line runs through '
+                + 'the middle of the part\'s box; X0 is that line (X a radius) and Z0 the part\'s front face.',
+            schema: {
+                id: z.string().optional(), name: z.string().optional(), comment: z.string().optional(), part: z.string().optional(),
+                type: z.enum(['milling', 'turning']).optional(), turning: some,
+                stock: some, wcs: some, program: z.string().optional(), programComment: z.string().optional(), workOffset: z.number().optional(),
+                machine: z.string().optional(),
+            },
+            run: (args) => describe(jobs.save(Object.fromEntries(Object.entries(args).filter(([, v]) => v !== undefined)))),
+        },
+        {
+            name: 'cam_job_remove',
+            description: 'Removes a CAM job and its operations. Only when the user asks for it.',
+            schema: { job: z.string() },
+            run: ({ job }) => {
+                jobs.remove(job);
+                return 'Removed.';
+            },
+        },
+        {
+            name: 'cam_operation_save',
+            description: 'Adds an operation (give type and toolId from cam_tools_list) or changes one (give id). In either kind of job, type manualNc (no tool) puts a step between '
+                + 'operations: manual {command: comment|stop|optional stop|dwell|pass through, text, seconds}. A milling job takes milling types, a turning job '
+                + 'only the turning types turnFace, turnProfile, turnGroove (one groove), turnProfileGroove (undercuts the tool of an earlier turnProfile cannot reach), '
+                + 'turnPart, turnThread, turnChamfer, with settings under turn (lathe Z from the part\'s front face, X a radius): '
+                + 'turn.speed {spindleSpeed, clockwise, useConstantSurfaceSpeed, surfaceSpeed m/min, maximumSpindleSpeed, minimumSpindleSpeed, useFeedPerRevolution, '
+                + 'cuttingFeedrate(PerRevolution), leadInFeedrate(PerRevolution), leadOutFeedrate(PerRevolution), coolant}; '
+                + 'turnFace: faceZ, frontsideStockOffset, axialStockToLeave, multiplePasses, stepover, numberOfStepovers, finishingPasses, finishingStepover, '
+                + 'multipleFinishingPasses, numberOfFinishingPasses, finishingFeedrate(PerRevolution), innerRadius, outerRadius, safeDistance, retractDistance; '
+                + 'turnProfile (outside only so far): tolerance, toolClearanceAngleBack, roughingPasses, maximumRoughingStepdown, finishingPasses, numberOfStepovers, '
+                + 'maximumStepover, repeatFinishingPass, finishingFeedrate(PerRevolution), radialStockToLeave, axialStockToLeave, safeDistance, retractDistance, '
+                + 'leadIn, linearLeadInAngle, linearLeadInLength, leadOut, sameAsLeadIn, linearLeadOutAngle, linearLeadOutDistance; '
+                + 'turnGroove and turnProfileGroove: tolerance, maximumGroovingStepover, usePecking, peckingDepth, peckingRetract, roughingPasses, finishingPasses, '
+                + 'maximumStepover, finishingFeedrate(PerRevolution), radialStockToLeave, axialStockToLeave, safeDistance, startRadius, plus grooveFront, grooveBack, '
+                + 'grooveBottomRadius (turnGroove) or toolClearanceAngleBack (turnProfileGroove); turnPart: partZ, axialStockToLeave, usePecking, peckingDepth, '
+                + 'peckingRetract, passOver, reducedFeedRadius, reducedFeedrate(PerRevolution), reducedSpindleSpeed, safeDistance; turnThread: machineInside, '
+                + 'threadingHand (right only), threadDiameter, threadStart, threadEnd, threadPitch, threadDepth, numberOfThreads, infeedMode constant area|constant infeed, '
+                + 'numberOfStepdowns, firstCutDepth, infeedAngle, repeatFinishingPass, springPasses, leadIn, safeDistance; turnChamfer: corner {z, x} (a corner of '
+                + 'the part\'s outline), chamferWidth, chamferAngle, chamferExtension, radialStockToLeave, axialStockToLeave, safeDistance, toolClearanceAngleBack. '
+                + 'Milling types: face (default), drill, contour2d, pocket2d, bore (a hole made or opened out by helixes, with a tool smaller than it), '
+                + 'circular (the wall of an open hole milled in circles); both take holes as drill does, without points; adaptive2d (a pocket cleared with the '
+                + 'width of cut held near optimalLoad; geometry as pocket2d), chamfer2d (edges of outlines broken with a tapered tool; geometry as contour2d), '
+                + 'slot (a slot floor cut along its centre line), thread (holes, with a thread mill), trace (geometry.edges only: the tool tip follows them). '
+                + '3D, on the whole part with no geometry: pocket3d (roughing level by level), parallel3d, contour3d (waterlines), horizontal3d (flat areas), radial3d, spiral3d, scallop3d (passes an even distance apart along the surface; settings under scallop), pencil3d (one pass along inside corners; under pencil), ramp3d (steep walls, ramping down along them; under ramp); '
+                + 'their settings go under pocket3d, parallel, contour3d, horizontal, radial, spiral. '
+                + 'drill, contour2d and pocket2d need geometry: {faces: [{at: [x,y,z], normal?: [x,y,z]}], edges: [[x,y,z]]}, points on faces and at the '
+                + 'middle of edges of the part in its own frame: walls or round edges of holes along the tool for drill; for contour2d flat faces square '
+                + 'to the tool (all their outlines are cut around) or edges (the closed outline each belongs to); for pocket2d pocket floors or edges of their outline. '
+                + 'drill also takes geometry.points [[x,y,z]]: a hole is drilled at each, its depth from the bottom height. '
+                + 'feeds: rpm, clockwise, cutting, leadIn, leadOut, plunge (mm/min), coolant. heights: clearance, retract, feed, top, bottom, each {mode, offset} '
+                + `with mode ${HEIGHT_MODES.join(', ')}. face: stepover, passAngle, passExtension, stockOffset, direction climb|conventional|both, `
+                + 'fromOtherSide, multipleDepths, maxStepdown, finishingStep, finishStepdown, finishFeed, stockToLeave, axialStock, tolerance. '
+                + `linking: rapidMode ${RAPID_MODES.join('|')}, highFeed, rapidRetract, keepDown, stayDown, leadIn, leadRadius, leadOut, `
+                + `sameAsLeadIn, leadOutRadius, transition ${TRANSITIONS.join('|')}. `
+                + `drill: cycle ${DRILL_CYCLES.join('|')}, sameDiameter, optimizeOrder, orderByDepth, tipThroughBottom, breakThrough, peckDepth, peckReduction, `
+                + 'minPeck, accumulatedPeck, chipBreak, dwell, dwellSeconds. contour: tolerance, direction climb|conventional, roughingPasses, roughingCount, '
+                + 'roughingStepover, multipleDepths, maxStepdown, stockToLeave, radialStock, axialStock, leadIn and leadOut {on, radius, sweep, length}, sameAsLeadIn, tabs (bridges left at the bottom so a cut-out part stays held), tabShape '
+                + 'rectangular|triangular, tabWidth, tabHeight, tabDistance. '
+                + `pocket: tolerance, stepover, direction, finishingPass, finishingStepover, multipleDepths, maxStepdown, stockToLeave, radialStock, axialStock, `
+                + `rampType ${RAMP_TYPES.join('|')}, rampAngle, helixDiameter, rampClearance. `
+                + 'bore: tolerance, pitch, multiplePasses, stepovers, stepover, finishingPass, finishingStepover, direction, repeatFinishingPass, stockToLeave, radialStock. '
+                + 'circular: tolerance, multiplePasses, stepovers, stepover, multipleDepths, maxStepdown, evenStepdowns, direction, repeatFinishingPass, stockToLeave, radialStock, leadRadius, leadToCenter. '
+                + 'adaptive: tolerance, optimalLoad, minCuttingRadius, multipleDepths, maxStepdown, direction, stockToLeave, radialStock, axialStock, rampAngle, helixDiameter, rampClearance, liftHeight, noEngagementFeed. '
+                + 'chamfer: tolerance, direction, chamferWidth, tipOffset, leadIn, leadOut, sameAsLeadIn. slot: tolerance, multipleDepths, maxStepdown, rampAngle, '
+                + 'repeatFinishingPass, stockToLeave, axialStock. thread: as bore without finishing, plus pitch, hand right|left, pitchDiameterOffset, leadRadius, '
+                + 'leadToCenter. trace: tolerance, axialOffset, axialPasses, maxStepdown, stepdowns, passExtension, bothWays, repeatFinishingPass.',
+            schema: {
+                job: z.string().optional(), id: z.string().optional(), toolId: z.string().optional(), name: z.string().optional(),
+                type: z.enum(['face', 'drill', 'contour2d', 'pocket2d', 'bore', 'circular', 'adaptive2d', 'chamfer2d', 'slot', 'thread', 'trace', 'parallel3d', 'contour3d', 'pocket3d', 'horizontal3d', 'radial3d', 'spiral3d', 'scallop3d', 'pencil3d', 'ramp3d',
+                    ...TURN_OPERATION_TYPES, 'manualNc']).optional(),
+                suppressed: z.boolean().optional(), tool: some, feeds: some, heights: some, face: some, linking: some, turn: some, manual: some,
+                geometry: some, drill: some, contour: some, pocket: some, bore: some, circular: some, adaptive: some, chamfer: some, slot: some, thread: some, trace: some, parallel: some, contour3d: some, pocket3d: some, horizontal: some, radial: some, spiral: some, scallop: some, pencil: some, ramp: some,
+            },
+            run: async ({ job, ...args }) => {
+                // A turning operation starts from the part's outline, so the part is built first.
+                await jobs.ready(job);
+                const saved = jobs.saveOperation(job, Object.fromEntries(Object.entries(args).filter(([, v]) => v !== undefined)));
+                return { text: describe(saved.job) };
+            },
+        },
+        {
+            name: 'cam_operation_move',
+            description: 'Moves an operation within its CAM job, which sets the order of cutting. by: places up (negative) or down (positive).',
+            schema: { job: z.string(), id: z.string(), by: z.number() },
+            run: ({ job, id, by }) => {
+                jobs.moveOperation(job, id, by);
+                return describe(jobs.job(job));
+            },
+        },
+        {
+            name: 'cam_operation_remove',
+            description: 'Removes an operation from a CAM job.',
+            schema: { job: z.string(), id: z.string() },
+            run: ({ job, id }) => {
+                jobs.removeOperation(job, id);
+                return 'Removed.';
+            },
+        },
+        {
+            name: 'cam_post',
+            description: 'Makes the GRBL NC program of a job (milling, or the lathe\'s for a turning job) and returns its text with warnings. Nothing is sent to a machine or written to disk.',
+            schema: { job: z.string() },
+            run: async ({ job }: { job: string }) => {
+                const out = await jobs.post(job);
+                const code = out.code.length > 20000 ? `${out.code.slice(0, 20000)}\n... (${out.code.length} characters)` : out.code;
+                return { text: [`${out.fileName}, ${out.minutes.toFixed(1)} min of cutting`, ...out.warnings, code].join('\n') };
+            },
+        },
+    ];
+}

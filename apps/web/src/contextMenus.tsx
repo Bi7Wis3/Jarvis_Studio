@@ -106,6 +106,8 @@ export interface MenuActions {
     pickSketch(featureId: string): void;
     editPart(partId: string, view: 'isolated' | 'inContext'): void;
     setHidden(partId: string, hidden: boolean): void;
+    /** All bodies of the part see-through, or opaque again. */
+    changeTransparency(partId: string): void;
     zoomToPart(partId: string): void;
 }
 
@@ -221,6 +223,7 @@ export function faceMenu(t: Extract<ViewTarget, { kind: 'face' }>, c: MenuContex
         SEP,
         toolEntry(a, 'measure', { picks }),
         toolEntry(a, 'material', undefined, { title: 'Colour and finish of the part' }),
+        { label: 'Change transparency', title: 'The part see-through, or opaque again. Clicks pass through a see-through part: change it back from the Solid Bodies folder of the tree', onSelect: () => a.changeTransparency(t.partId) },
         SEP,
         fitEntry(a),
     ]);
@@ -416,6 +419,7 @@ export function componentMenu(part: Part, c: MenuContext, a: MenuActions, list: 
         { label: 'Rename', onSelect: () => list.rename(part) },
         !instance && { label: 'Duplicate as new part', icon: 'duplicate', onSelect: () => list.duplicate(part) },
         { label: hidden ? 'Show' : 'Hide', icon: hidden ? 'eye' : 'eye-off', onSelect: () => a.setHidden(part.id, !hidden) },
+        { label: 'Change transparency', title: 'See-through, or opaque again. Clicks pass through a see-through part: change it back from the components list', onSelect: () => a.changeTransparency(part.id) },
         { label: instance ? 'Zoom to instance' : 'Zoom to part', icon: 'fit', onSelect: () => a.zoomToPart(part.id) },
         SEP,
         {

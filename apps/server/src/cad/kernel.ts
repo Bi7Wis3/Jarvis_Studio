@@ -15,6 +15,8 @@ import type { ChangeRange } from './change.js';
 import { jobLabel, KernelTracker, type KernelActivity, type KernelJobLabel } from './activity.js';
 import type { ImportJob, ImportJobResult } from '../import/job.js';
 import type { MateEntityAnswer, ModelMatePick } from './mateEntities.js';
+import type { CamGeometryOptions } from './camGeometry.js';
+import type { Frame, OperationGeometry, OperationPicks } from '@jarvis/core/cam';
 
 export { meshKey } from './key.js';
 export { combineContext, type CombineContext, type CombinePart } from './context.js';
@@ -99,7 +101,8 @@ type JobRequest = Omit<Extract<WorkerRequest, { type: 'mesh' }>, 'id'> | Omit<Ex
     | Omit<Extract<WorkerRequest, { type: 'props' }>, 'id'> | Omit<Extract<WorkerRequest, { type: 'project' }>, 'id'>
     | Omit<Extract<WorkerRequest, { type: 'freecad' }>, 'id'>
     | Omit<Extract<WorkerRequest, { type: 'import' }>, 'id'>
-    | Omit<Extract<WorkerRequest, { type: 'entities' }>, 'id'>;
+    | Omit<Extract<WorkerRequest, { type: 'entities' }>, 'id'>
+    | Omit<Extract<WorkerRequest, { type: 'camGeometry' }>, 'id'>;
 
 interface Job {
     request: JobRequest;
@@ -145,6 +148,7 @@ export class CadKernel {
     private readonly cache = new Map<string, CacheEntry>();
     private readonly projections = new Map<string, Promise<ModelSketch>>();
     private readonly entityCache = new Map<string, Promise<MateEntityAnswer[]>>();
+    private readonly camCache = new Map<string, Promise<OperationGeometry>>();
     private worker: Worker | null = null;
     private ready = false;
     private closed = false;
@@ -274,6 +278,27 @@ export class CadKernel {
         return promise;
     }
 
+    /**
+     * The holes and flat regions of faces picked on a part for a CAM operation, in the machining frame (camGeometry.ts).
+     * Cached by the part's mesh key, the frame, the picks and the options.
+     */
+    camGeometry(part: Pick<Part, 'shape' | 'features'>, print: PrintSettings, frame: Frame, picks: OperationPicks, options: CamGeometryOptions,
+        context?: CombineContext): Promise<OperationGeometry> {
+        const key = `cam ${meshKey(part, print, context)} ${JSON.stringify([frame, picks, options])}`;
+        const hit = this.camCache.get(key);
+        if (hit) {
+            return hit;
+        }
+        const promise = this.run({ type: 'camGeometry', part: { shape: part.shape, features: part.features }, print, context, frame, picks, options },
+            part) as Promise<OperationGeometry>;
+        promise.catch(() => this.camCache.delete(key));
+        this.camCache.set(key, promise);
+        while (this.camCache.size > 200) {
+            this.camCache.delete(this.camCache.keys().next().value as string);
+        }
+        return promise;
+    }
+
     /** Reads a CAD file (STEP, STL...) and stores its bodies as assets, in the worker; see import/job.ts. */
     importFile(job: ImportJob): Promise<ImportJobResult> {
         return this.run({ type: 'import', job }) as Promise<ImportJobResult>;
@@ -378,7 +403,7 @@ export class CadKernel {
             current.job.resolve('change' in message ? { mesh: message.mesh, change: message.change, changeMs: message.changeMs }
                 : 'mesh' in message ? message.mesh : 'props' in message ? message.props : 'model' in message ? message.model
                 : 'freecad' in message ? message.freecad : 'imported' in message ? message.imported
-                    : 'entities' in message ? message.entities : message.step);
+                    : 'entities' in message ? message.entities : 'camGeometry' in message ? message.camGeometry : message.step);
         } else {
             current.job.reject(new CadBuildError(message.error, message.partial));
         }

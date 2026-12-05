@@ -1,6 +1,8 @@
 # CAM plan (draft 4, 2026-12-04)
 
-Planning only: nothing here is built yet. It changes as the open questions at the end are answered.
+Building started 2026-12-04: CAM mode and the first version of the tool library (docs/CAM_REFERENCE.md says what is
+built and what differs). The rest is plan, and changes as the open questions at the end are answered. The firmware and
+other hardware work comes last.
 
 ## Goal
 
@@ -34,6 +36,9 @@ CAM is for all the owner's machines, not the lathe alone: milling and routing on
 turning. Each machine is its own profile (type, work area, controller and firmware, toolheads, post, output steps);
 sizes, speeds, axes and codes come from the profile and nothing is fixed for one machine. The lathe firmware below
 concerns the lathe only.
+
+**Requirement:** CAM has to fit any CNC machine, not only those listed here. A new machine is added as a profile with
+its own output script (post and output steps), without changing the app.
 
 ### Router (in use)
 
@@ -80,7 +85,9 @@ app's compact style with icons of our own.
 | Utilities, View | Drop-downs, contents not yet seen | |
 | Orientation | Drop-down, contents not yet seen; the app's own view controls stay as they are | |
 
-The screenshots start at Drilling: what stands left of it on the ribbon is still needed.
+Left of Drilling (`Screenshot_20261204_184640.png`), in order: Generate Toolpath (large button); a stack of
+Simulate, Stock Simulation, Post Process; a stack of Setup Sheet, Tool Library, Task Manager. Whether any of these
+has a drop-down is not seen. The ribbon tab is named CAM and stands last, after the program's own tabs.
 
 Secondary spindle chuck and return need a second spindle, multi-axis needs a fourth or fifth axis and Probe needs a
 probe: neither machine below has the first two. An entry appears only once it works.
@@ -143,8 +150,8 @@ in simulation.
 
 One picture per screen; for a form with tabs, one per tab, with the lists opened where a choice has several values.
 
-1. Received: the Drilling, 2D, 3D, multi-axis and turning menus. Still needed: the ribbon left of Drilling, as a
-   whole and with its menus opened; the Utilities and View menus.
+1. Received: the Drilling, 2D, 3D, multi-axis and turning menus. Also received: the ribbon left of Drilling.
+   Still needed: the Utilities, View and Orientation menus opened.
 2. The operation manager with a job and some operations, and its right-click menus: on the job, on an operation, on
    a folder, on empty space.
 3. The job form: every tab (machine and work coordinates, stock, post).
@@ -157,6 +164,12 @@ One picture per screen; for a form with tabs, one per tab, with the lists opened
 
 Asked for in this order as the phases reach them; 1 and 7 first, since the toolbar and the simulation mode are
 decided now.
+
+## Option screens received
+
+docs/CAM_OPTIONS.md lists every operation form: tabs, sections and options in order. Drill Wizard, Drill, Manual NC,
+Probe, Face, 2D Adaptive Clearing and 2D Pocket are from the owner's screens (2026-12-04); the other operations are
+from the installed manual's pages and its pictures of each tab. What is still missing is listed at its end.
 
 ## Tool library
 
@@ -254,5 +267,4 @@ The turning tool dialogs still come in phase 1.
    `G95`/`G96`/`G76`); the owner helped develop its threading and has a 2019 local build. Alternatives if that is not
    enough: grblHAL on a 32-bit board or LinuxCNC. A separate project from CAM; the post writes for whichever the
    machine's profile names.
-7. Other machines: besides the router above, which machines (sizes, controllers, software)?
-8. Laser and 3D printing: part of this CAM, later, or not at all?
+7. Laser and 3D printing: part of this CAM, later, or not at all?

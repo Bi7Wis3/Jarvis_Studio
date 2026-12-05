@@ -321,7 +321,7 @@ export const lockEntry = (s: MenuState = nowState()): MenuEntry => ({
 
 /** The View menu's Toolbars submenu: the list above, and Lock toolbars. */
 export function toolbarsMenu(mode: ToolbarMode, toolbars: readonly ArrangedToolbar[], s: MenuState = nowState()): MenuEntry {
-    const names: Record<ToolbarMode, string> = { part: 'part', sketch: 'sketch', assembly: 'assembly' };
+    const names: Record<ToolbarMode, string> = { part: 'part', sketch: 'sketch', assembly: 'assembly', cam: 'CAM' };
     return {
         label: 'Toolbars',
         icon: 'toolbars',

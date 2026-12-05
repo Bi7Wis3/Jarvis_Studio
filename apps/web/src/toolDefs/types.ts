@@ -70,6 +70,8 @@ export interface ToolDef {
     keepOnSelect?: boolean;
     /** Present but not usable yet; the text is the tooltip. */
     soon?: string;
+    /** Why the tool cannot be used just now (greyed, the text in its tooltip), or null. */
+    unavailable?: (ctx: Ctx) => string | null;
     /** Runs on click without a popup. */
     instant?: (ctx: Ctx) => void;
     /** For instant tools: open the popup instead when this holds. */

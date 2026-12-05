@@ -1,5 +1,10 @@
 import Fastify from 'fastify';
 import websocket from '@fastify/websocket';
+import { registerCamRoutes } from './cam/routes.js';
+import { camTools } from './cam/tools.js';
+import { CamJobs, camJobTools, registerCamJobRoutes } from './cam/jobs.js';
+import { MachineStore } from './cam/machineStore.js';
+import { ToolStore } from './cam/toolStore.js';
 import { randomUUID } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -127,6 +132,10 @@ function capture(options: { png?: boolean } = {}): Promise<Buffer> {
     });
 }
 
+// Cutting tools are kept apart from the projects.
+const toolLibrary = new ToolStore();
+const machines = new MachineStore();
+const camJobs = new CamJobs(store, meshes, toolLibrary, kernel, machines);
 const tools = [
     ...createTools(store),
     ...createHostTools(store, {
@@ -137,6 +146,8 @@ const tools = [
     }),
     ...mateTools(store, kernel),
     ...jarvisFileTools(store, { thumbnail: () => capture({ png: true }) }),
+    ...camTools(toolLibrary, () => broadcast({ type: 'cam' })),
+    ...camJobTools(camJobs),
 ];
 // Mates are solved again when the parts they join change behind them (a part's model, an undo).
 const mateService = new MateService(store, kernel);
@@ -513,6 +524,8 @@ app.get('/api/health', async () => ({
 
 registerMcpHttp(app, tools);
 registerSettingsRoutes(app, settings);
+registerCamRoutes(app, toolLibrary);
+registerCamJobRoutes(app, camJobs, machines);
 registerImportRoutes(app, store, kernel, { importedPath: (path) => rememberImportFolder(settings, path) });
 registerMateRoutes(app, store, kernel);
 registerFileRoutes(app, settings);

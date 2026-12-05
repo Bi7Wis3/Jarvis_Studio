@@ -19,6 +19,8 @@ import { runImport, type ImportJob, type ImportJobResult } from '../import/job.j
 import { withGraphics } from '../import/graphics.js';
 import { interimMesh } from './interimMesh.js';
 import { mateEntities, type MateEntityAnswer, type ModelMatePick } from './mateEntities.js';
+import { camGeometry, type CamGeometryOptions } from './camGeometry.js';
+import type { Frame, OperationGeometry, OperationPicks } from '@jarvis/core/cam';
 
 export type WorkerRequest =
     /** `interim`: send a coarse mesh first when this one will take a while (interimMesh.ts). */
@@ -32,7 +34,9 @@ export type WorkerRequest =
     | { id: number; type: 'freecad'; project: Project; partIds: string[] }
     | { id: number; type: 'import'; job: ImportJob }
     /** The geometry of entities picked for mates (mateEntities.ts). */
-    | { id: number; type: 'entities'; part: PartSpec; print: PrintSettings; context?: CombineContext; picks: ModelMatePick[] };
+    | { id: number; type: 'entities'; part: PartSpec; print: PrintSettings; context?: CombineContext; picks: ModelMatePick[] }
+    /** The holes and flat regions of faces picked for a CAM operation, in the job's machining frame (camGeometry.ts). */
+    | { id: number; type: 'camGeometry'; part: PartSpec; print: PrintSettings; context?: CombineContext; frame: Frame; picks: OperationPicks; options: CamGeometryOptions };
 
 export type WorkerResponse =
     | { type: 'ready' }
@@ -47,6 +51,7 @@ export type WorkerResponse =
     | { id: number; ok: true; freecad: FreecadExport }
     | { id: number; ok: true; imported: ImportJobResult }
     | { id: number; ok: true; entities: MateEntityAnswer[] }
+    | { id: number; ok: true; camGeometry: OperationGeometry }
     | { id: number; ok: false; error: string; partial?: MeshData }
     /** Before the answer to a mesh job: a coarse mesh of the same solid to show meanwhile. */
     | { id: number; interim: MeshData };
@@ -197,6 +202,14 @@ async function handle(request: WorkerRequest): Promise<void> {
         } else if (request.type === 'entities') {
             const built = build(request.part, request.print, request.context);
             port!.postMessage({ id: request.id, ok: true, entities: mateEntities(built.shape, request.picks) } satisfies WorkerResponse);
+        } else if (request.type === 'camGeometry') {
+            // A part whose history fails is not machined as far as it builds.
+            const built = build(request.part, request.print, request.context);
+            if (built.error || !built.shape) {
+                throw new Error(built.error ? `the part does not build: ${built.error}` : 'the part has no solid body to machine');
+            }
+            const geometry = camGeometry(built.shape, request.frame, request.picks, request.options);
+            port!.postMessage({ id: request.id, ok: true, camGeometry: geometry } satisfies WorkerResponse);
         } else if (request.type === 'import') {
             port!.postMessage({ id: request.id, ok: true, imported: await runImport(request.job) } satisfies WorkerResponse);
         } else {

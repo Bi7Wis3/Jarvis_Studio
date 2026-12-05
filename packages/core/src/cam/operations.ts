@@ -1,0 +1,70 @@
+// What the operation types share: where each keeps its own settings, and what a change of tool resets.
+
+import { isManualOperation, isTurnOperation, type CamOperation, type OperationType } from './job';
+
+export const OPERATION_KINDS: Record<OperationType, { key: string; label: string; sized: string[] }> = {
+    face: { key: 'face', label: 'Face', sized: ['stepover', 'finishFeed'] },
+    drill: { key: 'drill', label: 'Drill', sized: ['peckDepth', 'minPeck', 'accumulatedPeck'] },
+    contour2d: { key: 'contour', label: '2D Contour', sized: ['roughingStepover', 'maxStepdown', 'leadIn', 'leadOut'] },
+    pocket2d: { key: 'pocket', label: '2D Pocket', sized: ['stepover', 'finishingStepover', 'maxStepdown', 'helixDiameter'] },
+    adaptive2d: { key: 'adaptive', label: '2D Adaptive Clearing', sized: ['optimalLoad', 'minCuttingRadius', 'maxStepdown', 'helixDiameter', 'noEngagementFeed'] },
+    chamfer2d: { key: 'chamfer', label: '2D Chamfer', sized: ['leadIn', 'leadOut'] },
+    slot: { key: 'slot', label: 'Slot', sized: ['maxStepdown'] },
+    thread: { key: 'thread', label: 'Thread', sized: ['leadRadius'] },
+    trace: { key: 'trace', label: 'Trace', sized: [] },
+    pocket3d: { key: 'pocket3d', label: 'Pocket Clearing', sized: ['stepover', 'maxStepdown', 'radialStock', 'axialStock', 'helixDiameter'] },
+    parallel3d: { key: 'parallel', label: 'Parallel', sized: ['stepover', 'maxStepdown'] },
+    contour3d: { key: 'contour3d', label: 'Contour', sized: ['maxStepdown'] },
+    horizontal3d: { key: 'horizontal', label: 'Horizontal', sized: ['stepover'] },
+    radial3d: { key: 'radial', label: 'Radial', sized: ['maxStepdown'] },
+    spiral3d: { key: 'spiral', label: 'Spiral', sized: ['stepover', 'maxStepdown'] },
+    scallop3d: { key: 'scallop', label: 'Scallop', sized: ['stepover'] },
+    pencil3d: { key: 'pencil', label: 'Pencil', sized: [] },
+    ramp3d: { key: 'ramp', label: 'Ramp', sized: ['maxStepdown'] },
+    bore: { key: 'bore', label: 'Bore', sized: ['pitch', 'stepover'] },
+    circular: { key: 'circular', label: 'Circular', sized: ['stepover', 'maxStepdown', 'leadRadius'] },
+    manualNc: { key: 'manual', label: 'Manual NC', sized: [] },
+    // Turning keeps its settings under 'turn'; the speeds always come from the new tool.
+    turnFace: { key: 'turn', label: 'Turning Face', sized: ['innerRadius'] },
+    turnProfile: { key: 'turn', label: 'Turning Profile', sized: ['machineInside'] },
+    turnGroove: { key: 'turn', label: 'Turning Single Groove', sized: ['maximumGroovingStepover'] },
+    turnProfileGroove: { key: 'turn', label: 'Turning Profile Groove', sized: ['maximumGroovingStepover'] },
+    turnPart: { key: 'turn', label: 'Turning Part', sized: ['passOver'] },
+    turnThread: { key: 'turn', label: 'Turning Thread', sized: ['machineInside', 'threadPitch', 'threadDepth', 'leadIn'] },
+    turnChamfer: { key: 'turn', label: 'Turning Chamfer', sized: [] },
+};
+
+type Loose = Record<string, Record<string, unknown>>;
+
+/** The types that work on the whole part's surface, with nothing picked. */
+export const SURFACE_TYPES: readonly OperationType[] = ['pocket3d', 'parallel3d', 'contour3d', 'horizontal3d', 'radial3d', 'spiral3d', 'scallop3d', 'pencil3d', 'ramp3d'];
+export const onSurface = (op: CamOperation): boolean => SURFACE_TYPES.includes(op.type);
+
+/** An operation's own settings (its face, drill, contour or pocket part). */
+export const ownSettings = (op: CamOperation): Record<string, unknown> => (op as unknown as Loose)[OPERATION_KINDS[op.type].key];
+
+/** The operation with another tool: its feeds and the settings sized from the tool are the new tool's, the rest stays. */
+export function withTool<T extends CamOperation>(old: T, fresh: T): T {
+    return swapTool(old, fresh) as T;
+}
+
+function swapTool(old: CamOperation, fresh: CamOperation): CamOperation {
+    if (isManualOperation(old) || isManualOperation(fresh)) {
+        return old;
+    }
+    const { key, sized } = OPERATION_KINDS[old.type];
+    const settings = { ...ownSettings(old) };
+    for (const name of sized) {
+        settings[name] = ownSettings(fresh)[name];
+    }
+    if (isTurnOperation(old) || isTurnOperation(fresh)) {
+        if (!isTurnOperation(old) || !isTurnOperation(fresh)) {
+            throw new Error('A milling operation cannot take a turning operation\'s tool, nor the other way round');
+        }
+        return { ...old, tool: fresh.tool, [key]: { ...settings, speed: fresh.turn.speed } };
+    }
+    return {
+        ...old, tool: fresh.tool, feeds: fresh.feeds, [key]: settings,
+        linking: { ...old.linking, leadRadius: fresh.linking.leadRadius, leadOutRadius: fresh.linking.leadOutRadius, highFeed: fresh.linking.highFeed },
+    };
+}

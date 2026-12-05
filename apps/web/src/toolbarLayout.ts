@@ -6,7 +6,7 @@
 import { toolbarItems, type ToolbarItem } from './toolFamilies';
 import type { ToolDef, ToolGroup } from './toolDefs';
 
-export type ToolbarMode = 'part' | 'sketch' | 'assembly';
+export type ToolbarMode = 'part' | 'sketch' | 'assembly' | 'cam';
 export type IconSize = 'small' | 'medium' | 'large';
 export type FamilyStyle = 'flyout' | 'separate';
 /** Tooltips: the name with what the tool does and its key, the name only, or none (SolidWorks: large, small, off). */
@@ -14,6 +14,7 @@ export type TipStyle = 'full' | 'name' | 'off';
 
 export const TOOLBAR_MODES: { value: ToolbarMode; label: string }[] = [
     { value: 'part', label: 'Part' }, { value: 'sketch', label: 'Sketch' }, { value: 'assembly', label: 'Assembly' },
+    { value: 'cam', label: 'CAM' },
 ];
 
 /** One toolbar's choices; anything left out is the default. */

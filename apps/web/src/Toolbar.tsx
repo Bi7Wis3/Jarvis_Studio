@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { setCamMode, useCam } from './cam/camState';
+import { useJobs } from './cam/camJobs';
 import { createPortal } from 'react-dom';
 import { useShallow } from 'zustand/react/shallow';
 import type { Feature } from '@jarvis/core';
@@ -37,7 +39,7 @@ import { FloatingToolbars } from './FloatingToolbar';
 const FAMILY_KEY = 'jarvis.toolbar.families';
 // Until the hidden copy of the toolbar has been measured (readWidths): its padding and switch, and the Tools menu.
 const BAR_PAD = 10;
-const SWITCH_W = 142;
+const SWITCH_W = 190;
 const ALL_MENU_W = 47;
 const SIDE_GAP = 20;
 /** Bottom of the toolbar (top 12 + 38 high), see .toolbar in styles.css. */
@@ -55,11 +57,15 @@ function anchorOf(element: Element | null): Anchor {
     return r ? { left: r.left, width: r.width, bottom: r.bottom } : { left: window.innerWidth / 2, width: 0, bottom: 64 };
 }
 
-function tip(tool: ToolDef, part: boolean): string {
+function tip(tool: ToolDef, ctx: Ctx): string {
     if (tool.soon) {
         return `${tool.label} · ${tool.soon}`;
     }
-    if (tool.needsPart && !part) {
+    const why = tool.unavailable?.(ctx);
+    if (why) {
+        return `${tool.label} · ${why}`;
+    }
+    if (tool.needsPart && !ctx.part) {
         return `${tool.label} · select a part first`;
     }
     return `${tool.label}${tool.hint ? ` · ${tool.hint}` : ''}${tool.shortcut ? ` (${tool.shortcut})` : ''}`;
@@ -219,29 +225,40 @@ const SKETCH_KEYS: Record<string, SketchTool> = {
     l: 'line', r: 'rect', c: 'circle', a: 'arc', s: 'slot', p: 'polygon', d: 'dimension', v: 'select', t: 'trim', o: 'offset', m: 'mirror',
 };
 
+const SWITCH = [
+    { value: 'part', label: 'Part', title: 'Part: sketch and edit one part\'s features' },
+    { value: 'assembly', label: 'Assembly', title: 'Assembly: place, fasten, pattern and export parts' },
+    { value: 'cam', label: 'CAM', title: 'CAM: machine the part being edited' },
+] as const;
+
 function WorkspaceSwitch() {
     const workspace = useStudio((s) => s.workspace);
+    const cam = useCam((s) => s.active);
     const sketching = useSketcher((s) => s.active);
+    const shown = cam ? 'cam' : workspace;
     return (
         <div className="tb-switch" role="tablist" aria-label="Workspace">
-            {(['part', 'assembly'] as const).map((ws) => (
+            {SWITCH.map(({ value, label, title }) => (
                 <button
-                    key={ws}
+                    key={value}
                     type="button"
                     role="tab"
-                    aria-selected={workspace === ws}
-                    className={workspace === ws ? 'on' : ''}
-                    title={ws === 'part' ? 'Part: sketch and edit one part\'s features' : 'Assembly: place, fasten, pattern and export parts'}
+                    aria-selected={shown === value}
+                    className={shown === value ? 'on' : ''}
+                    title={value === 'cam' && workspace !== 'part' ? 'CAM works on one part: open a part first' : title}
+                    disabled={value === 'cam' && workspace !== 'part'}
                     onClick={() => {
+                        // CAM keeps the part in view as it is.
+                        const go = () => (value === 'cam' ? setCamMode(true) : setWorkspace(value));
                         if (sketching) {
                             // Leaving mid-sketch would lose it: the sketch bar asks, and the switch waits for a yes.
-                            discardSketch(() => setWorkspace(ws));
+                            discardSketch(go);
                             return;
                         }
-                        setWorkspace(ws);
+                        go();
                     }}
                 >
-                    {ws === 'part' ? 'Part' : 'Assembly'}
+                    {label}
                 </button>
             ))}
         </div>
@@ -325,7 +342,10 @@ export function Toolbar() {
     useSketchMore((m) => !!m.dynamicMirror);
     const showOthers = useStudio((s) => s.partView === 'inContext');
     // The mode's toolbars as the user arranged them (toolbarLayout.ts); hidden and emptied ones are not drawn.
-    const mode = sketchActive ? 'sketch' : workspace;
+    const cam = useCam((c) => c.active);
+    // CAM entries grey out by the kind of job in hand (milling or turning): follow the job chosen.
+    useJobs((j) => j.jobId);
+    const mode = sketchActive ? 'sketch' : cam ? 'cam' : workspace;
     const arrangement = useToolbarArrangement((s) => s.arrangement);
     const toolbars = useMemo(() => arrangeToolbars(mode, modeGroups(mode), arrangement), [mode, arrangement]);
     const groups = useMemo(() => toolbars.filter((t) => !t.hidden && t.tools.length > 0), [toolbars]);
@@ -502,7 +522,7 @@ export function Toolbar() {
 
     const open = (tool: ToolDef, anchor: Anchor) => {
         setMenu(null);
-        if (tool.soon) {
+        if (tool.soon || tool.unavailable?.(ctx)) {
             return;
         }
         const family = familyOf(tool.id);
@@ -571,6 +591,10 @@ export function Toolbar() {
 
     useEffect(() => {
         const onKey = (event: KeyboardEvent) => {
+            // The tool library window covers the model: no key reaches it.
+            if (useCam.getState().libraryOpen) {
+                return;
+            }
             const target = event.target as HTMLElement | null;
             const typing = !!target?.closest?.('input, textarea, select, [contenteditable="true"]');
             const { popup: openPopup, menu: openMenu } = latest.current;
@@ -679,13 +703,13 @@ export function Toolbar() {
             const view = VIEWS.find((v) => v.key === event.key);
             if (view) {
                 void setView(view.azimuth, view.elevation);
-            } else if (event.key === 'Delete' && latest.current.ctx.part && useStudio.getState().workspace === 'assembly') {
+            } else if (event.key === 'Delete' && latest.current.ctx.part && useStudio.getState().workspace === 'assembly' && !useCam.getState().active) {
                 openById('delete');
             } else if (key === 'f') {
                 void fitView();
             } else if (key === 'g') {
                 useStudio.setState((s) => ({ grid: !s.grid }));
-            } else if (key === 's' && useStudio.getState().workspace === 'part') {
+            } else if (key === 's' && useStudio.getState().workspace === 'part' && !useCam.getState().active) {
                 startSketch(latest.current.ctx.part?.id ?? null, 'sketch');
             } else {
                 return;
@@ -703,7 +727,7 @@ export function Toolbar() {
     const settings: UiSettings = { grid, edges, perspective: sketchActive && sketchStage === 'draw' ? perspective.sketch : perspective.model, showOthers, sketchTool: sketchActive ? sketchTool : null };
     // `copy`: for the hidden copy that is measured, without the attributes that find the real buttons.
     const button = (tool: ToolDef, toolbar: ArrangedToolbar, copy = false) => {
-        const disabled = !!tool.soon || (!!tool.needsPart && !ctx.part);
+        const disabled = !!tool.soon || (!!tool.needsPart && !ctx.part) || !!tool.unavailable?.(ctx);
         const on = tool.active?.(ctx, settings) ?? false;
         const openNow = popup?.tool.id === tool.id;
         return (
@@ -713,7 +737,7 @@ export function Toolbar() {
                 className={`tb-btn ${on ? 'on' : ''} ${openNow ? 'open' : ''} ${tool.danger ? 'danger' : ''}`}
                 data-tool={copy ? undefined : tool.id}
                 data-tip={openNow || toolbar.tips === 'off' ? undefined
-                    : toolbar.tips === 'name' && !disabled ? tool.label : tip(tool, !!ctx.part)}
+                    : toolbar.tips === 'name' && !disabled ? tool.label : tip(tool, ctx)}
                 aria-label={tool.label}
                 aria-pressed={tool.active ? on : undefined}
                 aria-disabled={disabled}
@@ -889,7 +913,7 @@ export function Toolbar() {
                     y={barMenu.y}
                     onClose={() => setBarMenu(null)}
                     items={[
-                        { header: mode === 'sketch' ? 'Sketch toolbars' : mode === 'part' ? 'Part toolbars' : 'Assembly toolbars' },
+                        { header: mode === 'sketch' ? 'Sketch toolbars' : mode === 'part' ? 'Part toolbars' : mode === 'cam' ? 'CAM toolbars' : 'Assembly toolbars' },
                         ...toolbars.map((t) => ({
                             label: t.label,
                             checked: !t.hidden,
@@ -1000,7 +1024,7 @@ function ToolMenu(props: {
                 <div key={group.id} className="tb-list-group">
                     {groups.length > 1 && <div className="tb-list-head">{group.label}</div>}
                     {group.tools.map((tool) => {
-                        const disabled = !!tool.soon || (!!tool.needsPart && !ctx.part);
+                        const disabled = !!tool.soon || (!!tool.needsPart && !ctx.part) || !!tool.unavailable?.(ctx);
                         const on = tool.active?.(ctx, settings);
                         return (
                             <button
@@ -1009,7 +1033,7 @@ function ToolMenu(props: {
                                 role="menuitem"
                                 className={on ? 'on' : ''}
                                 disabled={disabled}
-                                title={disabled ? tip(tool, !!ctx.part) : tool.hint}
+                                title={disabled ? tip(tool, ctx) : tool.hint}
                                 onClick={() => onPick(tool)}
                             >
                                 <Icon name={tool.icon} size={16} />

@@ -1,0 +1,297 @@
+// Offsetting flat regions (Clipper, in integers of 0.00001 mm) and small helpers on closed loops.
+
+import ClipperLib from 'clipper-lib';
+import type { P2 } from './geometry';
+
+/** Outer loop counter-clockwise, holes clockwise; closed, the last point not repeated. */
+export interface Region2 {
+    outer: P2[];
+    holes: P2[][];
+}
+
+const SCALE = 1e5;
+
+/** Signed area: positive for counter-clockwise loops. */
+export function loopArea(loop: P2[]): number {
+    let a = 0;
+    loop.forEach(([x0, y0], i) => {
+        const [x1, y1] = loop[(i + 1) % loop.length];
+        a += x0 * y1 - x1 * y0;
+    });
+    return a / 2;
+}
+
+export const oriented = (loop: P2[], ccw: boolean): P2[] => (loopArea(loop) > 0) === ccw ? loop : [...loop].reverse();
+
+export function loopLength(loop: P2[]): number {
+    let s = 0;
+    loop.forEach((a, i) => {
+        const b = loop[(i + 1) % loop.length];
+        s += Math.hypot(b[0] - a[0], b[1] - a[1]);
+    });
+    return s;
+}
+
+/** The point this far along a closed loop from its first point. */
+export function pointAt(loop: P2[], distance: number): P2 {
+    const total = loopLength(loop);
+    let d = total > 0 ? ((distance % total) + total) % total : 0;
+    for (let i = 0; i < loop.length; i++) {
+        const a = loop[i];
+        const b = loop[(i + 1) % loop.length];
+        const l = Math.hypot(b[0] - a[0], b[1] - a[1]);
+        if (d <= l || i === loop.length - 1) {
+            const t = l > 0 ? Math.min(1, d / l) : 0;
+            return [a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1])];
+        }
+        d -= l;
+    }
+    return loop[0];
+}
+
+/** Distance from p to the segment ab, and the nearest point on it. */
+export function toSegment(p: P2, a: P2, b: P2): { d: number; q: P2 } {
+    const [dx, dy] = [b[0] - a[0], b[1] - a[1]];
+    const l = dx * dx + dy * dy;
+    const t = l > 0 ? Math.max(0, Math.min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / l)) : 0;
+    const q: P2 = [a[0] + t * dx, a[1] + t * dy];
+    return { d: Math.hypot(p[0] - q[0], p[1] - q[1]), q };
+}
+
+/** Even-odd test. */
+export function insideLoop(p: P2, loop: P2[]): boolean {
+    let inside = false;
+    for (let i = 0, j = loop.length - 1; i < loop.length; j = i++) {
+        const [xi, yi] = loop[i];
+        const [xj, yj] = loop[j];
+        if ((yi > p[1]) !== (yj > p[1]) && p[0] < (xj - xi) * (p[1] - yi) / (yj - yi) + xi) {
+            inside = !inside;
+        }
+    }
+    return inside;
+}
+
+export const insideRegion = (p: P2, r: Region2): boolean => insideLoop(p, r.outer) && !r.holes.some((h) => insideLoop(p, h));
+
+export const regionLoops = (r: Region2): P2[][] => [r.outer, ...r.holes];
+
+/** Distance from p to the nearest loop of the regions, and the point there. */
+export function toLoops(p: P2, loops: P2[][]): { d: number; q: P2 } {
+    let best = { d: Infinity, q: p };
+    for (const loop of loops) {
+        loop.forEach((a, i) => {
+            const n = toSegment(p, a, loop[(i + 1) % loop.length]);
+            if (n.d < best.d) {
+                best = n;
+            }
+        });
+    }
+    return best;
+}
+
+/** Where the segments ab and cd cross, as parameters along each, or null when parallel. */
+function crossing(a: P2, b: P2, c: P2, d: P2): { t: number; u: number } | null {
+    const r = [b[0] - a[0], b[1] - a[1]];
+    const s = [d[0] - c[0], d[1] - c[1]];
+    const den = r[0] * s[1] - r[1] * s[0];
+    if (Math.abs(den) < 1e-18) {
+        return null;
+    }
+    const w = [c[0] - a[0], c[1] - a[1]];
+    return { t: (w[0] * s[1] - w[1] * s[0]) / den, u: (w[0] * r[1] - w[1] * r[0]) / den };
+}
+
+/** Nearest approach of the segment ab to the segment cd, and the point on cd where it happens. */
+function segmentToSegment(a: P2, b: P2, c: P2, d: P2): { d: number; q: P2 } {
+    const x = crossing(a, b, c, d);
+    if (x && x.t >= 0 && x.t <= 1 && x.u >= 0 && x.u <= 1) {
+        return { d: 0, q: [c[0] + x.u * (d[0] - c[0]), c[1] + x.u * (d[1] - c[1])] };
+    }
+    let best = toSegment(a, c, d);
+    const n = toSegment(b, c, d);
+    if (n.d < best.d) {
+        best = n;
+    }
+    for (const e of [c, d]) {
+        const m = toSegment(e, a, b);
+        if (m.d < best.d) {
+            best = { d: m.d, q: e };
+        }
+    }
+    return best;
+}
+
+/** Whether the straight move a to b stays within the regions (touching their loops counts as within). */
+export function segmentInside(a: P2, b: P2, regions: Region2[]): boolean {
+    const eps = 1e-9;
+    for (const r of regions) {
+        for (const loop of regionLoops(r)) {
+            for (let i = 0; i < loop.length; i++) {
+                const x = crossing(a, b, loop[i], loop[(i + 1) % loop.length]);
+                if (x && x.t > eps && x.t < 1 - eps && x.u >= -eps && x.u <= 1 + eps) {
+                    return false;
+                }
+            }
+        }
+    }
+    const m: P2 = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+    return regions.some((r) => insideRegion(m, r)) || toLoops(m, regions.flatMap(regionLoops)).d < 1e-7;
+}
+
+const toPath = (loop: P2[]): ClipperLib.Path => loop.map(([x, y]) => ({ X: Math.round(x * SCALE), Y: Math.round(y * SCALE) }));
+const fromPath = (path: ClipperLib.Path): P2[] => path.map((p) => [p.X / SCALE, p.Y / SCALE] as P2);
+
+function fromTree(tree: ClipperLib.PolyTree): Region2[] {
+    const out: Region2[] = [];
+    const visit = (node: ClipperLib.PolyNode) => {
+        const outer = fromPath(node.Contour());
+        const holes: P2[][] = [];
+        for (const h of node.Childs()) {
+            const hole = fromPath(h.Contour());
+            if (hole.length >= 3) {
+                holes.push(oriented(hole, false));
+            }
+            h.Childs().forEach(visit);
+        }
+        if (outer.length >= 3) {
+            out.push({ outer: oriented(outer, true), holes });
+        }
+    };
+    tree.Childs().forEach(visit);
+    return out;
+}
+
+const pathsOf = (regions: Region2[]): ClipperLib.Paths => regions.flatMap((r) => r.outer.length < 3 ? [] : [
+    toPath(oriented(r.outer, true)),
+    ...r.holes.filter((h) => h.length >= 3).map((h) => toPath(oriented(h, false))),
+]);
+
+/** Grows (delta > 0) or shrinks the regions, with round corners whose straight pieces stray at most `tolerance` inside the true arcs. */
+export function offsetRegions(regions: Region2[], delta: number, tolerance: number): Region2[] {
+    const co = new ClipperLib.ClipperOffset(2, Math.max(tolerance, 1e-5) * SCALE);
+    co.AddPaths(pathsOf(regions), ClipperLib.JoinType.jtRound, ClipperLib.EndType.etClosedPolygon);
+    const tree = new ClipperLib.PolyTree();
+    co.Execute(tree, delta * SCALE);
+    return fromTree(tree);
+}
+
+/** The regions minus the areas within `radius` of the loops (each loop taken as a closed line). */
+export function minusNearLoops(regions: Region2[], loops: P2[][], radius: number, tolerance: number): Region2[] {
+    const co = new ClipperLib.ClipperOffset(2, Math.max(tolerance, 1e-5) * SCALE);
+    co.AddPaths(loops.filter((l) => l.length >= 2).map(toPath), ClipperLib.JoinType.jtRound, ClipperLib.EndType.etClosedLine);
+    const bands: ClipperLib.Paths = [];
+    co.Execute(bands, radius * SCALE);
+    const c = new ClipperLib.Clipper(0);
+    c.AddPaths(pathsOf(regions), ClipperLib.PolyType.ptSubject, true);
+    c.AddPaths(bands, ClipperLib.PolyType.ptClip, true);
+    const tree = new ClipperLib.PolyTree();
+    c.Execute(ClipperLib.ClipType.ctDifference, tree, ClipperLib.PolyFillType.pftNonZero, ClipperLib.PolyFillType.pftNonZero);
+    return fromTree(tree);
+}
+
+/**
+ * offsetRegions, then every point and every straight piece of the result moved out to at least |delta| from the
+ * source loops: the straight pieces across round corners are replaced by pairs tangent to the true arc, so a tool
+ * centre running along the result never comes nearer than |delta| (the corners stray up to `tolerance` outwards).
+ */
+export function safeOffset(regions: Region2[], delta: number, tolerance: number): Region2[] {
+    // Tangent corners stand out by about the sag over the cosine of the half step: a little under the tolerance keeps them within it.
+    const out = offsetRegions(regions, delta, tolerance * 0.9);
+    const want = Math.abs(delta);
+    const edges: { a: P2; b: P2; lo: P2; hi: P2 }[] = [];
+    for (const r of regions) {
+        for (const loop of r.outer.length < 3 ? [] : regionLoops(r)) {
+            loop.forEach((a, i) => {
+                const b = loop[(i + 1) % loop.length];
+                edges.push({ a, b, lo: [Math.min(a[0], b[0]), Math.min(a[1], b[1])], hi: [Math.max(a[0], b[0]), Math.max(a[1], b[1])] });
+            });
+        }
+    }
+    const nearest = (a: P2, b: P2): { d: number; q: P2 } => {
+        const lo = [Math.min(a[0], b[0]) - want, Math.min(a[1], b[1]) - want];
+        const hi = [Math.max(a[0], b[0]) + want, Math.max(a[1], b[1]) + want];
+        let best = { d: Infinity, q: a };
+        for (const e of edges) {
+            if (e.hi[0] < lo[0] || e.lo[0] > hi[0] || e.hi[1] < lo[1] || e.lo[1] > hi[1]) {
+                continue;
+            }
+            const n = segmentToSegment(a, b, e.a, e.b);
+            if (n.d < best.d) {
+                best = n;
+            }
+        }
+        return best;
+    };
+    const pushOut = (p: P2, q: P2, d: number): P2 => d > 1e-12 ? [q[0] + (p[0] - q[0]) * want / d, q[1] + (p[1] - q[1]) * want / d] : p;
+    const fix = (loop: P2[]): P2[] => {
+        const pts = loop.map((p) => {
+            const n = nearest(p, p);
+            return n.d < want ? pushOut(p, n.q, n.d) : p;
+        });
+        const result: P2[] = [];
+        const split = (a: P2, b: P2, depth: number) => {
+            const n = nearest(a, b);
+            if (n.d >= want - 1e-9 || depth > 12) {
+                return;
+            }
+            const q = n.q;
+            const [da, db] = [Math.hypot(a[0] - q[0], a[1] - q[1]), Math.hypot(b[0] - q[0], b[1] - q[1])];
+            let m: P2;
+            const ua: P2 = [(a[0] - q[0]) / da, (a[1] - q[1]) / da];
+            const ub: P2 = [(b[0] - q[0]) / db, (b[1] - q[1]) / db];
+            const bis = Math.hypot(ua[0] + ub[0], ua[1] + ub[1]);
+            const cosHalf = bis / 2;
+            if (Math.abs(da - want) < 1e-4 && Math.abs(db - want) < 1e-4 && cosHalf > 0.5) {
+                // Where the tangents at both ends meet; on the arc between them when that would stand out too far.
+                const k = (want / cosHalf - want > tolerance ? want : want / cosHalf) / bis;
+                m = [q[0] + (ua[0] + ub[0]) * k, q[1] + (ua[1] + ub[1]) * k];
+            } else {
+                const mid: P2 = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+                const nm = nearest(mid, mid);
+                m = pushOut(mid, nm.q, nm.d);
+            }
+            split(a, m, depth + 1);
+            result.push(m);
+            split(m, b, depth + 1);
+        };
+        pts.forEach((p, i) => {
+            result.push(p);
+            split(p, pts[(i + 1) % pts.length], 0);
+        });
+        return result;
+    };
+    return out.map((r) => ({ outer: fix(r.outer), holes: r.holes.map(fix) }));
+}
+
+/** The middle of a loop's box, for messages. */
+export function loopMiddle(loop: P2[]): P2 {
+    const xs = loop.map((p) => p[0]);
+    const ys = loop.map((p) => p[1]);
+    return [(Math.min(...xs) + Math.max(...xs)) / 2, (Math.min(...ys) + Math.max(...ys)) / 2];
+}
+
+/** The loop started at the point on it nearest p (inserted when it falls between corners). */
+export function startNearest(loop: P2[], p: P2): P2[] {
+    let best = { d: Infinity, i: 0, q: loop[0] };
+    loop.forEach((a, i) => {
+        const n = toSegment(p, a, loop[(i + 1) % loop.length]);
+        if (n.d < best.d - 1e-12) {
+            best = { d: n.d, i, q: n.q };
+        }
+    });
+    return startAt(loop, best.i, best.q);
+}
+
+/** The loop started at q, which lies on its piece from corner i to the next. */
+export function startAt(loop: P2[], i: number, q: P2): P2[] {
+    const n = loop.length;
+    const close = (a: P2) => Math.hypot(a[0] - q[0], a[1] - q[1]) < 1e-9;
+    if (close(loop[i])) {
+        return [...loop.slice(i), ...loop.slice(0, i)];
+    }
+    const next = (i + 1) % n;
+    if (close(loop[next])) {
+        return [...loop.slice(next), ...loop.slice(0, next)];
+    }
+    return [q, ...loop.slice(next), ...loop.slice(0, next)];
+}
