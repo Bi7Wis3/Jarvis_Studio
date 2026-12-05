@@ -4,8 +4,43 @@
     {
       "name": "jarvis-studio",
       "runtimeExecutable": "env",
-      "runtimeArgs": ["PORT=4720", "npm", "run", "dev"],
+      "runtimeArgs": [
+        "PORT=4720",
+        "npm",
+        "run",
+        "dev"
+      ],
       "port": 4719
+    },
+    {
+      "name": "jarvis-test",
+      "runtimeExecutable": "env",
+      "runtimeArgs": [
+        "PORT=4740",
+        "WEB_PORT=4739",
+        "JARVIS_SERVER=http://127.0.0.1:4740",
+        "JARVIS_PROJECTS_DIR=/tmp/claude-1000/-home-bitwise-Desktop-Source-Code-jarvis-studio/552a8c76-8de4-4cab-b991-f5d345139842/scratchpad/test-projects",
+        "npm",
+        "run",
+        "dev"
+      ],
+      "port": 4739
+    },
+    {
+      "name": "jarvis-integ",
+      "runtimeExecutable": "env",
+      "runtimeArgs": [
+        "PORT=4750",
+        "WEB_PORT=4749",
+        "JARVIS_SERVER=http://127.0.0.1:4750",
+        "JARVIS_PROJECTS_DIR=/tmp/claude-1000/-home-bitwise-Desktop-Source-Code-jarvis-studio/552a8c76-8de4-4cab-b991-f5d345139842/scratchpad/test-projects",
+        "npm",
+        "--prefix",
+        "/home/bitwise/Desktop/Source_Code/jarvis-studio/.claude/worktrees/integ-now",
+        "run",
+        "dev"
+      ],
+      "port": 4749
     }
   ]
 }
