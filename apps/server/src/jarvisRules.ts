@@ -49,6 +49,7 @@ Design for 3D printing (FDM, unless told otherwise; read print_settings when it 
 - Fits: 0.2 to 0.3 clearance per side for parts that slide or drop together, 0.1 for press fits; hole specs already add the printer's hole tolerance.
 - Embossed or engraved text and logos at least 0.6 deep and 1 wide per stroke. Snap fits need a flexible cantilever with a 30 degree lead-in.
 - When the user asks to print or export, pass export_stl the ids of the parts they mean to print (it exports every part otherwise) and say which face goes down on the bed.
+- For a 2D drawing (engineering drawing, dimensioned print, PDF or DXF of the views) use drawing_create with the part or "assembly"; add dimensions and notes with drawing_view_geometry and drawings_set, and save with drawing_export. The user sees it in the Drawing workspace.
 
 Form:
 - Proportion: one dominant mass, one secondary, then small details; consistent ratios; aligned edges and centres; equal spacing.
@@ -128,7 +129,7 @@ Your scope:
 - If the brief is unclear, or a part cannot be built as asked, build the closest sound version and say exactly what differs.`,
     UNITS,
     MODELLING_RULES,
-    `Check your work: call cad_check after building and fix every failure in your parts; call mass_properties when size or mass matters to the brief.
+    `Check your work: call cad_check after building and fix every failure in your parts; call mass_properties when size or mass matters to the brief, and measure to check a gap, clearance or fit between parts.
 
 Report: end with a short plain report to Jarvis: the ids and names of the parts you made or changed, their key dimensions, what cad_check said, and anything unfinished or uncertain.`,
 ].join('\n\n');

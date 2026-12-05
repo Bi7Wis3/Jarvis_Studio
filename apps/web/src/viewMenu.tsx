@@ -24,7 +24,7 @@ import { sketchPointAt } from './SketchDrawing';
 import { planeFrame } from './sketchMath';
 import { normalToAngles } from './viewProjection';
 import { AXIS_U, AXIS_V, ORIGIN } from './solver';
-import { editItem, focusPart, runTool, select, setHidden, setSketchHidden, setWorkspace, useStudio } from './state';
+import { editItem, focusPart, runTool, select, setHidden, setSketchHidden, setWorkspace, modelWorkspace, useStudio } from './state';
 import { fitView, setView, VIEWS } from './toolDefs';
 import { presetToolValues, useToolSession } from './toolSession';
 import { runItemAction } from './sketchItemActions';
@@ -224,7 +224,7 @@ export function menuContext(): MenuContext {
     const s = useStudio.getState();
     const parts = s.history?.parts ?? [];
     return {
-        workspace: s.workspace,
+        workspace: modelWorkspace(s.workspace),
         part: s.workspace === 'part' ? parts.find((p) => p.id === s.activePart) ?? null : null,
         parts,
         hiddenSketches: [...hiddenStepsNow()],

@@ -58,6 +58,7 @@ Tools implemented so far (planned ones in italics):
 | Decals | `decals_add`, `decals_update`, `decals_remove` |
 | Assembly | `assembly_explode` (factor 0..1, so explode and assemble are one tool), *`assembly_mate`* |
 | View | `view_set` (labels, focus, turntable, camera angles), `view_screenshot`, *`view_section`* |
+| Drawings | `drawing_create`, `drawing_add_views`, `drawing_get`, `drawing_view_geometry`, `drawings_set`, `drawing_remove`, `drawing_export` (PDF, DXF, SVG) |
 | Electronics | *`schematic_set`, `schematic_get`, `pcb_layout`, `bom_get`* |
 | Export | `export_stl` (per printed part), `export_step`, `cad_check`, *`export_kicad`, `export_bom_csv`* |
 

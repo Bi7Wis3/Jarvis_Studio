@@ -28,7 +28,11 @@
     "./imported": "./src/imported.ts",
     "./mates": "./src/mates/index.ts",
     "./helix": "./src/helix.ts",
-    "./curveRefs": "./src/curveRefs.ts"
+    "./curveRefs": "./src/curveRefs.ts",
+    "./drawing": "./src/drawing.ts",
+    "./drawingCompose": "./src/drawingCompose.ts",
+    "./drawingText": "./src/drawingText.ts",
+    "./drawingSvg": "./src/drawingSvg.ts"
   },
   "dependencies": {
     "three": "^0.187.0"

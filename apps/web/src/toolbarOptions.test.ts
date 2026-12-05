@@ -25,7 +25,7 @@ describe('Customize toolbars', () => {
         const ticks = [...sketch.matchAll(/<input type="checkbox"( checked="")?\/>/g)].map((m) => !!m[1]);
         expect(ticks).toEqual([true, true, true, true, false, true, true, true]);
         expect(text(renderToStaticMarkup(createElement(ToolbarOptions, { mode: 'part' }))))
-            .toContain(' Sketch Features Reference geometry Pattern Material View Inspect History ');
+            .toContain(' Sketch Features Reference geometry Pattern Material View Inspect Export History ');
         expect(text(renderToStaticMarkup(createElement(ToolbarOptions, { mode: 'assembly' }))))
             .toContain(' Insert Mates Transform Pattern Material View Inspect Export History ');
     });

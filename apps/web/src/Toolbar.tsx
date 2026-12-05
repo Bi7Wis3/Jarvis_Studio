@@ -5,7 +5,7 @@ import type { Feature } from '@jarvis/core';
 import { Icon } from './icons';
 import { ContextMenu, showError } from './menus';
 import { familyOf, type ToolFamily } from './toolFamilies';
-import { clearEditing, clearPicked, runTool, select, setRollback, setWorkspace, useStudio } from './state';
+import { clearEditing, clearPicked, runTool, select, setRollback, setWorkspace, modelWorkspace, useStudio } from './state';
 import {
     closeSketch, deleteSelected, enterKey, fitSketch, redoSketch, setTool, toggleConstructionSelected, sketchEscape, startSketch, toggleLineArc, typeKey,
     undoSketch,
@@ -219,19 +219,20 @@ const SKETCH_KEYS: Record<string, SketchTool> = {
     l: 'line', r: 'rect', c: 'circle', a: 'arc', s: 'slot', p: 'polygon', d: 'dimension', v: 'select', t: 'trim', o: 'offset', m: 'mirror',
 };
 
-function WorkspaceSwitch() {
+/** Part, Assembly and Drawing tabs at the toolbar's left end. */
+export function WorkspaceSwitch() {
     const workspace = useStudio((s) => s.workspace);
     const sketching = useSketcher((s) => s.active);
     return (
         <div className="tb-switch" role="tablist" aria-label="Workspace">
-            {(['part', 'assembly'] as const).map((ws) => (
+            {(['part', 'assembly', 'drawing'] as const).map((ws) => (
                 <button
                     key={ws}
                     type="button"
                     role="tab"
                     aria-selected={workspace === ws}
                     className={workspace === ws ? 'on' : ''}
-                    title={ws === 'part' ? 'Part: sketch and edit one part\'s features' : 'Assembly: place, fasten, pattern and export parts'}
+                    title={ws === 'part' ? 'Part: sketch and edit one part\'s features' : ws === 'assembly' ? 'Assembly: place, fasten, pattern and export parts' : 'Drawing: 2D drawing sheets of the parts and the assembly'}
                     onClick={() => {
                         if (sketching) {
                             // Leaving mid-sketch would lose it: the sketch bar asks, and the switch waits for a yes.
@@ -241,7 +242,7 @@ function WorkspaceSwitch() {
                         setWorkspace(ws);
                     }}
                 >
-                    {ws === 'part' ? 'Part' : 'Assembly'}
+                    {ws === 'part' ? 'Part' : ws === 'assembly' ? 'Assembly' : 'Drawing'}
                 </button>
             ))}
         </div>
@@ -325,7 +326,7 @@ export function Toolbar() {
     useSketchMore((m) => !!m.dynamicMirror);
     const showOthers = useStudio((s) => s.partView === 'inContext');
     // The mode's toolbars as the user arranged them (toolbarLayout.ts); hidden and emptied ones are not drawn.
-    const mode = sketchActive ? 'sketch' : workspace;
+    const mode = sketchActive ? 'sketch' : modelWorkspace(workspace);
     const arrangement = useToolbarArrangement((s) => s.arrangement);
     const toolbars = useMemo(() => arrangeToolbars(mode, modeGroups(mode), arrangement), [mode, arrangement]);
     const groups = useMemo(() => toolbars.filter((t) => !t.hidden && t.tools.length > 0), [toolbars]);
@@ -370,7 +371,7 @@ export function Toolbar() {
     });
     // Feature forms open in the property manager in the left panel, the rest in a popup under their button.
     const slot = usePropertyManager((s) => s.slot);
-    const inPanel = !!popup && usesPanel(popup.tool, workspace, sketchActive);
+    const inPanel = !!popup && usesPanel(popup.tool, modelWorkspace(workspace), sketchActive);
     const bar = useRef<HTMLDivElement | null>(null);
     // The sketch bar sits under the toolbar, which grows with large icons or text under them.
     const [barBottom, setBarBottom] = useState(BAND_BOTTOM);

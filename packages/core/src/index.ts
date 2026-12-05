@@ -1,5 +1,6 @@
 // Shared project model and wire protocol. Units are millimetres, Y is up.
 
+import type { Drawing } from './drawing';
 import type { CadActivity } from './cadActivity';
 import type { ImportedMates, ImportStep } from './imported';
 import type { AssemblyMates } from './mates/types';
@@ -977,6 +978,10 @@ export type Repeat =
     | { kind: 'linear'; count: number; step: Vec3 };
 
 export interface Material {
+    /** What it is made of, e.g. "PETG" (mass properties and the BOM use it). */
+    name?: string;
+    /** g/cm³, for mass properties. */
+    density?: number;
     color: string;
     metalness: number;
     roughness: number;
@@ -1096,6 +1101,8 @@ export interface Project {
     assembly?: AssemblyMates;
     /** Folders of the assembly tree, nested ones too (componentFolders.ts). They group components only. */
     componentFolders?: FeatureFolder[];
+    /** 2D drawings of the parts and the assembly (@jarvis/core/drawing). */
+    drawings?: Drawing[];
 }
 
 /** Real geometry from the CAD kernel: mesh key per part (null while building) and build errors. */

@@ -401,7 +401,13 @@ Reference geometry
 - [ ] Mates, advanced: profile center, symmetric, width, path, linear/linear coupler, limit (distance, angle).
 - [ ] Mates, mechanical: cam, slot, hinge, gear, rack pinion, screw, universal joint.
 - [ ] Component patterns (linear, circular, curve driven, sketch driven, pattern driven, chain).
-- [ ] Material library with densities; appearances per face.
+- [~] Material library with densities: the Material form has a material name and density (presets for PLA, PETG,
+  TPU, aluminium, stainless steel, brass, acrylic), used by Mass properties. Not there: appearances per face.
+- [x] Export 3MF: every shown part (or the open one) as a named, coloured object, each copy of a repeated part placed
+  as in the assembly, or each part once in its own coordinates (Jarvis tool `export_3mf`).
+- [x] Export DXF (R12, mm): a sketch's profiles in its own coordinates, or a picked flat face laid flat in the part's
+  axes (outline and holes); lines, arcs and circles exact, other curves as polylines (Jarvis tool `export_dxf`). Not
+  there: DXF/DWG import into a sketch, layers, several faces or sheet metal flat patterns.
 - [x] Export history for FreeCAD: a macro that rebuilds each part as a PartDesign Body with its steps and names
   (sketches with relations and dimensions, Pad, Pocket, Revolution, Groove, lofts, pipes, helices, Fillet, Chamfer,
   Thickness, Draft, Hole, Mirrored, patterns, datums, threads as bore and helix ridge); steps FreeCAD cannot express
@@ -485,17 +491,64 @@ Reference geometry
 
 ## Evaluate
 
-- [ ] Measure: picked entities, arc/circle measurement mode (centre to centre, minimum, maximum), show XYZ deltas,
-  point to point, projected on a plane, units/precision, history.
-  There: faces and edges of one part, and in the assembly of any components as placed (Inspect on the assembly
-  toolbar). Missing: vertices and points, the clicked copy of a repeated component.
-- [ ] Mass properties: density, mass, volume, surface area, centre of mass, principal axes and moments of inertia,
-  include hidden bodies, coordinate system, override.
-- [ ] Section view: planar (up to three planes) or zonal, offset, rotation, cap, reverse direction.
-- [ ] Interference detection: components to check, options (coincidence, subassemblies, multibody, surface
-  bodies), results with volume and ignore.
-- [ ] Draft analysis (direction of pull, reference angle, face classification, steep faces), thickness analysis
-  (target thickness, report of critical features), curvature display (combs, zebra stripes).
+- [x] Measure: faces, edges, vertices (a click near an edge end) and points (Point to point mode), of one part or
+  of any components and copies of repeated components as placed; arc/circle measurement as centre to centre,
+  minimum, maximum or custom per item; dX, dY, dZ on or off; projected on the Top, Front or Right plane or a picked
+  flat face (projected and normal distance, projected area); units (mm, cm, m, in) and decimals; measurement history
+  with copy; the Jarvis tool `measure` measures exactly on the B-rep. Not there: XYZ relative to a coordinate system
+  (the app has no coordinate system feature yet), projected on the screen, sensors.
+- [~] Mass properties: density (one for all, or each part's own from its material), mass, volume, surface area,
+  centre of mass, principal axes and moments of inertia, total over components and copies with each part's density.
+  Not there: include hidden bodies, coordinate system, override mass properties, centre of mass feature.
+- [~] Section view: planar, up to three planes (Front, Top, Right or a picked flat face each), offset, X and Y
+  rotation, reverse direction, section cap with its own colour or the part's; cuts edges and analysis colours too,
+  in the part and the assembly. Not there: zonal sections, plane about an axis, dragging the plane in the view,
+  graphics-only switch (it is always graphics only), per-section colour.
+- [~] Interference detection (assembly): all shown components or only the selected one, Calculate (exact, on the
+  solids as placed, every copy of a repeated component), results with volume, the overlap drawn in red, Ignore /
+  Un-ignore, Ignore all smaller than, show ignored; options treat coincidence as interference, include multibody
+  part interferences, include hidden components; the Jarvis tool `interference_check`. Not there: subassemblies (the
+  app has none), surface bodies, how non-interfering components are shown, make interfering parts transparent, save
+  results, fasteners folder.
+- [~] Draft analysis (direction of pull normal to Top, Front, Right or a picked flat face, reverse, draft angle,
+  face classification: positive, negative, requires draft, straddle, steep positive and negative, with face counts;
+  off: a gradual contour). Thickness analysis (target thickness, thin or thick regions in four ranges with area per
+  range). Curvature colours and zebra stripes (count, horizontal or vertical). Not there: picking an edge or axis as
+  the pull direction, the adjustment triad, custom class colours, critical features list for thickness (the kernel
+  does not map thickness to features), curvature combs on faces, Jarvis tools for these analyses.
+
+## Drawings
+
+Reference: `docs/SOLIDWORKS_REFERENCE.md` Part F. A Drawing workspace (Part / Assembly / Drawing switch): the sheet
+in place of the 3D view, the drawing tree and the tool forms in the left panel, ghosts of new views and annotations
+following the pointer.
+
+- [~] Sheets: size (A0 to A4, ANSI A to E, custom), portrait, scale, first or third angle, next view and datum
+  labels, sheet format (border, zones, title block with the projection symbol) on or off, title block fields, drawing
+  options (decimals, text height, arrows, trailing zeros, parentheses, auto center marks), several sheets with tabs.
+  Not there: sheet format files, zone distribution options, custom property links.
+- [~] Standard 3 view and Model view: a part or the whole assembly; front, back, top, bottom, left, right,
+  isometric, dimetric, trimetric; wireframe, hidden lines visible, hidden lines removed; tangent edges visible, with
+  font or removed; quality automatic, high (exact) or draft (mesh, for threads and springs); scale sheet or custom;
+  projected or true dimensions; label; lock. Not there: shaded styles, mirror views, configurations, exploded state,
+  annotations imported from the model.
+- [x] Projected view: eight directions (diagonals pictorial), parent's scale and style, aligned (can be broken).
+- [~] Section view: horizontal, vertical or auxiliary cutting line, flip, label, partial, slice, depth, hatch
+  (ANSI31, ANSI32, ANSI37, solid; scale, angle), emphasize outline. Not there: aligned and half sections, offsets,
+  custom cutting lines, hatch per component.
+- [~] Detail view: circle, five styles, full or no outline, label, scale. Not there: profile details, jagged outline,
+  pin position.
+- [~] Smart dimension: length, distance, angle, diameter, radius from picked edges, vertices and circles;
+  horizontal, vertical or aligned by placement; tolerance (none, basic, bilateral, symmetric, limit, min, max),
+  decimals, prefix, suffix, override, parentheses; dangling dimensions shown in their own colour. Not there: ordinate,
+  baseline, chain and chamfer dimensions, fits, dual units, Model Items.
+- [~] Annotations: note (border, leader, align, angle, bold, uppercase), center mark (extended, size, automatic on
+  new views), centerline (two edges), geometric tolerance (14 symbols, diameter zone, modifier, up to three datums),
+  datum feature, surface finish (symbol, roughness, method, lay, all around). Not there: balloons, BOM and hole
+  tables, weld symbols, revision tables, cosmetic threads, rich text and symbol library, layers.
+- [~] Save as PDF (all sheets), DXF (R12, a layer and line type per pen) and SVG; the Jarvis tools `drawing_create`,
+  `drawing_add_views`, `drawing_get`, `drawing_view_geometry`, `drawings_set`, `drawing_remove`, `drawing_export`.
+  Not there: DWG, images, weight computed for the title block.
 
 ## Settings, view and selection behaviour
 

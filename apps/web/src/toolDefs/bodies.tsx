@@ -189,14 +189,14 @@ export const transformTools: ToolDef[] = [
     },
 ];
 
-export const MATERIAL_PRESETS: { name: string; material: Required<Pick<Material, 'color' | 'metalness' | 'roughness'>> & { clearcoat: number; transmission: number } }[] = [
-    { name: 'PLA matte', material: { color: '#b8bcc4', metalness: 0, roughness: 0.7, clearcoat: 0, transmission: 0 } },
-    { name: 'PETG gloss', material: { color: '#3a7bd5', metalness: 0, roughness: 0.22, clearcoat: 0.6, transmission: 0 } },
-    { name: 'TPU rubber', material: { color: '#2b2e33', metalness: 0, roughness: 0.92, clearcoat: 0, transmission: 0 } },
-    { name: 'Aluminium anodised', material: { color: '#8d97a5', metalness: 0.85, roughness: 0.38, clearcoat: 0.2, transmission: 0 } },
-    { name: 'Stainless steel', material: { color: '#c4c8cd', metalness: 1, roughness: 0.26, clearcoat: 0, transmission: 0 } },
-    { name: 'Brass', material: { color: '#c9a24a', metalness: 1, roughness: 0.3, clearcoat: 0, transmission: 0 } },
-    { name: 'Clear acrylic', material: { color: '#e9f3ff', metalness: 0, roughness: 0.04, clearcoat: 0.8, transmission: 0.92 } },
+export const MATERIAL_PRESETS: { name: string; material: Required<Pick<Material, 'name' | 'density' | 'color' | 'metalness' | 'roughness'>> & { clearcoat: number; transmission: number } }[] = [
+    { name: 'PLA matte', material: { name: 'PLA', density: 1.24, color: '#b8bcc4', metalness: 0, roughness: 0.7, clearcoat: 0, transmission: 0 } },
+    { name: 'PETG gloss', material: { name: 'PETG', density: 1.27, color: '#3a7bd5', metalness: 0, roughness: 0.22, clearcoat: 0.6, transmission: 0 } },
+    { name: 'TPU rubber', material: { name: 'TPU', density: 1.21, color: '#2b2e33', metalness: 0, roughness: 0.92, clearcoat: 0, transmission: 0 } },
+    { name: 'Aluminium anodised', material: { name: 'Aluminium', density: 2.7, color: '#8d97a5', metalness: 0.85, roughness: 0.38, clearcoat: 0.2, transmission: 0 } },
+    { name: 'Stainless steel', material: { name: 'Stainless steel', density: 7.9, color: '#c4c8cd', metalness: 1, roughness: 0.26, clearcoat: 0, transmission: 0 } },
+    { name: 'Brass', material: { name: 'Brass', density: 8.5, color: '#c9a24a', metalness: 1, roughness: 0.3, clearcoat: 0, transmission: 0 } },
+    { name: 'Clear acrylic', material: { name: 'Acrylic', density: 1.18, color: '#e9f3ff', metalness: 0, roughness: 0.04, clearcoat: 0.8, transmission: 0.92 } },
 ];
 
 export const materialTool: ToolDef = {
@@ -207,6 +207,8 @@ export const materialTool: ToolDef = {
     needsPart: true,
     width: 300,
     fields: () => [
+        { key: 'name', label: 'Material', kind: 'text' },
+        { key: 'density', label: 'Density (g/cm³)', kind: 'number', min: 0.01, step: 0.01 },
         { key: 'color', label: 'Colour', kind: 'color' },
         { key: 'metalness', label: 'Metalness', kind: 'range', min: 0, max: 1, step: 0.01 },
         { key: 'roughness', label: 'Roughness', kind: 'range', min: 0, max: 1, step: 0.01 },
@@ -216,6 +218,8 @@ export const materialTool: ToolDef = {
     defaults: ({ part }) => {
         const m = part?.material ?? PLA_GREY;
         return {
+            name: m.name ?? '',
+            density: fmt(m.density ?? 1.24),
             color: m.color.length === 7 ? m.color : '#b8bcc4',
             metalness: fmt(m.metalness),
             roughness: fmt(m.roughness),
@@ -231,6 +235,7 @@ export const materialTool: ToolDef = {
                     type="button"
                     title={name}
                     onClick={() => api.set({
+                        name: material.name, density: fmt(material.density),
                         color: material.color, metalness: fmt(material.metalness), roughness: fmt(material.roughness),
                         clearcoat: fmt(material.clearcoat), transmission: fmt(material.transmission),
                     })}
@@ -247,6 +252,8 @@ export const materialTool: ToolDef = {
             updates: [{
                 id: part!.id,
                 material: {
+                    ...(String(v.name ?? '').trim() ? { name: String(v.name).trim() } : {}),
+                    density: num(v, 'density', 'Density'),
                     color: v.color,
                     metalness: num(v, 'metalness', 'Metalness'),
                     roughness: num(v, 'roughness', 'Roughness'),

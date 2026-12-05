@@ -6,8 +6,28 @@ export type P3 = [number, number, number];
 
 export interface PickedEntity {
     partId: string;
-    kind: 'face' | 'edge';
+    /**
+     * face / edge: by ordinal in the part's mesh. vertex (an edge end) and point (a spot on the surface, Measure's
+     * point to point): by `point` in the part's frame, with index -1. Vertices and points are picked only by Measure.
+     */
+    kind: 'face' | 'edge' | 'vertex' | 'point';
     index: number;
+    point?: P3;
+    /** Which copy of a repeated part was clicked (instanceTransforms order); none: the first. */
+    copy?: number;
+}
+
+/** Whether two picks are the same item (same part, copy, kind and ordinal, or point for vertices and points). */
+export function samePick(a: PickedEntity, b: PickedEntity): boolean {
+    if (a.partId !== b.partId || a.kind !== b.kind || a.index !== b.index || (a.copy ?? 0) !== (b.copy ?? 0)) {
+        return false;
+    }
+    return !a.point || !b.point || a.point.every((v, i) => Math.abs(v - b.point![i]) < 1e-6);
+}
+
+/** Face and edge picks only (what the model tools take; vertices and points are Measure's). */
+export function facesAndEdges<T extends { kind: string }>(picked: readonly T[]): (T & { kind: 'face' | 'edge' })[] {
+    return picked.filter((p): p is T & { kind: 'face' | 'edge' } => p.kind === 'face' || p.kind === 'edge');
 }
 
 /** Index triples of the triangles of one face, as a new array. */
@@ -161,16 +181,17 @@ export function formatMeasure(value: number): string {
 }
 
 /** "3 faces, 2 edges" for a multiple pick (singular forms for one). */
-export function countLabel(picked: readonly { kind: 'face' | 'edge' }[]): string {
-    const faces = picked.filter((p) => p.kind === 'face').length;
-    const edges = picked.length - faces;
-    const part = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
-    return [faces ? part(faces, 'face') : '', edges ? part(edges, 'edge') : ''].filter(Boolean).join(', ');
+export function countLabel(picked: readonly { kind: 'face' | 'edge' | 'vertex' | 'point' }[]): string {
+    const words = { face: ['face', 'faces'], edge: ['edge', 'edges'], vertex: ['vertex', 'vertices'], point: ['point', 'points'] } as const;
+    return (Object.keys(words) as (keyof typeof words)[]).map((kind) => {
+        const n = picked.filter((p) => p.kind === kind).length;
+        return n ? `${n} ${words[kind][n === 1 ? 0 : 1]}` : '';
+    }).filter(Boolean).join(', ');
 }
 
 /** Adds an entity to a pick list, or with `additive` toggles it; a plain pick replaces the list. */
 export function togglePick(picked: readonly PickedEntity[], entity: PickedEntity, additive: boolean): PickedEntity[] {
-    const same = (p: PickedEntity) => p.partId === entity.partId && p.kind === entity.kind && p.index === entity.index;
+    const same = (p: PickedEntity) => samePick(p, entity);
     if (!additive) {
         return [entity];
     }
@@ -182,7 +203,8 @@ export function togglePick(picked: readonly PickedEntity[], entity: PickedEntity
  * on one part and then one on another has both picked, ready to mate. `additive` (Shift or Ctrl) is togglePick's.
  */
 export function pickAcross(picked: readonly PickedEntity[], entity: PickedEntity, additive: boolean): PickedEntity[] {
-    return additive ? togglePick(picked, entity, true) : [...picked.filter((p) => p.partId !== entity.partId).slice(-1), entity];
+    const other = (p: PickedEntity) => p.partId !== entity.partId || (p.copy ?? 0) !== (entity.copy ?? 0);
+    return additive ? togglePick(picked, entity, true) : [...picked.filter(other).slice(-1), entity];
 }
 
 /** What the size of a screen pixel depends on, for perspective (fov in degrees) and orthographic cameras. */

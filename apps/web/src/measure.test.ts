@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
     analyseEdge, analyseFace, angleBetween, closestPointTriangle, closestSegmentSegment, fitCircle, isStraight, lineAngle,
-    measurePair, measureSections, minimumDistance, analysePick, placedMeshes, polyline, type MeasureMesh,
+    measurePair, measureSections, minimumDistance, analysePick, placedMeshes, polyline, projectDelta, projectedArea,
+    DEFAULT_MEASURE, type MeasureMesh,
 } from './measure';
 import type { P3 } from './picking';
 
@@ -242,5 +243,52 @@ describe('items of two components, as placed', () => {
         // The moved box keeps its sizes: its long edge is still 40.
         const edge = analysePick(mesh, { kind: 'edge', index: offsets[1].edge })!;
         close((edge as { edge: { length: number } }).edge.length, 40);
+    });
+});
+
+describe('vertices, points and the measuring options', () => {
+    const mesh = boxMesh();
+    const rows = (sections: { rows: [string, string][] }[], i: number) => Object.fromEntries(sections[i].rows);
+
+    it('gives a vertex its coordinates and two points their distance', () => {
+        const sections = measureSections(mesh, [{ kind: 'vertex', index: -1, point: [40, 10, 20] }, { kind: 'point', index: -1, point: [0, 0, 0] }]);
+        expect(sections.map((s) => s.title)).toEqual(['Vertex', 'Point', 'Between the two']);
+        expect(rows(sections, 0).X).toBe('40 mm');
+        expect(rows(sections, 2).Distance).toBe(String(Number(Math.hypot(40, 10, 20).toFixed(3))) + ' mm');
+    });
+
+    it('measures from a vertex to a face', () => {
+        const pair = measurePair(mesh, analysePick(mesh, { kind: 'vertex', index: -1, point: [40, 10, 20] })!, analysePick(mesh, { kind: 'face', index: 0 })!);
+        close(pair.separation!.distance, 40);
+    });
+
+    it('measures a circle from its centre, nearest or farthest point', () => {
+        const circle = analysePick(mesh, { kind: 'edge', index: 12 })!;
+        const top = analysePick(mesh, { kind: 'face', index: 3 })!;
+        const centre = measurePair(mesh, circle, top, undefined, ['centre', 'centre']);
+        expect(centre.distanceKind).toBe('centre');
+        close(centre.separation!.distance, 40);
+        // The circle is level, so every point of it is 40 above the top face.
+        close(measurePair(mesh, circle, top, undefined, ['minimum', 'minimum']).separation!.distance, 40, 1e-6);
+        const corner = analysePick(mesh, { kind: 'vertex', index: -1, point: [20, 50, 10] })!;
+        const far = measurePair(mesh, circle, corner, undefined, ['maximum', 'maximum']);
+        expect(far.distanceKind).toBe('maximum');
+        close(far.separation!.distance, 5, 1e-6);
+    });
+
+    it('projects distances and areas on a plane, and writes other units', () => {
+        const split = projectDelta([3, 4, 12], [0, 0, 1]);
+        close(split.projected, 5);
+        close(split.normal, 12);
+        // The x+ face (10 x 20) seen from the right is all there; from the top it has no area.
+        close(projectedArea(mesh, 1, [1, 0, 0]), 200);
+        close(projectedArea(mesh, 1, [0, 1, 0]), 0);
+        const inches = measureSections(mesh, [{ kind: 'face', index: 2 }, { kind: 'face', index: 3 }], undefined,
+            { ...DEFAULT_MEASURE, unit: 'in', decimals: 2, xyz: false, projection: { name: 'Top plane', normal: [0, 1, 0] } });
+        const between = rows(inches, 2);
+        expect(between['Minimum distance']).toBe('0.39 in');
+        expect(between['dX, dY, dZ']).toBeUndefined();
+        expect(between['Normal distance']).toBe('0.39 in');
+        expect(rows(inches, 0)['Projected area (Top plane)']).toBe('1.2 in²');
     });
 });

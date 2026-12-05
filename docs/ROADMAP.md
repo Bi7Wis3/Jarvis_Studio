@@ -24,7 +24,8 @@ Features tab
 - [x] Fillet, chamfer, linear/circular pattern, mirror, draft, shell, hole, thread, reference geometry (plane, axis, point)
 - [x] Per-feature choice of sketch regions, one sketch used by several extrudes and cuts; live previews in forms
 - [ ] Boundary boss/base and boundary cut
-- [ ] Hole wizard (standard sizes, counterbore/countersink, positions from sketch points)
+- [~] Hole wizard: types clearance, tap, heat-set, counterbore, countersink, nut trap and plain at standard sizes, from
+  a picked face. Missing: positions from sketch points, several positions, own counterbore/countersink sizes.
 - [ ] Rib, wrap, intersect
 - [ ] Curves (helix and spiral done as a step of their own; missing: projected, composite, through points, split line)
 
@@ -33,9 +34,9 @@ Sketch tab
 - [x] Trim, offset, mirror, sketch fillet/chamfer, extend, linear/circular sketch pattern, centre arc, centre rectangle
 - [x] Point, centreline, move/copy/rotate/scale entities, display/delete relations, quick snaps, repair sketch,
   fully define sketch
-- [ ] Spline, ellipse, text (need new curve types in the kernel)
-- [ ] Convert entities (project model edges)
-- [ ] Rapid sketch
+- [x] Spline, fit spline, ellipse, parabola, conic, equation curve, text
+- [x] Convert entities, intersection curve, silhouette, pierce
+- [x] Rapid sketch
 
 Tree
 - [x] Part root, material, planes, origin, features with their sketch nested, rollback bar, suppress, rename, reorder
@@ -45,53 +46,65 @@ Tree
 
 ## Phase 0: Foundations (needed by everything after, and by CAM)
 
-- [ ] **Persistent face/edge/vertex references.** Pick one specific face or edge by clicking; the reference survives
-  rebuilds (topological naming: name entities by the feature and sketch curve that created them, with a geometric
-  fallback). Replaces the direction-only `EdgeSelect` / `FaceSelect`, which stay as shortcuts.
-- [ ] **Selection in the viewport:** hover highlight and pick of faces, edges and vertices, with a selection filter.
+- [~] **Persistent face/edge/vertex references.** Done as pick points found again at each rebuild (nearest geometry,
+  with fallbacks), used by fillet, chamfer, shell, draft, reference geometry and mates. Missing: naming by feature and
+  sketch curve (topological naming).
+- [~] **Selection in the viewport:** faces and edges picked and hovered; vertices in pick boxes, mates and Measure.
+  Missing: a selection filter.
 - [ ] **Named parameters and equations** (`wall = 2`, `width = wall * 10`) usable in any numeric field.
-- [ ] **Sketch snapping that behaves:** snap grid matches the drawn grid, snap onto curves and intersections,
-  alignment with any sketch point, quadrants and arc midpoints. (In progress.)
+- [x] **Sketch snapping that behaves:** snap grid matches the drawn grid, snap onto curves and intersections,
+  alignment with any sketch point, quadrants and arc midpoints.
 
 ## Phase 1: Sketcher parity
 
-- [~] Lines, rectangles, circles, 3-point arcs, slots, polygons. Missing: centre-point arc, tangent arc,
-  ellipse, spline, conic, text, construction toggle in the UI.
-- [ ] Trim, extend, split, offset, sketch fillet and chamfer, mirror, linear/circular sketch pattern, move/rotate/scale.
-- [ ] Project / convert model edges into a sketch; intersection curves; sketch on a selected face.
-- [~] Constraints and dimensions (have the common set). Missing: concentric, collinear, pierce, curvature;
-  driven (reference) dimensions; automatic relations while drawing; over-constraint diagnosis.
+- [x] Lines, rectangles, circles, arcs (3-point, centre, tangent), slots, polygons, ellipse, spline, conic, text,
+  construction toggle.
+- [x] Trim, extend, split, offset, sketch fillet and chamfer, mirror, linear/circular sketch pattern, move/rotate/scale.
+- [x] Project / convert model edges into a sketch; intersection curves; sketch on a selected face.
+- [x] Constraints and dimensions: concentric, collinear, pierce, curvature, driven (reference) dimensions, automatic
+  relations while drawing, over-constraint diagnosis (SketchXpert).
 - [ ] DXF/SVG import into a sketch.
 
 ## Phase 2: Part modelling parity
 
 - [x] Extrude, revolve, loft, sweep, fillet, chamfer, shell, hole, thread, draft, mirror, patterns, split, combine.
-- [ ] Extrude options: to face / to next / up to body, two-sided, taper, thin feature; from a selected face.
-- [ ] Variable and face fillets, setback; chamfer by distance-distance and distance-angle on picked edges.
-- [ ] Rib/web, boss with draft, hole wizard on picked faces (positions from sketch points), cosmetic threads.
+- [~] Extrude options: blind, through all, up to next, second direction, taper, offset start, from a selected face.
+  Missing: up to face, vertex or body; thin feature.
+- [~] Variable fillets, chamfer by distance-distance and distance-angle on picked edges. Missing: face fillet, setback,
+  full round.
+- [~] Boss with draft, hole wizard on a picked face, cosmetic threads. Missing: rib/web, hole positions from sketch
+  points.
 - [ ] Direct editing: press/pull, offset face, move face, delete face, replace face; thicken; scale.
-- [ ] Multi-body parts, body booleans, mirror/pattern bodies and faces, pattern along a curve / sketch-driven.
+- [~] Multi-body parts, body booleans (combine), split, mirror bodies. Missing: pattern bodies and faces, pattern
+  along a curve / sketch-driven.
 - [ ] Surfaces: extrude/revolve/loft/sweep surface, boundary, fill/patch, offset, trim, knit, thicken.
 - [ ] Sheet metal: base flange, edge flange, bends, relief, unfold/flat pattern, DXF of the flat.
 - [ ] Configurations / design variants driven by parameters.
 
 ## Phase 3: Assemblies
 
-- [~] Components, explode, move/rotate.
-- [ ] Mates/joints: coincident, concentric, distance, angle, rigid, revolute, slider, cylindrical, ball, gear.
-- [ ] Degrees of freedom shown, drag to move within mates, motion study, interference and clearance check.
-- [ ] Edit part in assembly context, references between parts, sub-assemblies, BOM.
-- [x] Measure in the assembly (asked 2026-12-01): between faces and edges of any components, as they are placed.
-  Still to come there: points and vertices, and which copy of a repeated component was clicked.
+- [x] Components, instances, folders, explode, move/rotate.
+- [~] Mates: coincident, parallel, perpendicular, tangent, concentric, lock, distance, angle. Missing: joints (revolute,
+  slider, cylindrical, ball, gear).
+- [~] Degrees of freedom, drag to move within mates, interference detection. Missing: motion study, collision
+  detection while dragging, clearance verification.
+- [~] Edit part in assembly context, snaps to other parts' sketches, combine with another part. Missing: sub-assemblies,
+  BOM.
+- [x] Measure in the assembly (asked 2026-12-01): faces, edges, vertices and points of any components and copies,
+  as they are placed.
 - [x] Show and hide mates (asked 2026-12-01, decided 2026-12-03): hiding a mate is suppressing it. Suppress and
   Unsuppress on a mate, a selection of mates or a mate folder do it, with the eye icons other tree items hide with.
 
 ## Phase 4: Inspection and output
 
-- [ ] Measure (distance, angle, radius between any picked entities), mass properties, centre of mass.
-- [ ] Section view, draft and curvature analysis, wall-thickness analysis.
-- [x] STL and STEP export. Missing: STEP/IGES import, 3MF, DXF.
-- [ ] 2D drawings: standard/section/detail views, dimensions, GD&T, title block, PDF/DXF export.
+- [x] Measure (distance, angle, radius between any picked entities; Jarvis tool exact on the B-rep), mass properties,
+  centre of mass, densities per part material.
+- [x] Section view (up to three planes, caps), draft analysis, curvature colours and zebra stripes, wall-thickness
+  analysis. Missing: zonal sections, curvature combs.
+- [x] STL, STEP, 3MF and DXF export; STEP, IGES, STL and SLDPRT import. Missing: DXF/SVG import into a sketch.
+- [x] 2D drawings: standard/section/detail views, dimensions, GD&T, title block, PDF/DXF export (Drawing workspace,
+  see FEATURE_OPTIONS Drawings). Missing: shaded views, aligned/half/offset sections, ordinate and baseline
+  dimensions, balloons and BOM tables, DWG.
 - [ ] Rendering / appearances beyond materials.
 
 ## Phase 5: CAM

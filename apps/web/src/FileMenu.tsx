@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { stlExport } from './stlExport';
 import { DEFAULT_PRINT, type PrintSettings } from '@jarvis/core';
 import { InlineInput, tool, typingInField, useDismiss } from './menus';
-import { createProject, deleteProject, openProject, renameProject, saveProjectAs, useStudio } from './state';
+import { createProject, deleteProject, openProject, renameProject, saveProjectAs, modelWorkspace, useStudio } from './state';
 import { confirmDeletes, openOptions } from './options';
 import { OptionsButton } from './OptionsPage';
 import { openImport } from './importTool';
@@ -213,7 +213,7 @@ function MainMenu(props: {
     file?: string;
 }) {
     const { onView, onRename, onRun, onOptions, onImport, onFile, file } = props;
-    const stlWhat = useStudio((s) => stlExport(s).what);
+    const stlWhat = useStudio((s) => stlExport({ ...s, workspace: modelWorkspace(s.workspace) }).what);
     const item = (label: string, onClick: () => void, hint?: string, title?: string) => (
         <button type="button" role="menuitem" onClick={onClick} title={title}>
             <span>{label}</span>
@@ -233,7 +233,7 @@ function MainMenu(props: {
             <div className="ctx-sep" role="separator" />
             {item('Import…', onImport)}
             {item('Export STL', () => {
-                const { args, what } = stlExport(useStudio.getState());
+                const { args, what } = stlExport({ ...useStudio.getState(), workspace: modelWorkspace(useStudio.getState().workspace) });
                 onRun(`Exporting ${what} as STL`, 'export_stl', args);
             }, stlWhat, 'The part open, else the part selected, else every part shown')}
             {item('Export STEP', () => onRun('Exporting STEP', 'export_step'))}

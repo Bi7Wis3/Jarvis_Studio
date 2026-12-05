@@ -1,6 +1,7 @@
-// Measurements of picked faces and edges, from the tessellated kernel mesh (see picking.ts for the ordinals):
-// edge type (line, circle, arc), lengths, areas, minimum distances and angles. Plain arrays in, plain data out.
-// Values that depend on the tessellation (curved areas, sampled distances) are flagged `approx`.
+// Measurements of picked faces, edges, vertices and points, from the tessellated kernel mesh (see picking.ts for the
+// ordinals): edge type (line, circle, arc), lengths, areas, minimum, maximum and centre distances, angles, projections.
+// Plain arrays in, plain data out. Values that depend on the tessellation (curved areas, sampled distances) are
+// flagged `approx`.
 
 import { edgeSegments, faceArea, facePlane, faceTriangles, type P3 } from './picking';
 
@@ -14,9 +15,32 @@ export interface MeasureMesh {
 }
 
 export interface MeasurePick {
-    kind: 'face' | 'edge';
+    /** face / edge: by ordinal; vertex / point: by `point`. */
+    kind: 'face' | 'edge' | 'vertex' | 'point';
     index: number;
+    point?: P3;
 }
+
+/** How a circle or arc is measured from (SolidWorks' Arc/Circle Measurements). */
+export type ArcMode = 'centre' | 'minimum' | 'maximum';
+
+export type MeasureUnit = 'mm' | 'cm' | 'm' | 'in';
+
+/** Millimetres per unit. */
+export const UNIT_MM: Record<MeasureUnit, number> = { mm: 1, cm: 10, m: 1000, in: 25.4 };
+
+export interface MeasureOptions {
+    /** Of the first and of the second pick, when it is a circle or arc. */
+    arcs: [ArcMode, ArcMode];
+    /** dX, dY, dZ with distances (else the distance alone). */
+    xyz: boolean;
+    unit: MeasureUnit;
+    decimals: number;
+    /** A plane to project distances and areas on: what it is called and its unit normal. */
+    projection: { name: string; normal: P3 } | null;
+}
+
+export const DEFAULT_MEASURE: MeasureOptions = { arcs: ['centre', 'centre'], xyz: true, unit: 'mm', decimals: 3, projection: null };
 
 // ---- Several components as one mesh ----------------------------------------------------------------------------
 
@@ -516,7 +540,8 @@ function closestPrimitives(x: Primitive, y: Primitive): [P3, P3] {
             best = pair;
         }
     };
-    const sides = (prim: Primitive): [P3, P3][] => (prim.length === 2 ? [[prim[0], prim[1]]] : [[prim[0], prim[1]], [prim[1], prim[2]], [prim[2], prim[0]]]);
+    const sides = (prim: Primitive): [P3, P3][] => (prim.length === 1 ? [[prim[0], prim[0]]] : prim.length === 2 ? [[prim[0], prim[1]]]
+        : [[prim[0], prim[1]], [prim[1], prim[2]], [prim[2], prim[0]]]);
     // Crossings first: a side of one through the other triangle touches at distance 0.
     if (y.length === 3) {
         for (const [p, q] of sides(x)) {
@@ -545,6 +570,9 @@ function closestPrimitives(x: Primitive, y: Primitive): [P3, P3] {
 }
 
 function primitives(mesh: MeasureMesh, pick: MeasurePick): Primitive[] {
+    if (pick.point) {
+        return [[pick.point]];
+    }
     if (pick.kind === 'edge') {
         const segs = edgeSegments(mesh.edges, mesh.segEdge, pick.index);
         const out: Primitive[] = [];
@@ -625,10 +653,13 @@ export function minimumDistance(a: Primitive[], b: Primitive[], budget = PAIR_BU
 
 export type Analysed =
     | { pick: MeasurePick; kind: 'edge'; edge: EdgeInfo }
-    | { pick: MeasurePick; kind: 'face'; face: FaceInfo };
+    | { pick: MeasurePick; kind: 'face'; face: FaceInfo }
+    | { pick: MeasurePick; kind: 'point'; point: P3; vertex: boolean };
 
 export interface PairMeasure {
     separation: Separation | null;
+    /** What `separation` is: closest points, farthest points, or from the centres of the circles and arcs. */
+    distanceKind: 'minimum' | 'maximum' | 'centre';
     /** Both picks are circles or arcs: distance between their centres. */
     centres?: { distance: number; delta: P3 };
     /** Degrees, 0..90, with what it is between. */
@@ -638,6 +669,9 @@ export interface PairMeasure {
 }
 
 export function analysePick(mesh: MeasureMesh, pick: MeasurePick): Analysed | null {
+    if (pick.kind === 'vertex' || pick.kind === 'point') {
+        return pick.point ? { pick, kind: 'point', point: pick.point, vertex: pick.kind === 'vertex' } : null;
+    }
     if (pick.kind === 'edge') {
         const edge = analyseEdge(edgeSegments(mesh.edges, mesh.segEdge, pick.index));
         return edge ? { pick, kind: 'edge', edge } : null;
@@ -648,31 +682,104 @@ export function analysePick(mesh: MeasureMesh, pick: MeasurePick): Analysed | nu
 
 const PARALLEL_DEGREES = 0.05;
 
-/** Distances and angle between two analysed picks. */
-export function measurePair(mesh: MeasureMesh, a: Analysed, b: Analysed, budget = PAIR_BUDGET): PairMeasure {
-    const out: PairMeasure = { separation: minimumDistance(primitives(mesh, a.pick), primitives(mesh, b.pick), budget) };
-    const circle = (x: Analysed) => (x.kind === 'edge' && (x.edge.kind === 'circle' || x.edge.kind === 'arc') ? x.edge : null);
-    const ca = circle(a);
-    const cb = circle(b);
+const circleOf = (x: Analysed) => (x.kind === 'edge' && (x.edge.kind === 'circle' || x.edge.kind === 'arc') ? x.edge : null);
+
+/** Distinct corner points of primitives (for the farthest points of a set). */
+function cornerPoints(list: Primitive[]): P3[] {
+    const seen = new Map<string, P3>();
+    for (const prim of list) {
+        for (const p of prim) {
+            seen.set(p.map((v) => Math.round(v * 1e5)).join(','), p);
+        }
+    }
+    return [...seen.values()];
+}
+
+/**
+ * Distance between two sets where the first is measured to its farthest point (`far`): with both far, the two
+ * farthest points; with one, the point of the far set farthest from the other set's nearest point.
+ */
+function farDistance(a: Primitive[], b: Primitive[], farA: boolean, farB: boolean): Separation | null {
+    if (!a.length || !b.length) {
+        return null;
+    }
+    if (!farA) {
+        const flipped = farDistance(b, a, farB, false);
+        return flipped && { ...flipped, from: flipped.to, to: flipped.from, delta: scale(flipped.delta, -1) };
+    }
+    let best: { d: number; from: P3; to: P3 } | null = null;
+    const pa = cornerPoints(a);
+    if (farB) {
+        const pb = cornerPoints(b);
+        for (const p of pa) {
+            for (const q of pb) {
+                const d = dist(p, q);
+                if (!best || d > best.d) best = { d, from: p, to: q };
+            }
+        }
+    } else {
+        for (const p of pa) {
+            const near = minimumDistance([[p]], b);
+            if (near && (!best || near.distance > best.d)) best = { d: near.distance, from: p, to: near.to };
+        }
+    }
+    return best && { distance: best.d, from: best.from, to: best.to, delta: sub(best.to, best.from), approx: true };
+}
+
+/**
+ * Distances and angle between two analysed picks. A circle or arc is measured from its centre, its nearest or its
+ * farthest point as `arcs` says for it (other items always from their nearest point).
+ */
+export function measurePair(mesh: MeasureMesh, a: Analysed, b: Analysed, budget = PAIR_BUDGET,
+    arcs: [ArcMode, ArcMode] = ['minimum', 'minimum']): PairMeasure {
+    const [ca, cb] = [circleOf(a), circleOf(b)];
+    const modeA: ArcMode = ca ? arcs[0] : 'minimum';
+    const modeB: ArcMode = cb ? arcs[1] : 'minimum';
+    const set = (x: Analysed, circle: ReturnType<typeof circleOf>, mode: ArcMode): Primitive[] =>
+        (circle && mode === 'centre' ? [[circle.centre]] : primitives(mesh, x.pick));
+    const [pa, pb] = [set(a, ca, modeA), set(b, cb, modeB)];
+    const far = modeA === 'maximum' || modeB === 'maximum';
+    const separation = far ? farDistance(pa, pb, modeA === 'maximum', modeB === 'maximum') : minimumDistance(pa, pb, budget);
+    const distanceKind = far ? 'maximum' : modeA === 'centre' && ca || modeB === 'centre' && cb ? 'centre' : 'minimum';
+    const out: PairMeasure = { separation, distanceKind };
     if (ca && cb) {
         const delta = sub(cb.centre, ca.centre);
         out.centres = { distance: len(delta), delta };
     }
     const line = (x: Analysed) => (x.kind === 'edge' && x.edge.kind === 'line' ? x.edge.direction : null);
     const plane = (x: Analysed) => (x.kind === 'face' && x.face.planar ? x.face.normal : null);
-    const [la, lb, pa, pb] = [line(a), line(b), plane(a), plane(b)];
+    const [la, lb, pla, plb] = [line(a), line(b), plane(a), plane(b)];
     if (la && lb) {
         out.angle = { degrees: lineAngle(la, lb), between: 'lines' };
-    } else if (pa && pb) {
-        const degrees = lineAngle(pa, pb);
+    } else if (pla && plb) {
+        const degrees = lineAngle(pla, plb);
         out.angle = { degrees, between: 'planes' };
         if (degrees < PARALLEL_DEGREES && a.kind === 'face' && b.kind === 'face') {
-            out.planeDistance = Math.abs(dot(sub(b.face.centroid, a.face.centroid), pa));
+            out.planeDistance = Math.abs(dot(sub(b.face.centroid, a.face.centroid), pla));
         }
-    } else if ((la && pb) || (lb && pa)) {
-        out.angle = { degrees: 90 - lineAngle((la ?? lb)!, (pb ?? pa)!), between: 'line and plane' };
+    } else if ((la && plb) || (lb && pla)) {
+        out.angle = { degrees: 90 - lineAngle((la ?? lb)!, (plb ?? pla)!), between: 'line and plane' };
     }
     return out;
+}
+
+/** A distance along and across a plane's normal: the part lying in the plane and the part along the normal. */
+export function projectDelta(delta: P3, normal: P3): { projected: number; normal: number } {
+    const n = unit(normal);
+    const along = dot(delta, n);
+    return { projected: len(sub(delta, scale(n, along))), normal: Math.abs(along) };
+}
+
+/** Area of a face's shadow on a plane with this normal. */
+export function projectedArea(mesh: MeasureMesh, face: number, normal: P3): number {
+    const n = unit(normal);
+    const tris = faceTriangles(mesh.indices, mesh.triFace, face);
+    let area = 0;
+    for (let t = 0; t < tris.length; t += 3) {
+        const [p, q, r] = [0, 1, 2].map((k) => at(mesh.positions, tris[t + k] * 3));
+        area += Math.abs(dot(cross(sub(q, p), sub(r, p)), n)) / 2;
+    }
+    return area;
 }
 
 // ---- Readout ------------------------------------------------------------------------------------------------
@@ -683,9 +790,20 @@ export function num(n: number, decimals = 3): string {
     return String(Object.is(r, -0) ? 0 : r);
 }
 
-const mm = (n: number, approx = false) => `${approx ? '≈ ' : ''}${num(n)} mm`;
-const point = (p: P3) => `${num(p[0])}, ${num(p[1])}, ${num(p[2])}`;
-const direction = (p: P3) => `${num(p[0], 4)}, ${num(p[1], 4)}, ${num(p[2], 4)}`;
+/** Lengths, areas, points and directions written in the chosen unit and precision. */
+function formatter(options: MeasureOptions) {
+    const k = UNIT_MM[options.unit];
+    const d = options.decimals;
+    const length = (n: number) => num(n / k, d);
+    return {
+        mm: (n: number, approx = false) => `${approx ? '≈ ' : ''}${length(n)} ${options.unit}`,
+        area: (n: number, approx = false) => `${approx ? '≈ ' : ''}${num(n / (k * k), Math.max(0, d - 1))} ${options.unit}²`,
+        point: (p: P3) => `${length(p[0])}, ${length(p[1])}, ${length(p[2])}`,
+        delta: (p: P3) => `${length(p[0])}, ${length(p[1])}, ${length(p[2])} ${options.unit}`,
+        direction: (p: P3) => `${num(p[0], 4)}, ${num(p[1], 4)}, ${num(p[2], 4)}`,
+        angle: (n: number) => `${num(n, Math.min(d, 2))}°`,
+    };
+}
 
 export interface MeasureSection {
     title: string;
@@ -694,59 +812,87 @@ export interface MeasureSection {
 
 /** Display name of a pick, e.g. "Edge 3 · arc". */
 export function pickTitle(item: Analysed): string {
+    if (item.kind === 'point') {
+        return item.vertex ? 'Vertex' : 'Point';
+    }
     if (item.kind === 'edge') {
         return `Edge ${item.pick.index + 1} · ${item.edge.kind === 'curve' ? 'curve' : item.edge.kind}`;
     }
     return `Face ${item.pick.index + 1} · ${item.face.planar ? 'planar' : 'curved'}`;
 }
 
-function itemRows(item: Analysed): [string, string][] {
+function itemRows(mesh: MeasureMesh, item: Analysed, options: MeasureOptions): [string, string][] {
+    const f = formatter(options);
+    if (item.kind === 'point') {
+        return [['X', f.mm(item.point[0])], ['Y', f.mm(item.point[1])], ['Z', f.mm(item.point[2])]];
+    }
     if (item.kind === 'edge') {
         const e = item.edge;
         if (e.kind === 'line') {
-            return [['Length', mm(e.length)], ['Direction', direction(e.direction)], ['Start', point(e.start)], ['End', point(e.end)]];
+            return [['Length', f.mm(e.length)], ['Direction', f.direction(e.direction)], ['Start', f.point(e.start)], ['End', f.point(e.end)]];
         }
         if (e.kind === 'curve') {
-            return [['Length', mm(e.length, true)], ...(e.start && e.end ? [['Start', point(e.start)], ['End', point(e.end)]] as [string, string][] : [])];
+            return [['Length', f.mm(e.length, true)], ...(e.start && e.end ? [['Start', f.point(e.start)], ['End', f.point(e.end)]] as [string, string][] : [])];
         }
         return [
-            ['Length', mm(e.length)],
-            ['Radius', mm(e.radius)],
-            ['Diameter', mm(e.radius * 2)],
-            ['Centre', point(e.centre)],
-            ['Axis', direction(e.normal)],
-            ...(e.kind === 'arc' ? [['Arc angle', `${num(e.angle, 2)}°`]] as [string, string][] : []),
+            ['Length', f.mm(e.length)],
+            ['Radius', f.mm(e.radius)],
+            ['Diameter', f.mm(e.radius * 2)],
+            ['Centre', f.point(e.centre)],
+            ['Axis', f.direction(e.normal)],
+            ...(e.kind === 'arc' ? [['Arc angle', f.angle(e.angle)]] as [string, string][] : []),
         ];
     }
-    const f = item.face;
-    return [
-        ['Area', `${f.planar ? '' : '≈ '}${num(f.area, 2)} mm²`],
-        ['Perimeter', mm(f.perimeter, f.perimeterApprox)],
-        ...(f.normal ? [['Normal', direction(f.normal)]] as [string, string][] : []),
+    const face = item.face;
+    const rows: [string, string][] = [
+        ['Area', f.area(face.area, !face.planar)],
+        ['Perimeter', f.mm(face.perimeter, face.perimeterApprox)],
+        ...(face.normal ? [['Normal', f.direction(face.normal)]] as [string, string][] : []),
     ];
+    if (options.projection) {
+        rows.push([`Projected area (${options.projection.name})`, f.area(projectedArea(mesh, item.pick.index, options.projection.normal), !face.planar)]);
+    }
+    return rows;
 }
 
-/** Readout sections for the picks: each pick, then the pair (two picks) or totals (more). */
-export function measureSections(mesh: MeasureMesh, picks: MeasurePick[], budget = PAIR_BUDGET): MeasureSection[] {
+const DISTANCE_LABEL = { minimum: 'Minimum distance', maximum: 'Maximum distance', centre: 'Centre distance' } as const;
+
+/**
+ * Readout sections for the picks: each pick, then the pair (two picks) or totals (more). `options` defaults to
+ * millimetres, three decimals, dX dY dZ shown, circles measured from their nearest point.
+ */
+export function measureSections(mesh: MeasureMesh, picks: MeasurePick[], budget = PAIR_BUDGET,
+    options: MeasureOptions = { ...DEFAULT_MEASURE, arcs: ['minimum', 'minimum'] }): MeasureSection[] {
+    const f = formatter(options);
     const items = picks.map((p) => analysePick(mesh, p)).filter((x): x is Analysed => !!x);
-    const sections: MeasureSection[] = items.map((item) => ({ title: pickTitle(item), rows: itemRows(item) }));
+    const sections: MeasureSection[] = items.map((item) => ({ title: pickTitle(item), rows: itemRows(mesh, item, options) }));
     if (items.length === 2) {
-        const pair = measurePair(mesh, items[0], items[1], budget);
+        const pair = measurePair(mesh, items[0], items[1], budget, options.arcs);
         const rows: [string, string][] = [];
         const s = pair.separation;
         if (s) {
-            rows.push(['Minimum distance', mm(s.distance, s.approx)]);
-            rows.push(['dX, dY, dZ', `${num(s.delta[0])}, ${num(s.delta[1])}, ${num(s.delta[2])} mm`]);
+            const exactPoints = items.every((i) => i.kind === 'point');
+            rows.push([exactPoints ? 'Distance' : DISTANCE_LABEL[pair.distanceKind], f.mm(s.distance, s.approx)]);
+            if (options.xyz) {
+                rows.push(['dX, dY, dZ', f.delta(s.delta)]);
+            }
+            if (options.projection) {
+                const split = projectDelta(s.delta, options.projection.normal);
+                rows.push([`Projected on ${options.projection.name}`, f.mm(split.projected, s.approx)]);
+                rows.push(['Normal distance', f.mm(split.normal, s.approx)]);
+            }
         }
-        if (pair.centres) {
-            rows.push(['Centre to centre', mm(pair.centres.distance)]);
-            rows.push(['Centres dX, dY, dZ', `${num(pair.centres.delta[0])}, ${num(pair.centres.delta[1])}, ${num(pair.centres.delta[2])} mm`]);
+        if (pair.centres && pair.distanceKind !== 'centre') {
+            rows.push(['Centre to centre', f.mm(pair.centres.distance)]);
+            if (options.xyz) {
+                rows.push(['Centres dX, dY, dZ', f.delta(pair.centres.delta)]);
+            }
         }
         if (pair.planeDistance !== undefined) {
-            rows.push(['Parallel planes, apart', mm(pair.planeDistance)]);
+            rows.push(['Parallel planes, apart', f.mm(pair.planeDistance)]);
         }
         if (pair.angle) {
-            rows.push([`Angle between ${pair.angle.between}`, `${num(pair.angle.degrees, 2)}°`]);
+            rows.push([`Angle between ${pair.angle.between}`, f.angle(pair.angle.degrees)]);
         }
         sections.push({ title: 'Between the two', rows });
     } else if (items.length > 2) {
@@ -754,10 +900,14 @@ export function measureSections(mesh: MeasureMesh, picks: MeasurePick[], budget 
         const faces = items.filter((i) => i.kind === 'face') as Extract<Analysed, { kind: 'face' }>[];
         const rows: [string, string][] = [];
         if (edges.length) {
-            rows.push([`Total length (${edges.length} edges)`, mm(edges.reduce((t, e) => t + e.edge.length, 0), edges.some((e) => e.edge.kind === 'curve'))]);
+            rows.push([`Total length (${edges.length} edges)`, f.mm(edges.reduce((t, e) => t + e.edge.length, 0), edges.some((e) => e.edge.kind === 'curve'))]);
         }
         if (faces.length) {
-            rows.push([`Total area (${faces.length} faces)`, `${faces.some((f) => !f.face.planar) ? '≈ ' : ''}${num(faces.reduce((t, f) => t + f.face.area, 0), 2)} mm²`]);
+            rows.push([`Total area (${faces.length} faces)`, f.area(faces.reduce((t, x) => t + x.face.area, 0), faces.some((x) => !x.face.planar))]);
+            if (options.projection) {
+                const shadow = faces.reduce((t, x) => t + projectedArea(mesh, x.pick.index, options.projection!.normal), 0);
+                rows.push([`Projected area (${options.projection.name})`, f.area(shadow, faces.some((x) => !x.face.planar))]);
+            }
         }
         rows.push(['Distances', 'pick two items']);
         sections.push({ title: 'Totals', rows });

@@ -18,7 +18,7 @@ import { ErrorBoundary } from './ErrorBoundary';
 import { useKernelMesh } from './meshes';
 import { niceStep } from './numberText';
 import { partLook } from './partView';
-import { useStudio } from './state';
+import { modelWorkspace, useStudio } from './state';
 import { ViewBackground } from './viewBackground';
 import { viewCamera, ViewLights } from './viewLights';
 
@@ -160,7 +160,7 @@ function Model({ project, onBounds }: { project: Project | null; onBounds: (b: B
     // The parts the main view shows (the part workspace may show the edited part alone).
     const all = project?.parts ?? [];
     const active = all.some((p) => p.id === activePart) ? activePart : null;
-    const parts = all.filter((p) => partLook(p.id, { workspace, activePart: active, partView, focus: project?.view.focus ?? null }) !== 'hidden');
+    const parts = all.filter((p) => partLook(p.id, { workspace: modelWorkspace(workspace), activePart: active, partView, focus: project?.view.focus ?? null }) !== 'hidden');
     const offsets = useMemo(() => (project ? explodeOffsets(project) : {}), [project]);
     const explode = project?.view.explode ?? 0;
     useEffect(() => {

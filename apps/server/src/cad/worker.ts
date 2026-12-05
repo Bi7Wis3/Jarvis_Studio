@@ -1,5 +1,13 @@
 // worker_threads entry for the CAD kernel: loads OpenCascade once, then serves one job at a time.
 
+import type { Vec3 } from '@jarvis/core';
+import { faceOutline } from './faceOutline.js';
+import { projectDrawingView } from './drawingView.js';
+import type { ViewProjection } from '@jarvis/core/drawing';
+import type { ViewGeometry } from '@jarvis/core/drawingCompose';
+import type { DxfEntity } from '../export/dxf.js';
+import { findInterferences, type Interference, type InterferenceOptions } from './interference.js';
+import { measureExact, type MeasureExactResult, type MeasureRef } from './measureExact.js';
 import { parentPort } from 'node:worker_threads';
 import { exportSTEP, type Shape3D } from 'replicad';
 import { DEFAULT_PRINT, effectivePart, type Feature, type Part, type PrintSettings, type Project } from '@jarvis/core';
@@ -32,7 +40,18 @@ export type WorkerRequest =
     | { id: number; type: 'freecad'; project: Project; partIds: string[] }
     | { id: number; type: 'import'; job: ImportJob }
     /** The geometry of entities picked for mates (mateEntities.ts). */
-    | { id: number; type: 'entities'; part: PartSpec; print: PrintSettings; context?: CombineContext; picks: ModelMatePick[] };
+    | { id: number; type: 'entities'; part: PartSpec; print: PrintSettings; context?: CombineContext; picks: ModelMatePick[] }
+    /** Exact measurements of items on several parts (measureExact.ts); items name a part by index. */
+    | { id: number; type: 'measure'; parts: { part: PartSpec; context?: CombineContext }[]; print: PrintSettings;
+        items: { shape: number; matrix: number[] | null; ref: MeasureRef }[] }
+    /** Interference between placed component copies (interference.ts); components name a part by index. */
+    | { id: number; type: 'interference'; parts: { part: PartSpec; context?: CombineContext }[]; print: PrintSettings;
+        components: { shape: number; matrix: number[] | null }[]; options: InterferenceOptions }
+    /** A flat face's outline laid flat, for DXF (faceOutline.ts). */
+    | { id: number; type: 'faceOutline'; part: PartSpec; print: PrintSettings; context?: CombineContext; pick: { at: Vec3; normal?: Vec3 } }
+    /** A drawing view: placed solids projected with hidden-line removal (drawingView.ts); items name a part by index. */
+    | { id: number; type: 'drawingView'; parts: { part: PartSpec; context?: CombineContext }[]; print: PrintSettings;
+        items: { shape: number; matrix: number[] | null }[]; projection: Pick<ViewProjection, 'frame' | 'section' | 'quality'> };
 
 export type WorkerResponse =
     | { type: 'ready' }
@@ -47,6 +66,10 @@ export type WorkerResponse =
     | { id: number; ok: true; freecad: FreecadExport }
     | { id: number; ok: true; imported: ImportJobResult }
     | { id: number; ok: true; entities: MateEntityAnswer[] }
+    | { id: number; ok: true; measured: MeasureExactResult }
+    | { id: number; ok: true; interferences: Interference[] }
+    | { id: number; ok: true; outline: DxfEntity[] }
+    | { id: number; ok: true; drawing: ViewGeometry }
     | { id: number; ok: false; error: string; partial?: MeshData }
     /** Before the answer to a mesh job: a coarse mesh of the same solid to show meanwhile. */
     | { id: number; interim: MeshData };
@@ -197,6 +220,23 @@ async function handle(request: WorkerRequest): Promise<void> {
         } else if (request.type === 'entities') {
             const built = build(request.part, request.print, request.context);
             port!.postMessage({ id: request.id, ok: true, entities: mateEntities(built.shape, request.picks) } satisfies WorkerResponse);
+        } else if (request.type === 'measure') {
+            const shapes = request.parts.map(({ part, context }) => build(part, request.print, context).shape);
+            port!.postMessage({ id: request.id, ok: true, measured: measureExact(shapes, request.items) } satisfies WorkerResponse);
+        } else if (request.type === 'interference') {
+            const shapes = request.parts.map(({ part, context }) => build(part, request.print, context).shape);
+            const found = findInterferences(request.components.map((c) => ({ shape: shapes[c.shape], matrix: c.matrix })), request.options);
+            port!.postMessage({ id: request.id, ok: true, interferences: found } satisfies WorkerResponse);
+        } else if (request.type === 'faceOutline') {
+            const built = build(request.part, request.print, request.context);
+            if (!built.shape) {
+                throw new Error(built.error ?? 'the part has no solid body');
+            }
+            port!.postMessage({ id: request.id, ok: true, outline: faceOutline(built.shape, request.pick).entities } satisfies WorkerResponse);
+        } else if (request.type === 'drawingView') {
+            const shapes = request.parts.map(({ part, context }) => build(part, request.print, context).shape);
+            const items = request.items.flatMap((i) => (shapes[i.shape] ? [{ shape: shapes[i.shape]!, matrix: i.matrix }] : []));
+            port!.postMessage({ id: request.id, ok: true, drawing: projectDrawingView(items, request.projection) } satisfies WorkerResponse);
         } else if (request.type === 'import') {
             port!.postMessage({ id: request.id, ok: true, imported: await runImport(request.job) } satisfies WorkerResponse);
         } else {
