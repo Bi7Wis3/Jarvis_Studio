@@ -11,8 +11,8 @@ import { BufferAttribute, BufferGeometry } from 'three';
 import type { Feature, Part, ViewState } from '@jarvis/core';
 import { bodyKey, type BodyInfo } from '@jarvis/core/visibility';
 import { featureName } from './historyText';
-import type { KernelMesh } from './meshes';
-import { useStudio } from './state';
+import { meshByKey, type KernelMesh } from './meshes';
+import { setBodyView, useStudio } from './state';
 
 /** The part whose design (steps and bodies) this part shows: an instance shows its source's. */
 export const designId = (part: Pick<Part, 'id' | 'instanceOf'>): string => part.instanceOf ?? part.id;
@@ -231,3 +231,17 @@ const MARK_LIGHT = '#f0f0f0';
 /** Opacity of a see-through body (SolidWorks makes a transparent body about three quarters clear). */
 export const SEE_THROUGH = 0.28;
 const noRaycast = () => null;
+
+/**
+ * Change transparency of a whole part (SolidWorks: Change Transparency on a component): all its bodies see-through,
+ * or all opaque again when they already are. The pointer passes through a see-through part, so it is made opaque
+ * again from the components list.
+ */
+export async function changePartTransparency(partId: string): Promise<void> {
+    const state = useStudio.getState();
+    const key = state.meshes.keys[partId];
+    const bodies = (key ? await meshByKey(key) : null)?.bodies ?? [];
+    const seeThrough = new Set(state.history?.view.seeThroughBodies ?? []);
+    const all = bodies.length > 0 && bodies.every((b) => seeThrough.has(bodyKey(partId, b.key)));
+    bodies.forEach((b) => setBodyView(partId, b.key, { seeThrough: !all }));
+}

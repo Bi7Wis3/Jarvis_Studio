@@ -1,3 +1,4 @@
+import { CamOverlay } from './cam/CamOverlay';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { create } from 'zustand';
 import { Canvas, events as pointerEvents, useFrame, useThree, type ThreeEvent } from '@react-three/fiber';
@@ -1246,6 +1247,7 @@ export function Scene({ project }: { project: Project }) {
             <InterferenceRegions />
             <Manipulators offsets={offsets} />
             <ComponentDrag />
+            <CamOverlay project={project} />
 
             {display.groundShadow && (
                 <ContactShadows position={[0, -0.5, 0]} scale={900} far={400} blur={2.4} opacity={display.groundShadowOpacity} resolution={1024} frames={plain ? 0 : Infinity} />

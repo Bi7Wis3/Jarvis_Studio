@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import { reloadLibraries, setCamMode, useCam } from './cam/camState';
 import { partsAtTimeline } from '@jarvis/core';
 import type { ActivityEntry, AgentStatus, ClientMessage, ImageAttachment, MeshStatus, Project, ProjectEntry, ServerMessage, ViewAction } from '@jarvis/core';
 import { enqueue, onSpeech, silence, unlockAudio } from './audio';
@@ -226,6 +227,12 @@ function handle(message: ServerMessage): void {
             link.click();
             break;
         }
+        case 'cam':
+            // Jarvis changed the tool library.
+            if (useCam.getState().libraryOpen) {
+                void reloadLibraries();
+            }
+            break;
         case 'error':
             useStudio.setState({ error: message.message });
             window.setTimeout(() => useStudio.setState({ error: null }), 8000);
@@ -415,6 +422,7 @@ export function setWorkspace(
     partId?: string,
     partView?: 'isolated' | 'inContext',
 ): void {
+    setCamMode(false);
     useStudio.setState((s) => {
         const parts = s.history?.parts ?? [];
         const active = workspace === 'part'

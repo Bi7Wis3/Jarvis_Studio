@@ -1,5 +1,6 @@
 // Toolbar icons: 24-unit grid, drawn at 18 px with a 1.6 stroke in the current text colour.
 
+import { CAM_ICONS } from './camIcons';
 import type { ReactNode } from 'react';
 import { DRAW_VARIANT_ICONS } from './drawIcons';
 import { MODIFY_MORE_ICONS } from './modifyIcons';
@@ -656,6 +657,7 @@ const PATHS: Record<string, ReactNode> = {
     ...DRAW_COMMAND_ICONS,
     ...TOOLBAR_ICONS,
     ...DISPLAY_STYLE_ICONS,
+    ...CAM_ICONS,
     ...IMPORT_ICONS,
     ...MATE_ICONS,
     ...HELIX_ICONS,

@@ -71,7 +71,7 @@ describe('right-click menu on a face', () => {
         expect(items[0]).toEqual({ header: 'Planar face of Bracket' });
         expect(labels(items)).toEqual([
             '[Planar face of Bracket]', 'Sketch', 'Extrude', 'Cut', 'Normal to', '—', 'Plane', 'Point', '—',
-            'Fillet', 'Chamfer', 'Shell', 'Draft', 'Hole', '—', 'Measure', 'Material', '—', 'Zoom to fit',
+            'Fillet', 'Chamfer', 'Shell', 'Draft', 'Hole', '—', 'Measure', 'Material', 'Change transparency', '—', 'Zoom to fit',
         ]);
         expect(items.filter((i) => typeof i === 'object' && 'disabled' in i && i.disabled)).toEqual([]);
         entry(items, 'Sketch').onSelect();
@@ -269,7 +269,7 @@ describe('right-click menu on a part in the assembly', () => {
         expect(labels(items)).toEqual([
             '[Bracket]', 'Edit part', 'Edit in place', 'Sketch on this face', 'Insert instance', 'Pattern this part', '—',
             'Move', 'Rotate', 'Lay flat on this face', 'Mirror copy', 'Material', 'Add picture', '—',
-            'Rename', 'Duplicate as new part', 'Hide', 'Zoom to part', '—', 'Delete with all instances',
+            'Rename', 'Duplicate as new part', 'Hide', 'Change transparency', 'Zoom to part', '—', 'Delete with all instances',
         ]);
         entry(items, 'Sketch on this face').onSelect();
         entry(items, 'Move').onSelect();

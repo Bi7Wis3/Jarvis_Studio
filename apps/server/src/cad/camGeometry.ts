@@ -1,0 +1,792 @@
+// The geometry a CAM operation machines, read off the faces picked on a part: round holes along the tool axis
+// (drilling) and flat faces square to it with their boundary loops (2D contour and pocket), in the job's machining
+// coordinates (@jarvis/core/cam geometry.ts). Kernel only; CadKernel.camGeometry asks the worker for it.
+
+import { getOC, localGC, type Edge, type Face, type Shape3D } from 'replicad';
+import type { Vec3 } from '@jarvis/core';
+import type { Frame, HoleGeometry, OperationGeometry, OperationPicks, P2, PlanarRegion } from '@jarvis/core/cam';
+import { resolveEdges, resolveFaces } from './refs.js';
+
+export interface CamGeometryOptions {
+    /** Also every other hole along the tool of the same diameter as a picked one. */
+    sameDiameter: boolean;
+    /** Most a straight piece of a loop may stray from the true curve (mm). */
+    tolerance: number;
+    /**
+     * How a picked edge of a flat face counts: false (a contour) its loop alone, the face's outline without its
+     * openings or an opening's rim as a hole; true (a pocket) the area inside it, the whole face for its outline.
+     */
+    pocket?: boolean;
+    /**
+     * True for drilling: round walls and rims along the tool are holes. Otherwise (contour, pocket) an upright wall
+     * stands for the outline at its foot, and a round rim is an outline like any other edge.
+     */
+    drill?: boolean;
+    /** True for tracing: picked edges come back as runs of points (chains), nothing else is read. */
+    chains?: boolean;
+}
+
+type Pnt = { X(): number; Y(): number; Z(): number };
+const xyz = (p: Pnt): Vec3 => [p.X(), p.Y(), p.Z()];
+const sub = (a: Vec3, b: Vec3): Vec3 => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+const add = (a: Vec3, b: Vec3): Vec3 => [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
+const scale = (a: Vec3, k: number): Vec3 => [a[0] * k, a[1] * k, a[2] * k];
+const dot = (a: Vec3, b: Vec3): number => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+const cross = (a: Vec3, b: Vec3): Vec3 => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+const len = (a: Vec3): number => Math.hypot(a[0], a[1], a[2]);
+const unit = (a: Vec3): Vec3 => scale(a, 1 / (len(a) || 1));
+
+/** Axes within this angle count as parallel (rad). */
+const PARALLEL = 1e-6;
+/** Holes whose axes or diameters differ by less than this are the same (mm). */
+const SAME = 1e-6;
+/** Consecutive loop points closer than this are one. */
+const DUPLICATE = 1e-7;
+
+const parallel = (a: Vec3, b: Vec3): boolean => len(cross(unit(a), unit(b))) <= Math.sin(PARALLEL);
+
+/** A model point in machining coordinates. */
+const machine = (f: Frame, p: Vec3): Vec3 => {
+    const rel = sub(p, f.origin);
+    return [dot(rel, f.x), dot(rel, f.y), dot(rel, f.z)];
+};
+
+/** A point of a face and its outward normal there, at (u, v) given as fractions of its parameter range. */
+function pointAndNormal(face: Face, u: number, v: number): { point: Vec3; normal: Vec3 } {
+    const oc = getOC();
+    const [r, gc] = localGC();
+    try {
+        const { uMin, uMax, vMin, vMax } = face.UVBounds;
+        const point = r(new oc.gp_Pnt());
+        const normal = r(new oc.gp_Vec());
+        r(new oc.BRepGProp_Face(face.wrapped, false)).Normal(uMin + u * (uMax - uMin), vMin + v * (vMax - vMin), point, normal);
+        return { point: xyz(point), normal: unit(xyz(normal)) };
+    } finally {
+        gc();
+    }
+}
+
+/** The outward normal of a face a little way in from the point p on its boundary (towards the middle of its parameter range). */
+function normalInside(face: Face, p: Vec3): Vec3 {
+    const { uMin, uMax, vMin, vMax } = face.UVBounds;
+    const [u, v] = face.uvCoordinates(p);
+    const fu = uMax > uMin ? (u - uMin) / (uMax - uMin) : 0.5;
+    const fv = vMax > vMin ? (v - vMin) / (vMax - vMin) : 0.5;
+    return pointAndNormal(face, fu + (0.5 - fu) * 0.01, fv + (0.5 - fv) * 0.01).normal;
+}
+
+// ---- Holes --------------------------------------------------------------------------------------------------
+
+interface HoleFace {
+    face: Face;
+    /** The axis in machining XY. */
+    x: number;
+    y: number;
+    radius: number;
+    /** Machining Z of the wall's ends. */
+    bottom: number;
+    top: number;
+}
+
+interface Hole {
+    x: number;
+    y: number;
+    radius: number;
+    bottom: number;
+    top: number;
+    faces: HoleFace[];
+}
+
+/** A cylindrical face as a hole wall along the tool, or why it is not one. */
+function holeFace(face: Face, f: Frame): HoleFace | 'across' | 'boss' {
+    const oc = getOC();
+    const [r, gc] = localGC();
+    try {
+        const surface = r(new oc.BRepAdaptor_Surface(face.wrapped, true));
+        const cylinder = r(surface.Cylinder());
+        const axis = r(cylinder.Axis());
+        const location = xyz(r(axis.Location()));
+        const direction = unit(xyz(r(axis.Direction())));
+        if (!parallel(direction, f.z)) {
+            return 'across';
+        }
+        // A hole's wall faces its axis.
+        const { point, normal } = pointAndNormal(face, 0.5, 0.5);
+        const rel = sub(point, location);
+        const radial = sub(rel, scale(direction, dot(rel, direction)));
+        if (dot(normal, radial) >= 0) {
+            return 'boss';
+        }
+        const z0 = machine(f, add(location, scale(direction, surface.FirstVParameter())))[2];
+        const z1 = machine(f, add(location, scale(direction, surface.LastVParameter())))[2];
+        const [x, y] = machine(f, location);
+        return { face, x, y, radius: cylinder.Radius(), bottom: Math.min(z0, z1), top: Math.max(z0, z1) };
+    } finally {
+        gc();
+    }
+}
+
+/** Every hole of the body along the tool: coaxial walls of one diameter (split faces, segments one above another) are one hole. */
+function allHoles(faces: Face[], f: Frame): Hole[] {
+    const holes: Hole[] = [];
+    for (const face of faces) {
+        if (face.geomType !== 'CYLINDRE') {
+            continue;
+        }
+        const wall = holeFace(face, f);
+        if (typeof wall === 'string') {
+            continue;
+        }
+        const hole = holes.find((h) => Math.abs(h.x - wall.x) <= SAME && Math.abs(h.y - wall.y) <= SAME
+            && Math.abs(2 * h.radius - 2 * wall.radius) <= SAME);
+        if (hole) {
+            hole.faces.push(wall);
+            hole.bottom = Math.min(hole.bottom, wall.bottom);
+            hole.top = Math.max(hole.top, wall.top);
+        } else {
+            holes.push({ x: wall.x, y: wall.y, radius: wall.radius, bottom: wall.bottom, top: wall.top, faces: [wall] });
+        }
+    }
+    return holes;
+}
+
+/** An edge's point at a fraction of its length (replicad's pointAt). */
+function edgePoint(edge: Edge, t: number): Vec3 {
+    const v = edge.pointAt(t);
+    const out: Vec3 = [v.x, v.y, v.z];
+    v.delete();
+    return out;
+}
+
+/**
+ * Whether the hole is open at its bottom. Not by classifying a point below it against the solid: below a drill
+ * point or a counterbore's step that point lies in the hole's own void and would read as open. Instead the faces
+ * meeting the lowest wall along its lower edges are looked at, each a little way in from the edge: one whose
+ * outward normal points up the tool closes the hole (a flat floor, a counterbore's step, a drill point, a ball end);
+ * when none does (the part's underside, an exit chamfer, a cross hole, a slanted face) the hole runs out into air.
+ */
+function isThrough(hole: Hole, all: Face[], allEdges: Edge[][], f: Frame): boolean {
+    const oc = getOC();
+    const inHole = (face: Face): boolean => hole.faces.some((w) => w.face.isSame(face));
+    const lowest = hole.faces.filter((w) => w.bottom <= hole.bottom + SAME);
+    for (const wall of lowest) {
+        const middle = (wall.bottom + wall.top) / 2;
+        for (const edge of wall.face.edges) {
+            if (oc.BRep_Tool.IsClosed(edge.wrapped, wall.face.wrapped) || oc.BRep_Tool.Degenerated(edge.wrapped)) {
+                continue;
+            }
+            // The edge's lowest point; an edge along the axis (where a split wall's halves meet) is no end.
+            const samples = [0, 0.125, 0.25, 0.375, 0.5, 0.625, 0.75, 0.875, 1].map((t) => edgePoint(edge, t));
+            const zs = samples.map((p) => machine(f, p)[2]);
+            const low = Math.min(...zs);
+            if (low >= middle || (Math.max(...zs) - low > SAME && edge.geomType === 'LINE')) {
+                continue;
+            }
+            const at = samples[zs.indexOf(low)];
+            for (let k = 0; k < all.length; k++) {
+                const face = all[k];
+                if (inHole(face) || !allEdges[k].some((e) => e.isSame(edge))) {
+                    continue;
+                }
+                if (dot(normalInside(face, at), f.z) > 1e-6) {
+                    return false;
+                }
+            }
+        }
+    }
+    return true;
+}
+
+const holeOut = (hole: Hole, all: Face[], allEdges: Edge[][], f: Frame): HoleGeometry => ({
+    x: hole.x, y: hole.y, diameter: 2 * hole.radius, top: hole.top, bottom: hole.bottom, through: isThrough(hole, all, allEdges, f),
+});
+
+// ---- Flat faces ---------------------------------------------------------------------------------------------
+
+/** Distance from p to the segment a-b. */
+function offSegment(p: Vec3, a: Vec3, b: Vec3): number {
+    const ab = sub(b, a);
+    const l2 = dot(ab, ab);
+    const t = l2 > 0 ? Math.max(0, Math.min(1, dot(sub(p, a), ab) / l2)) : 0;
+    return len(sub(p, add(a, scale(ab, t))));
+}
+
+/** An edge as points from its start to its end (as its curve runs), straight pieces within `tolerance` of it. */
+function sampleEdge(edge: Edge, tolerance: number): Vec3[] {
+    const oc = getOC();
+    const [r, gc] = localGC();
+    try {
+        const a = r(new oc.BRepAdaptor_Curve(edge.wrapped));
+        const type = a.GetType() as unknown as string;
+        const [t0, t1] = [a.FirstParameter(), a.LastParameter()];
+        const at = (t: number): Vec3 => xyz(r(a.Value(t)));
+        if (type === 'GeomAbs_Line' || edge.geomType === 'LINE') {
+            return [at(t0), at(t1)];
+        }
+        if (type === 'GeomAbs_Circle' || edge.geomType === 'CIRCLE') {
+            // Even steps whose sagitta R (1 - cos(step / 2)) is within the tolerance.
+            const radius = r(a.Circle()).Radius();
+            const step = tolerance >= radius ? Math.PI / 2 : 2 * Math.acos(1 - tolerance / radius);
+            const n = Math.max(1, Math.ceil(Math.abs(t1 - t0) / step - 1e-9));
+            return Array.from({ length: n + 1 }, (_, i) => at(t0 + ((t1 - t0) * i) / n));
+        }
+        // Any other curve: halved where a point between two samples strays from their chord.
+        const out: Vec3[] = [at(t0)];
+        const split = (ta: number, pa: Vec3, tb: number, pb: Vec3, depth: number): void => {
+            const strays = depth < 30 && [0.25, 0.5, 0.75].some((k) => offSegment(at(ta + (tb - ta) * k), pa, pb) > tolerance);
+            if (strays) {
+                const tm = (ta + tb) / 2;
+                const pm = at(tm);
+                split(ta, pa, tm, pm, depth + 1);
+                split(tm, pm, tb, pb, depth + 1);
+            } else {
+                out.push(pb);
+            }
+        };
+        const n = 16;
+        for (let i = 0; i < n; i++) {
+            const ta = t0 + ((t1 - t0) * i) / n;
+            const tb = t0 + ((t1 - t0) * (i + 1)) / n;
+            split(ta, out[out.length - 1], tb, at(tb), 0);
+        }
+        return out;
+    } finally {
+        gc();
+    }
+}
+
+const signedArea = (loop: P2[]): number =>
+    loop.reduce((s, p, i) => {
+        const q = loop[(i + 1) % loop.length];
+        return s + p[0] * q[1] - q[0] * p[1];
+    }, 0) / 2;
+
+const gap = (a: P2, b: P2): number => Math.hypot(a[0] - b[0], a[1] - b[1]);
+
+/** A wire as one closed polyline in machining XY: its edges sampled and chained end to start, whatever their order and direction. */
+function loopOf(edges: Edge[], f: Frame, tolerance: number): P2[] {
+    const oc = getOC();
+    const pieces = edges
+        .filter((e) => !oc.BRep_Tool.Degenerated(e.wrapped))
+        .map((e) => sampleEdge(e, tolerance).map((p): P2 => {
+            const m = machine(f, p);
+            return [m[0], m[1]];
+        }));
+    if (pieces.length === 0) {
+        return [];
+    }
+    const loop: P2[] = [...pieces.shift()!];
+    while (pieces.length) {
+        const end = loop[loop.length - 1];
+        let best = 0;
+        let reversed = false;
+        let nearest = Infinity;
+        pieces.forEach((piece, i) => {
+            const toStart = gap(end, piece[0]);
+            const toEnd = gap(end, piece[piece.length - 1]);
+            if (toStart < nearest) {
+                [nearest, best, reversed] = [toStart, i, false];
+            }
+            if (toEnd < nearest) {
+                [nearest, best, reversed] = [toEnd, i, true];
+            }
+        });
+        const next = pieces.splice(best, 1)[0];
+        loop.push(...(reversed ? [...next].reverse() : next));
+    }
+    const out: P2[] = [];
+    for (const p of loop) {
+        if (!out.length || gap(out[out.length - 1], p) > DUPLICATE) {
+            out.push(p);
+        }
+    }
+    while (out.length > 1 && gap(out[0], out[out.length - 1]) <= DUPLICATE) {
+        out.pop();
+    }
+    return out;
+}
+
+/** A loop counter-clockwise seen from +Z (ccw true) or clockwise. */
+function oriented(loop: P2[], ccw: boolean): P2[] {
+    if ((signedArea(loop) > 0) !== ccw) {
+        loop.reverse();
+    }
+    return loop;
+}
+
+/** A flat face square to the tool as a region: its outer loop counter-clockwise seen from +Z, its openings clockwise. */
+function regionOf(face: Face, z: number, f: Frame, tolerance: number): PlanarRegion {
+    return {
+        z,
+        outer: oriented(loopOf(face.clone().outerWire().edges, f, tolerance), true),
+        holes: face.clone().innerWires().map((wire) => oriented(loopOf(wire.edges, f, tolerance), false)),
+    };
+}
+
+/** A flat face square to the tool (its machining Z, and whether it faces the tool), or null. */
+function flatAcross(face: Face, f: Frame): { z: number; up: boolean } | null {
+    if (face.geomType !== 'PLANE') {
+        return null;
+    }
+    const { point, normal } = pointAndNormal(face, 0.5, 0.5);
+    return parallel(normal, f.z) ? { z: machine(f, point)[2], up: dot(normal, f.z) > 0 } : null;
+}
+
+// ---- The picks ----------------------------------------------------------------------------------------------
+
+/**
+ * The holes and flat regions of the picked faces and edges, in the job's machining coordinates. A pick that is
+ * neither, or is not found on the body, goes into `problems` (faces and edges each numbered from 1); only a missing
+ * body throws.
+ */
+export function camGeometry(shape: Shape3D, frame: Frame, picks: OperationPicks, options: CamGeometryOptions): OperationGeometry {
+    if (!shape) {
+        throw new Error('the part has no solid body to machine');
+    }
+    const tolerance = Number.isFinite(options.tolerance) && options.tolerance > 1e-7 ? options.tolerance : 1e-7;
+    const out: OperationGeometry = { regions: [], holes: [], problems: [] };
+    if (options.chains) {
+        if (picks.faces.length) {
+            out.problems.push('Tracing follows edges: take the faces out of the selection');
+        }
+        const pieces: Vec3[][] = [];
+        (picks.edges ?? []).forEach((at, i) => {
+            let edge: Edge | undefined;
+            try {
+                edge = resolveEdges(shape, [at])[0];
+            } catch {
+                edge = undefined;
+            }
+            if (!edge) {
+                out.problems.push(`Edge ${i + 1} was not found on the model (it may have changed)`);
+                return;
+            }
+            const points = sampleEdge(edge, options.tolerance).map((p) => machine(frame, p));
+            if (points.length >= 2 && !pieces.some((q) => len(sub(q[0], points[0])) + len(sub(q[q.length - 1], points[points.length - 1])) < 1e-6)) {
+                pieces.push(points);
+            }
+        });
+        // Edges that meet end to end become one run.
+        const near = (a: Vec3, b: Vec3) => len(sub(a, b)) <= 1e-6;
+        out.chains = [];
+        while (pieces.length) {
+            let run = pieces.shift()!;
+            for (let grew = true; grew;) {
+                grew = false;
+                for (let i = 0; i < pieces.length; i++) {
+                    const q = pieces[i];
+                    const [head, tail] = [run[0], run[run.length - 1]];
+                    const joined = near(tail, q[0]) ? [...run, ...q.slice(1)] : near(tail, q[q.length - 1]) ? [...run, ...[...q].reverse().slice(1)]
+                        : near(head, q[q.length - 1]) ? [...q, ...run.slice(1)] : near(head, q[0]) ? [...[...q].reverse(), ...run.slice(1)] : null;
+                    if (joined && !near(head, tail)) {
+                        run = joined;
+                        pieces.splice(i, 1);
+                        grew = true;
+                        break;
+                    }
+                }
+            }
+            const closed = run.length > 2 && near(run[0], run[run.length - 1]);
+            out.chains.push({ points: closed ? run.slice(0, -1) : run, closed });
+        }
+        return out;
+    }
+    const all = shape.faces;
+    let edgesOfAll: Edge[][] | null = null;
+    const allEdges = (): Edge[][] => (edgesOfAll ??= all.map((face) => face.edges));
+    let holeList: Hole[] | null = null;
+    const holes = (): Hole[] => (holeList ??= allHoles(all, frame));
+    const pickedHoles: Hole[] = [];
+    const pickedFlats: Face[] = [];
+    const pickHole = (hole: Hole | undefined): void => {
+        if (hole && !pickedHoles.includes(hole)) {
+            pickedHoles.push(hole);
+        }
+    };
+
+    // Loops already given, so that several edges of one loop, or its face, do not give it twice.
+    const loopsDone: { face: Face; wire: number }[] = [];
+    /** Whether an edge lies at one height across the tool, and that height. */
+    const levelOf = (edge: Edge): number | null => {
+        const zs = [0, 0.125, 0.25, 0.375, 0.5, 0.625, 0.75, 0.875, 1].map((t) => machine(frame, edgePoint(edge, t))[2]);
+        return Math.max(...zs) - Math.min(...zs) <= SAME ? zs[0] : null;
+    };
+    /**
+     * Whether material stands up from a loop of a flat face: the face on the other side of its edges reaches above
+     * it (the wall of a pocket around its floor, an island on it). Otherwise the loop is an edge the part drops
+     * away from (the outline of a top face, the rim of an opening).
+     */
+    const rises = (owner: Face, edges: Edge[], z: number): boolean => {
+        const oc = getOC();
+        const edge = edges.find((e) => !oc.BRep_Tool.Degenerated(e.wrapped));
+        if (!edge) {
+            return false;
+        }
+        return all.some((face, k) => !face.isSame(owner) && allEdges()[k].some((e) => e.isSame(edge))
+            && allEdges()[k].some((e) => [0, 0.5, 1].some((t) => machine(frame, edgePoint(e, t))[2] > z + 1e-6)));
+    };
+    /**
+     * A loop for a contour, by where the tool has to run: outside it when the part drops away outside (an outline) or
+     * material stands inside it (an island), inside it otherwise (an opening, the walls of a pocket).
+     */
+    const contourLoop = (face: Face, wire: number, edges: Edge[], z: number): void => {
+        const loop = loopOf(edges, frame, tolerance);
+        const outside = (wire === 0) !== rises(face, edges, z);
+        out.regions.push(outside ? { z, outer: oriented(loop, true), holes: [] } : { z, outer: [], holes: [oriented(loop, false)] });
+    };
+    /**
+     * A pocket's floor: its outline, and as islands only the loops material stands up from. Openings in the floor
+     * (holes going on down) are cut across, not kept clear of.
+     */
+    const floorOf = (face: Face, z: number): PlanarRegion => {
+        const islands = face.clone().innerWires().map((wire) => wire.edges).filter((edges) => rises(face, edges, z));
+        return {
+            z,
+            outer: oriented(loopOf(face.clone().outerWire().edges, frame, tolerance), true),
+            holes: islands.map((edges) => oriented(loopOf(edges, frame, tolerance), false)),
+            holeTops: islands.map((edges) => islandTop(face, edges)),
+        };
+    };
+    // Which faces each edge belongs to, by the edge's hash.
+    let facesOfEdge: Map<number, number[]> | null = null;
+    const neighbours = (edge: Edge): number[] => {
+        if (!facesOfEdge) {
+            facesOfEdge = new Map();
+            allEdges().forEach((edges, k) => edges.forEach((e) => {
+                const list = facesOfEdge!.get(e.hashCode) ?? [];
+                list.push(k);
+                facesOfEdge!.set(e.hashCode, list);
+            }));
+        }
+        return facesOfEdge.get(edge.hashCode) ?? [];
+    };
+    /**
+     * The highest point of what stands on a floor inside one of its loops: every face reached from the loop without
+     * crossing the floor, by the boxes around them (never too low). An island joined to the rest of the part, as
+     * through a hole down its middle, comes out as high as the part, so it is kept clear of at every depth.
+     */
+    const islandTop = (floor: Face, loop: Edge[]): number | null => {
+        const floorAt = all.findIndex((f) => f.isSame(floor));
+        const seen = new Set<number>();
+        const queue = loop.flatMap(neighbours).filter((k) => k !== floorAt);
+        while (queue.length) {
+            const k = queue.pop()!;
+            if (seen.has(k)) {
+                continue;
+            }
+            seen.add(k);
+            for (const e of allEdges()[k]) {
+                for (const j of neighbours(e)) {
+                    if (j !== floorAt && !seen.has(j)) {
+                        queue.push(j);
+                    }
+                }
+            }
+        }
+        let top = -Infinity;
+        for (const k of seen) {
+            const box = all[k].boundingBox;
+            const [lo, hi] = box.bounds as [Vec3, Vec3];
+            box.delete();
+            for (const x of [lo[0], hi[0]]) {
+                for (const y of [lo[1], hi[1]]) {
+                    for (const zz of [lo[2], hi[2]]) {
+                        top = Math.max(top, machine(frame, [x, y, zz])[2]);
+                    }
+                }
+            }
+        }
+        return Number.isFinite(top) ? top : null;
+    };
+    /** The flat faces square to the tool that a level edge bounds, and which of their wires holds it (0: the outer one). */
+    const flatOwners = (edge: Edge) => levelOf(edge) === null ? [] : all.flatMap((face, k) => {
+        const flat = allEdges()[k].some((e) => e.isSame(edge)) ? flatAcross(face, frame) : null;
+        if (!flat) {
+            return [];
+        }
+        const wires = [face.clone().outerWire(), ...face.clone().innerWires()];
+        const wire = wires.findIndex((w) => w.edges.some((e) => e.isSame(edge)));
+        return wire < 0 ? [] : [{ face, z: flat.z, up: flat.up, wire, edges: wires[wire].edges }];
+    });
+    /** A picked edge (or the foot of a picked wall) as a hole or an outline. */
+    // For a pocket: the floor each region was reached from, when it came from the rim of an opening in that floor.
+    const reachedFrom: (Face | null)[] = [];
+    /** The face each whole-floor region is. */
+    const flatOfRegion: (Face | undefined)[] = [];
+    const useEdge = (edge: Edge, name: string, from: Face | null = null): void => {
+        // The rim of a hole along the tool: that hole, when drilling.
+        if (options.drill && edge.geomType === 'CIRCLE') {
+            const rimOf = holes().find((h) => h.faces.some((w) => w.face.edges.some((e) => e.isSame(edge))));
+            if (rimOf) {
+                pickHole(rimOf);
+                return;
+            }
+        }
+        const owners = flatOwners(edge);
+        // A pocket wants the floor the edge runs around (a face seen from above, the edge its outline); then any outline.
+        owners.sort((a, b) => (options.pocket ? Number(b.up) - Number(a.up) : 0) || (a.wire === 0 ? 0 : 1) - (b.wire === 0 ? 0 : 1));
+        const owner = owners[0];
+        if (!owner && !options.drill && freeLoop(edge, from)) {
+            return;
+        }
+        if (!owner) {
+            out.problems.push(options.drill ? `${name} does not lie flat across the tool and is not the rim of a hole along the tool axis`
+                : levelOf(edge) === null ? `${name} does not lie level across the tool, so it gives no outline at one height`
+                    : options.pocket ? `${name} does not close an opening the tool can clear from above`
+                        : `${name} is level but does not belong to a closed outline at its height`);
+            return;
+        }
+        if (options.pocket && !owner.up) {
+            out.problems.push(`${name} belongs to a face that faces away from the tool, so it cannot outline a pocket`);
+            return;
+        }
+        // A pocket: the floor for its outline or for the foot of an island on it; an opening's rim is the opening itself.
+        const whole = options.pocket && (owner.wire === 0 || rises(owner.face, owner.edges, owner.z));
+        if (options.pocket && !whole) {
+            // The rim of an opening: the pocket is what lies below it. Down its wall to the floor, when it has one.
+            for (let k = 0; k < all.length; k++) {
+                if (all[k].isSame(owner.face) || !allEdges()[k].some((e) => e.isSame(edge))) {
+                    continue;
+                }
+                const foot = footOf(all[k]);
+                if (foot && !foot.isSame(edge) && (levelOf(foot) ?? Infinity) < owner.z - SAME && flatOwners(foot).some((o) => o.up)) {
+                    useEdge(foot, name, from ?? owner.face);
+                    return;
+                }
+            }
+        }
+        if (pickedFlats.some((p) => p.isSame(owner.face)) || loopsDone.some((d) => d.face.isSame(owner.face) && d.wire === owner.wire)) {
+            return;
+        }
+        if (whole) {
+            // A pocket's outline: the whole face, its openings as islands.
+            pickedFlats.push(owner.face);
+            reachedFrom[out.regions.length] = from;
+            flatOfRegion[out.regions.length] = owner.face;
+            out.regions.push(floorOf(owner.face, owner.z));
+            return;
+        }
+        loopsDone.push({ face: owner.face, wire: owner.wire });
+        if (options.pocket) {
+            reachedFrom[out.regions.length] = from ?? owner.face;
+            out.regions.push({ z: owner.z, outer: oriented(loopOf(owner.edges, frame, tolerance), true), holes: [] });
+        } else {
+            contourLoop(owner.face, owner.wire, owner.edges, owner.z);
+        }
+    };
+    /**
+     * A level edge with no flat face beside it (a rim between a wall and a fillet or chamfer, the edge of a dome):
+     * the loop of level edges it belongs to, with the tool on the side the faces beside it look towards.
+     */
+    const freeLoop = (edge: Edge, from: Face | null): boolean => {
+        const z = levelOf(edge);
+        if (z === null) {
+            return false;
+        }
+        // Every level edge at this height, once.
+        const level: Edge[] = [];
+        const seen = new Set<number>();
+        for (const edges of allEdges()) {
+            for (const e of edges) {
+                if (seen.has(e.hashCode) && level.some((l) => l.isSame(e))) {
+                    continue;
+                }
+                const at = levelOf(e);
+                if (at !== null && Math.abs(at - z) <= SAME) {
+                    seen.add(e.hashCode);
+                    level.push(e);
+                }
+            }
+        }
+        // Those joined end to end with the picked one.
+        const ends = (e: Edge): Vec3[] => [edgePoint(e, 0), edgePoint(e, 1)];
+        const chain = [edge];
+        const left = level.filter((e) => !e.isSame(edge));
+        for (let grew = true; grew;) {
+            grew = false;
+            const open = chain.flatMap(ends);
+            for (let i = left.length - 1; i >= 0; i--) {
+                if (ends(left[i]).some((q) => open.some((o) => len(sub(q, o)) <= 1e-6))) {
+                    chain.push(...left.splice(i, 1));
+                    grew = true;
+                }
+            }
+        }
+        // A closed loop: every end meets exactly one other.
+        const all2 = chain.flatMap(ends);
+        if (all2.some((q) => all2.filter((o) => len(sub(q, o)) <= 1e-6).length !== 2)) {
+            return false;
+        }
+        let loop: P2[];
+        try {
+            loop = loopOf(chain, frame, tolerance);
+        } catch {
+            return false;
+        }
+        if (loop.length < 3) {
+            return false;
+        }
+        // Which way the faces beside the edge look, across the tool: away from the loop's inside means the part is inside it.
+        const mid = edgePoint(edge, 0.5);
+        let across: P2 = [0, 0];
+        all.forEach((face, k) => {
+            if (allEdges()[k].some((e) => e.isSame(edge))) {
+                const n = normalInside(face, mid);
+                const xy: P2 = [dot(n, frame.x), dot(n, frame.y)];
+                if (Math.hypot(...xy) > Math.hypot(...across)) {
+                    across = xy;
+                }
+            }
+        });
+        const size = Math.hypot(...across);
+        if (size < 1e-3) {
+            return false;
+        }
+        const at = machine(frame, mid);
+        const step = Math.max(20 * tolerance, 0.05);
+        const probe: P2 = [at[0] + across[0] / size * step, at[1] + across[1] / size * step];
+        let inside = false;
+        loop.forEach((a, i) => {
+            const b = loop[(i + 1) % loop.length];
+            if ((a[1] > probe[1]) !== (b[1] > probe[1]) && probe[0] < a[0] + (probe[1] - a[1]) / (b[1] - a[1]) * (b[0] - a[0])) {
+                inside = !inside;
+            }
+        });
+        // Looking into the loop: the loop is an opening, and the tool runs inside it.
+        if (options.pocket) {
+            if (!inside) {
+                return false;
+            }
+            reachedFrom[out.regions.length] = from;
+            out.regions.push({ z, outer: oriented(loop, true), holes: [] });
+        } else {
+            out.regions.push(inside ? { z, outer: [], holes: [oriented(loop, false)] } : { z, outer: oriented(loop, true), holes: [] });
+        }
+        return true;
+    };
+    /** An upright wall, standing along the tool: the level edge at its foot. */
+    const footOf = (face: Face, sloped = false): Edge | null => {
+        // Whatever its kind (flat, round, swept along the tool): it looks square to the tool axis all over.
+        const upright = [0.1, 0.5, 0.9].every((u) => [0.1, 0.5, 0.9].every((v) => Math.abs(dot(pointAndNormal(face, u, v).normal, frame.z)) <= 1e-5));
+        if (!upright && !sloped) {
+            return null;
+        }
+        let foot: Edge | null = null;
+        let lowest = Infinity;
+        for (const edge of face.edges) {
+            const z = levelOf(edge);
+            if (z !== null && z < lowest - SAME) {
+                [foot, lowest] = [edge, z];
+            }
+        }
+        return foot;
+    };
+
+    picks.faces.forEach((pick, i) => {
+        const name = `Face ${i + 1}`;
+        let face: Face | undefined;
+        try {
+            face = resolveFaces(shape, [{ at: pick.at, ...(pick.normal ? { normal: pick.normal } : {}) }])[0];
+        } catch {
+            face = undefined;
+        }
+        if (!face) {
+            out.problems.push(`${name} was not found on the model (it may have changed)`);
+            return;
+        }
+        try {
+            const type = face.geomType;
+            // For a contour or pocket a wall stands for the outline at its foot.
+            // For a contour so does a rounded or sloped face (a fillet, a chamfer): the outline at its lower rim.
+            const foot = options.drill ? null : footOf(face, !options.pocket && face.geomType !== 'PLANE');
+            if (foot) {
+                useEdge(foot, name);
+                return;
+            }
+            if (!options.drill && type === 'CYLINDRE') {
+                out.problems.push(`${name} is round, and is not a wall standing along the tool`);
+                return;
+            }
+            if (type === 'PLANE') {
+                const flat = flatAcross(face, frame);
+                if (!flat) {
+                    out.problems.push(`${name} is flat but not square to the tool axis`);
+                    return;
+                }
+                // A floor must face the tool: clearing down to a face seen from behind would cut the part away.
+                if (options.pocket && !flat.up) {
+                    out.problems.push(`${name} faces away from the tool, so it cannot be the floor of a pocket`);
+                    return;
+                }
+                if (!pickedFlats.some((p) => p.isSame(face))) {
+                    pickedFlats.push(face);
+                    if (options.pocket) {
+                        flatOfRegion[out.regions.length] = face;
+                        out.regions.push(floorOf(face, flat.z));
+                    } else if (options.drill) {
+                        out.regions.push(regionOf(face, flat.z, frame, tolerance));
+                    } else {
+                        // A contour: every loop of the face, each on the side the tool can run.
+                        [face.clone().outerWire(), ...face.clone().innerWires()].forEach((wire, k) => contourLoop(face, k, wire.edges, flat.z));
+                    }
+                }
+                return;
+            }
+            if (type === 'CYLINDRE') {
+                const wall = holeFace(face, frame);
+                if (wall === 'across') {
+                    out.problems.push(`${name} is round but its axis does not run along the tool`);
+                    return;
+                }
+                if (wall === 'boss') {
+                    out.problems.push(`${name} is the outside of a round boss, not a hole`);
+                    return;
+                }
+                pickHole(holes().find((h) => h.faces.some((w) => w.face.isSame(face))));
+                return;
+            }
+            out.problems.push(options.drill ? `${name} is not a hole along the tool axis` : `${name} is not flat and square to the tool, and is not a wall standing along it`);
+        } catch (e) {
+            out.problems.push(`${name} could not be read (${e instanceof Error ? e.message : String(e)})`);
+        }
+    });
+
+    // Edges: after the faces, so a loop of a face picked whole is not given again.
+    (picks.edges ?? []).forEach((at, i) => {
+        const name = `Edge ${i + 1}`;
+        let edge: Edge | undefined;
+        try {
+            edge = resolveEdges(shape, [at])[0];
+        } catch {
+            edge = undefined;
+        }
+        if (!edge) {
+            out.problems.push(`${name} was not found on the model (it may have changed)`);
+            return;
+        }
+        try {
+            useEdge(edge, name);
+        } catch (e) {
+            out.problems.push(`${name} could not be read (${e instanceof Error ? e.message : String(e)})`);
+        }
+    });
+
+    if (options.pocket) {
+        // The rim of a hole in a floor that is itself being pocketed is no pocket of its own: the floor is cut
+        // across it. (Picked with the pocket's top edge, such a rim only says where the bottom is.)
+        out.regions = out.regions.filter((_region, i) => {
+            const from = reachedFrom[i];
+            return !from || !out.regions.some((_other, k) => k !== i && flatOfRegion[k]?.isSame(from));
+        });
+    }
+    const chosen = [...pickedHoles];
+    if (options.sameDiameter && pickedHoles.length) {
+        for (const hole of holes()) {
+            if (!chosen.includes(hole) && pickedHoles.some((p) => Math.abs(2 * p.radius - 2 * hole.radius) <= SAME)) {
+                chosen.push(hole);
+            }
+        }
+    }
+    out.holes = chosen.map((hole) => holeOut(hole, all, allEdges(), frame));
+    return out;
+}

@@ -1,8 +1,8 @@
 # Jarvis Studio
 
 A local, single-user parametric CAD app with an AI assistant, Jarvis. The aim is a full professional CAD program,
-with CAM later. It runs on your own machine: a web UI, a Node server and the OpenCascade kernel. There is no cloud
-storage or computation.
+with CAM, whose first operations are in. It runs on your own machine: a web UI, a Node server and the OpenCascade
+kernel. There is no cloud storage or computation.
 
 The project is inspired by Iron Man: Tony Stark's build tools, where he designs his suits by talking to J.A.R.V.I.S.
 and shaping the parts in front of him. Jarvis Studio aims for the same way of working on real parts: you talk, Jarvis
@@ -113,6 +113,15 @@ and speech input, install Python 3 and run **Set up voice and speech** from the 
   working alongside it, then checks each result and fits them together; small requests it does itself. This comes
   from its skills, which are listed with a switch each in Options > AI assistant; your own skills go in
   `projects/.studio/skills/`.
+
+- **CAM (first operations):** from a part, CAM mode shows its machining jobs in the left panel in place of the history:
+  a job sets the stock (a box, or a round bar standing or lying), the work coordinates and the machine; operations are added from the job's right-click menu
+  or the toolbar and edited in forms with tabs for tool, geometry, heights, passes and linking, while the toolpath
+  shows over the model. Built so far: facing, drilling (plain, with dwell, chip breaking and deep drilling, written
+  out as plain moves), 2D contour (with tabs that keep a cut-out part held in the stock), 2D pocket, 2D adaptive clearing (light cuts at a set width), slots, edge chamfers, thread milling, tracing along edges, 3D roughing and finishing of the whole part (pocket clearing, parallel, contour, horizontal, scallop, pencil, ramp, radial, spiral), and boring and circular milling of round holes with a smaller tool, on holes, faces, edges or points clicked on the model; a tool
+  library with previews; machine profiles that warn when a job exceeds the travel, spindle speed or feedrate and
+  keep new operations within them; and NC output for GRBL mills. Turning jobs have their own bar stock and spindle settings and take facing, profiling, single and profile grooving, parting, threading and chamfering, read from the part's outline about the spindle line and written for a GRBL lathe with X as a radius and each thread pass as one G33 line. Manual steps (a comment, a stop, a dwell or a line of your own) can go between operations. Starting values are deliberately gentle, and a job warns when a cut goes below the stock or beyond the machine's travel. A simulation plays the job, cutting the stock as the tool moves, and marks gouges, left-over material and rapids through stock. Holder collisions,
+  more 3D strategies and turning simulation are still to come: check every program before it goes to a machine.
 
 What each tool has and still lacks is in [docs/FEATURE_OPTIONS.md](docs/FEATURE_OPTIONS.md).
 

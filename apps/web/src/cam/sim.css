@@ -1,0 +1,129 @@
+/* Simulation mode's left panel. */
+.sim-player {
+    display: flex;
+    justify-content: space-between;
+    gap: 2px;
+}
+
+.sim-button {
+    display: flex;
+    flex: 1;
+    align-items: center;
+    justify-content: center;
+    padding: 5px 0;
+    border: 1px solid var(--line);
+    border-radius: 5px;
+    background: rgba(255, 255, 255, 0.04);
+    color: var(--text);
+    cursor: pointer;
+}
+
+.sim-button:hover:not(:disabled) {
+    border-color: var(--accent);
+    color: var(--accent);
+}
+
+.sim-button:disabled {
+    opacity: 0.4;
+    cursor: default;
+}
+
+.sim-timeline {
+    width: 100%;
+    margin: 0;
+    accent-color: var(--accent);
+}
+
+.sim-times {
+    display: flex;
+    justify-content: space-between;
+    color: var(--muted);
+    font-variant-numeric: tabular-nums;
+}
+
+.sim-readouts {
+    display: grid;
+    grid-template-columns: auto 1fr;
+    gap: 3px 10px;
+    margin: 0;
+    font-variant-numeric: tabular-nums;
+}
+
+.sim-readouts dt {
+    color: var(--muted);
+}
+
+.sim-readouts dd {
+    min-width: 0;
+    margin: 0;
+    overflow-wrap: anywhere;
+}
+
+.sim-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 2px 6px;
+    padding: 3px 4px;
+    border: 0;
+    border-radius: 5px;
+    background: none;
+    color: var(--text);
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+}
+
+.sim-row:hover:not(:disabled) {
+    background: rgba(255, 255, 255, 0.05);
+}
+
+.sim-row.on {
+    background: rgba(139, 92, 246, 0.22);
+}
+
+.sim-row:disabled {
+    opacity: 0.5;
+    cursor: default;
+}
+
+.sim-row span {
+    flex: 1;
+    min-width: 0;
+}
+
+.sim-row em {
+    flex-basis: 100%;
+    color: var(--muted);
+    font-style: normal;
+}
+
+.sim-clash span {
+    color: #f87171;
+}
+
+.sim-swatch,
+.sim-legend i {
+    display: inline-block;
+    flex: none;
+    width: 10px;
+    height: 10px;
+    border-radius: 2px;
+}
+
+.sim-legend {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px 12px;
+    color: var(--muted);
+}
+
+.sim-legend span {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+}
+
+.sim-panel .cam-note {
+    margin: 0;
+}

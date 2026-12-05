@@ -24,6 +24,7 @@ import { sketchPointAt } from './SketchDrawing';
 import { planeFrame } from './sketchMath';
 import { normalToAngles } from './viewProjection';
 import { AXIS_U, AXIS_V, ORIGIN } from './solver';
+import { changePartTransparency } from './bodyView';
 import { editItem, focusPart, runTool, select, setHidden, setSketchHidden, setWorkspace, modelWorkspace, useStudio } from './state';
 import { fitView, setView, VIEWS } from './toolDefs';
 import { presetToolValues, useToolSession } from './toolSession';
@@ -217,6 +218,7 @@ export const appActions: MenuActions = {
     pickSketch,
     editPart: (partId, view) => setWorkspace('part', partId, view),
     setHidden,
+    changeTransparency: (partId) => void changePartTransparency(partId),
     zoomToPart: focusPart,
 };
 

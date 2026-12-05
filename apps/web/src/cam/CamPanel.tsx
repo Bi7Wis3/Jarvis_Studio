@@ -1,0 +1,927 @@
+// The left panel in CAM mode: the jobs and operations of the part, and their forms in the tree's place.
+
+import { useEffect, useMemo, useState } from 'react';
+import type { Part } from '@jarvis/core';
+import {
+    AXES, defaultTurning, DRILL_CYCLES, feedPerTooth, isTurnOperation, isTurnType, num, onSurface, OPERATION_KINDS, ownSettings, rpmForSurfaceSpeed, surfaceSpeed, unitScale,
+    type MillOperation, type MillOperationType,
+    type CamJob, type CamOperation, type ContourLead, type ContourOperation, type DrillOperation, type FaceOperation, type Height, type HeightName,
+    type AdaptiveOperation, type BoreOperation, type CircularOperation, type ChamferOperation, type SlotOperation, type ThreadOperation, type TraceOperation, type Machine, newMachine, type PocketOperation, type Side,
+} from '@jarvis/core/cam';
+import { PickList, usePickBoxes } from '../PickList';
+import { edgePoints, faceRefs, itemsOf, type PickItem } from '../pickField';
+import type { Ctx, Field, ToolDef, Values } from '../toolDefs';
+import { runTool, useStudio } from '../state';
+import {
+    chooseTool, draftJob, editJob, editOperation, jobsOfPart, machineRequest, newJob, useJobs, withJobType, type Editing,
+} from './camJobs';
+import { COOLANTS, Form, Section, TABS } from './camForm';
+import { TurnOperationForm } from './TurnForm';
+import { ManualForm } from './ManualForm';
+import { jobMenu, operationMenu } from './camMenus';
+import { CheckField, NumberField, SelectField, TextField } from './fields';
+import { ToolPreview } from './ToolPreview';
+import './cam.css';
+
+/** Keeps the toolpath preview in step with the job in the panel. */
+function usePreview(job: CamJob | null) {
+    const generation = useJobs((s) => s.generation);
+    // The model's own changes count too: its mesh key moves when it is rebuilt.
+    const mesh = useStudio((s) => job ? s.meshes.keys[job.part] : null);
+    const body = job ? JSON.stringify({ job }) : null;
+    useEffect(() => {
+        if (!body) {
+            useJobs.setState({ preview: null, problem: null });
+            return;
+        }
+        const stop = new AbortController();
+        const timer = setTimeout(async () => {
+            try {
+                const response = await fetch('/api/cam/preview', { method: 'POST', headers: { 'content-type': 'application/json' }, body, signal: stop.signal });
+                const data = await response.json();
+                useJobs.setState(response.ok
+                    ? { preview: { ...data, part: JSON.parse(body).job.part }, problem: null }
+                    : { preview: null, problem: String(data.error ?? response.statusText) });
+            } catch (error) {
+                if (!stop.signal.aborted) {
+                    useJobs.setState({ preview: null, problem: String(error) });
+                }
+            }
+        }, 200);
+        return () => {
+            clearTimeout(timer);
+            stop.abort();
+        };
+    }, [body, generation, mesh]);
+}
+
+export function CamPanel({ part }: { part: Part }) {
+    const all = useStudio((s) => s.history?.cam?.jobs);
+    const { jobId, operationId, editing, preview, problem, message } = useJobs();
+    const jobs = jobsOfPart(all, part.id);
+    // A form of another part is left behind.
+    const open = editing && editing.job.part === part.id ? editing : null;
+    usePreview(draftJob(jobs, { jobId, editing: open }));
+    useEffect(() => () => useJobs.setState({ editing: null, preview: null, message: null }), []);
+
+    if (open) {
+        return open.kind === 'job' ? <JobForm editing={open} part={part} />
+            : open.type === 'manualNc' ? <ManualForm editing={open} /> : isTurnType(open.type) ? <TurnOperationForm editing={open} /> : <OperationForm editing={open} />;
+    }
+    const shown = jobs.find((j) => j.id === jobId) ?? jobs[0];
+    const errorOf = (id: string) => preview?.operations.find((o) => o.id === id)?.error;
+    return (
+        <div className="cam-tree-panel">
+            <div className="cam-pm-head"><b>CAM</b><span>{part.name}</span></div>
+            <div className="cam-actions">
+                <button type="button" className="sk-small" onClick={newJob}>New job</button>
+            </div>
+            {!jobs.length && <p className="tb-note">No jobs yet. A job sets the stock and where the machine's zero is.</p>}
+            {jobs.map((job) => (
+                <div key={job.id}>
+                    <div className={`cam-node ${shown?.id === job.id ? 'on' : ''}`} onContextMenu={(e) => jobMenu(e, job)}>
+                        <button type="button" title="Double-click to edit, right-click for the menu" onClick={() => useJobs.setState({ jobId: job.id, operationId: null })} onDoubleClick={() => editJob(job)}>
+                            {job.name} <em>G{53 + job.workOffset}</em>
+                        </button>
+                        <button type="button" title="Edit job" onClick={() => editJob(job)}>✎</button>
+                        <button type="button" title="Delete job (Undo brings it back)" onClick={() => void runTool('cam_job_remove', { job: job.id })}>×</button>
+                    </div>
+                    {job.operations.map((op) => (
+                        <div key={op.id} className={`cam-node op ${operationId === op.id ? 'on' : ''} ${op.suppressed ? 'off' : ''}`}
+                            onContextMenu={(e) => operationMenu(e, job, op)}>
+                            <button type="button" title={errorOf(op.id) ?? 'Double-click to edit'} onClick={() => useJobs.setState({ jobId: job.id, operationId: op.id })} onDoubleClick={() => editOperation(job, op)}>
+                                {errorOf(op.id) ? <i className="cam-error">!</i> : null} {op.name} {'tool' in op && <em>T{num(op.tool.nc, 'number')}</em>}
+                            </button>
+                            <button type="button" title="Edit operation" onClick={() => editOperation(job, op)}>✎</button>
+                            <button type="button" title={op.suppressed ? 'Unsuppress' : 'Suppress: leave out of toolpaths and output'}
+                                onClick={() => void runTool('cam_operation_save', { job: job.id, id: op.id, suppressed: !op.suppressed })}>
+                                {op.suppressed ? '▷' : '⊘'}
+                            </button>
+                            <button type="button" title="Delete operation (Undo brings it back)" onClick={() => void runTool('cam_operation_remove', { job: job.id, id: op.id })}>×</button>
+                        </div>
+                    ))}
+                </div>
+            ))}
+            {shown && preview?.operations.filter((o) => o.error).map((o) => (
+                <p key={o.id} className="cam-error">{shown.operations.find((op) => op.id === o.id)?.name}: {o.error}</p>
+            ))}
+            {problem && <p className="cam-error">{problem}</p>}
+            {preview?.warnings.map((w) => <p key={w} className="cam-warning">{w}</p>)}
+            {message && <p className={message.error ? 'cam-error' : 'cam-told'}>{message.text}</p>}
+        </div>
+    );
+}
+
+const AXIS_NAMES: [string, string][] = AXES.map((a) => [a, `Model ${a.toUpperCase()}`]);
+const SIDES: [string, string][] = [['min', 'Lowest'], ['center', 'Middle'], ['max', 'Highest']];
+
+function JobForm({ editing, part }: { editing: Editing; part: Part }) {
+    const job = editing.job;
+    const preview = useJobs((s) => s.preview);
+    const set = (change: Partial<CamJob>) => useJobs.setState({ editing: { ...editing, job: { ...job, ...change } } });
+    const stock = (change: Partial<CamJob['stock']>) => set({ stock: { ...job.stock, ...change } });
+    const wcs = (change: Partial<CamJob['wcs']>) => set({ wcs: { ...job.wcs, ...change } });
+    const size = preview ? [0, 1, 2].map((k) => Number((preview.geometry.stock.max[k] - preview.geometry.stock.min[k]).toFixed(4))) : null;
+    const number = (label: string, value: number, change: (v: number) => void) => <NumberField label={label} unit="mm" value={value} onChange={change} />;
+    const turning = job.type === 'turning';
+    return (
+        <Form name={job.name} kind={`${turning ? 'Turning' : 'Milling'} job · ${part.name}`}>
+            <Section title="Job">
+                <TextField label="Name" value={job.name} onChange={(name) => set({ name })} />
+                <TextField label="Comment" value={job.comment} onChange={(comment) => set({ comment })} />
+                <fieldset disabled={!editing.isNew} title={editing.isNew ? undefined : 'The type is set when the job is made'}>
+                    <SelectField label="Type" value={job.type} options={[['milling', 'Milling'], ['turning', 'Turning']]}
+                        onChange={(type) => useJobs.setState({ editing: { ...editing, job: withJobType(job, type as CamJob['type']) } })} />
+                </fieldset>
+            </Section>
+            {turning && <TurnJobSections job={job} set={set} />}
+            {!turning && <Section title="Stock">
+                <SelectField label="Stock shape" value={job.stock.shape ?? 'box'} options={[['box', 'Box'], ['cylinder', 'Cylinder']]}
+                    onChange={(shape) => stock(shape === 'cylinder' ? { shape, axis: job.stock.axis ?? 'z', diameter: job.stock.diameter ?? 0 } : { shape: 'box' })} />
+                {job.stock.shape === 'cylinder' ? (() => {
+                    const axis = job.stock.axis ?? 'z';
+                    const k = 'xyz'.indexOf(axis);
+                    const end = (i: number) => (v: number) => stock({ all: job.stock.all.map((old, n) => n === i ? v : old) as CamJob['stock']['all'] });
+                    return (
+                        <>
+                            <SelectField label="Cylinder axis" value={axis} options={[['x', 'X (work coordinates)'], ['y', 'Y (work coordinates)'], ['z', 'Z (work coordinates, along the tool)']]}
+                                onChange={(v) => stock({ axis: v as 'x' | 'y' | 'z' })} />
+                            {number('Diameter (0: from the part)', job.stock.diameter ?? 0, (diameter) => stock({ diameter }))}
+                            {number('Radial stock', job.stock.side, (side) => stock({ side }))}
+                            {axis === 'z' ? (
+                                <>
+                                    {number('Stock at the top end', job.stock.top, (top) => stock({ top }))}
+                                    {number('Stock at the bottom end', job.stock.bottom, (bottom) => stock({ bottom }))}
+                                </>
+                            ) : (
+                                <>
+                                    {number(`Stock at the -${axis.toUpperCase()} end`, job.stock.all[2 * k], end(2 * k))}
+                                    {number(`Stock at the +${axis.toUpperCase()} end`, job.stock.all[2 * k + 1], end(2 * k + 1))}
+                                </>
+                            )}
+                            {preview?.geometry.round && <p className="tb-note">Cylinder {Number((2 * preview.geometry.round.radius).toFixed(4))} mm across, through the middle of the part.</p>}
+                        </>
+                    );
+                })() : (
+                    <>
+                    <SelectField label="Stock offset mode" value={job.stock.mode} onChange={(mode) => stock({ mode: mode as CamJob['stock']['mode'] })}
+                        options={[['none', 'No additional stock'], ['sides', 'Add stock to sides and top-bottom'], ['all', 'Add stock to all sides']]} />
+                    {job.stock.mode === 'sides' && (
+                        <>
+                            {number('Stock side offset', job.stock.side, (side) => stock({ side }))}
+                            {number('Stock top offset', job.stock.top, (top) => stock({ top }))}
+                            {number('Stock bottom offset', job.stock.bottom, (bottom) => stock({ bottom }))}
+                        </>
+                    )}
+                    {job.stock.mode === 'all' && ['-X', '+X', '-Y', '+Y', '-Z', '+Z'].map((axis, i) => (
+                        <NumberField key={axis} label={`Stock ${axis} offset`} unit="mm" value={job.stock.all[i]}
+                            onChange={(v) => stock({ all: job.stock.all.map((old, k) => k === i ? v : old) as CamJob['stock']['all'] })} />
+                    ))}
+                    </>
+                )}
+                {size && <p className="tb-note">Stock {size.join(' × ')} mm</p>}
+            </Section>}
+            {!turning && <Section title="Work coordinate system (WCS)">
+                <SelectField label="Z axis (tool)" value={job.wcs.z} options={AXIS_NAMES} onChange={(z) => wcs({ z: z as CamJob['wcs']['z'] })} />
+                <SelectField label="X axis" value={job.wcs.x} options={AXIS_NAMES} onChange={(x) => wcs({ x: x as CamJob['wcs']['x'] })} />
+                <SelectField label="Origin on" value={job.wcs.from} options={[['stock', 'Stock box'], ['model', 'Model box']]} onChange={(from) => wcs({ from: from as 'stock' | 'model' })} />
+                {['X', 'Y', 'Z'].map((axis, i) => (
+                    <SelectField key={axis} label={`Origin ${axis}`} value={job.wcs.point[i]} options={SIDES}
+                        onChange={(v) => wcs({ point: job.wcs.point.map((old, k) => k === i ? v as Side : old) as CamJob['wcs']['point'] })} />
+                ))}
+            </Section>}
+            {!turning && <MachineSection job={job} set={set} />}
+            {preview?.warnings.map((w) => <p key={w} className="cam-warning">{w}</p>)}
+            <Section title="Post processing">
+                <TextField label="Program name" value={job.program} onChange={(program) => set({ program })} />
+                <TextField label="Program comment" value={job.programComment} onChange={(programComment) => set({ programComment })} />
+                <SelectField label="WCS offset" value={String(job.workOffset)} onChange={(v) => set({ workOffset: Number(v) })}
+                    options={[1, 2, 3, 4, 5, 6].map((n) => [String(n), `${n} (G${53 + n})`])} />
+            </Section>
+        </Form>
+    );
+}
+
+/** A turning job's bar and spindle, in place of the milling stock and work coordinates. */
+function TurnJobSections({ job, set }: { job: CamJob; set: (change: Partial<CamJob>) => void }) {
+    const preview = useJobs((s) => s.preview);
+    const t = job.turning ?? defaultTurning();
+    const put = (change: Partial<typeof t>) => set({ turning: { ...t, ...change } });
+    const mm = (label: string, value: number, change: (v: number) => void, unit = 'mm') => <NumberField label={label} unit={unit} value={value} onChange={change} />;
+    const bar = preview?.turning?.stock;
+    return (
+        <>
+            <Section title="Stock">
+                {mm('Stock diameter (0: from the part)', t.stockDiameter, (stockDiameter) => put({ stockDiameter }))}
+                {mm('Side stock', t.sideStock, (sideStock) => put({ sideStock }))}
+                {mm('Front stock', t.frontStock, (frontStock) => put({ frontStock }))}
+                {mm('Back stock', t.backStock, (backStock) => put({ backStock }))}
+                {bar && <p className="tb-note">Bar {Number(bar.diameter.toFixed(4))} mm across, {Number(bar.length.toFixed(4))} mm long</p>}
+            </Section>
+            <Section title="Spindle">
+                <SelectField label="Spindle axis" value={t.axis} options={AXIS_NAMES} onChange={(axis) => put({ axis: axis as typeof t.axis })} />
+                {mm('Highest spindle speed', t.maxRpm, (maxRpm) => put({ maxRpm }), 'rpm')}
+                {mm('Lowest spindle speed', t.minRpm, (minRpm) => put({ minRpm }), 'rpm')}
+                {mm('Highest speed for threading', t.maxThreadingRpm, (maxThreadingRpm) => put({ maxThreadingRpm }), 'rpm')}
+                <p className="tb-note">The spindle axis points from the chuck to the free front end of the part, through the middle of its box. X0 is the spindle centre line and X a radius; Z0 is the part's front face.</p>
+            </Section>
+        </>
+    );
+}
+
+/** The job's machine: chosen from the profiles of this computer, which are made and changed here too. */
+function MachineSection({ job, set }: { job: CamJob; set: (change: Partial<CamJob>) => void }) {
+    const machines = useJobs((s) => s.machines);
+    useEffect(() => { void machineRequest('GET'); }, []);
+    const saved = machines?.find((m) => m.id === job.machine) ?? null;
+    // Typed changes are kept here until saved.
+    const [draft, setDraft] = useState<Machine | null>(null);
+    const machine = draft && draft.id === saved?.id ? draft : saved;
+    const change = (part: Partial<Machine>) => machine && setDraft({ ...machine, ...part });
+    const add = async () => {
+        const fresh = newMachine(crypto.randomUUID(), `Machine ${(machines?.length ?? 0) + 1}`);
+        if (await machineRequest('PUT', fresh)) {
+            set({ machine: fresh.id });
+        }
+    };
+    return (
+        <Section title="Machine">
+            <SelectField label="Machine" value={saved ? saved.id : ''} onChange={(id) => { setDraft(null); set({ machine: id }); }}
+                options={[['', 'None: no checks'], ...(machines ?? []).map((m): [string, string] => [m.id, m.name])]} />
+            {job.machine && machines && !saved && <p className="cam-warning">The machine of this job is no longer in the list.</p>}
+            {machine && (
+                <>
+                    <TextField label="Name" value={machine.name} onChange={(name) => change({ name })} />
+                    <TextField label="Maker" value={machine.maker} onChange={(maker) => change({ maker })} />
+                    {['X', 'Y', 'Z'].map((axis, i) => (
+                        <NumberField key={axis} label={`${axis} travel`} unit="mm" value={machine.travel[i]}
+                            onChange={(v) => change({ travel: machine.travel.map((old, k) => k === i ? Math.max(0, v) : old) as Machine['travel'] })} />
+                    ))}
+                    <NumberField label="Highest spindle speed" unit="rpm" value={machine.maxRpm} onChange={(v) => change({ maxRpm: Math.max(0, v) })} />
+                    <NumberField label="Highest feedrate" unit="mm/min" value={machine.maxFeed ?? 0} onChange={(v) => change({ maxFeed: Math.max(0, v) })} />
+                    <SelectField label="Output" value={machine.post} options={[['grbl', 'GRBL milling']]} onChange={() => { }} />
+                    <p className="tb-note">3-axis milling. New operations start within the highest speed and feedrate, whatever the tool's library entry says. A value of 0 is not checked. Machines are kept on this computer, for all projects.</p>
+                </>
+            )}
+            <div className="cam-actions">
+                <button type="button" className="sk-small" onClick={() => void add()}>New machine</button>
+                {machine && <button type="button" className="sk-small" disabled={!draft || draft.id !== saved?.id}
+                    onClick={() => void machineRequest('PUT', machine).then((ok) => ok && setDraft(null))}>Save machine</button>}
+                {saved && <button type="button" className="sk-small"
+                    onClick={() => void machineRequest('DELETE', saved).then((ok) => ok && set({ machine: '' }))}>Remove machine</button>}
+            </div>
+        </Section>
+    );
+}
+
+const HEIGHT_LABELS: [Height['mode'], string][] = [
+    ['retract', 'From retract height'], ['feed', 'From feed height'], ['top', 'From top'], ['bottom', 'From bottom'],
+    ['hole top', 'From hole top'], ['hole bottom', 'From hole bottom'], ['contour', 'From selected contours'], ['selection', 'From a face, edge or point'], ['model top', 'From model top'],
+    ['model bottom', 'From model bottom'], ['stock top', 'From stock top'], ['stock bottom', 'From stock bottom'], ['origin', 'Absolute (from origin)'],
+];
+// A height cannot refer to itself or to one above it in the chain.
+// References to picked geometry that an operation type does not have.
+const SURFACE_ONLY: Height['mode'][] = ['hole top', 'hole bottom', 'contour'];
+const NOT_PICKED: Record<MillOperationType, Height['mode'][]> = {
+    face: ['hole top', 'hole bottom', 'contour'], drill: ['contour'], contour2d: ['hole top', 'hole bottom'], pocket2d: ['hole top', 'hole bottom'],
+    bore: ['contour'], circular: ['contour'], adaptive2d: ['hole top', 'hole bottom'],
+    chamfer2d: ['hole top', 'hole bottom'], slot: ['hole top', 'hole bottom'], thread: ['contour'], trace: ['hole top', 'hole bottom'],
+    pocket3d: SURFACE_ONLY, parallel3d: SURFACE_ONLY, contour3d: SURFACE_ONLY, horizontal3d: SURFACE_ONLY, radial3d: SURFACE_ONLY, spiral3d: SURFACE_ONLY, scallop3d: SURFACE_ONLY, pencil3d: SURFACE_ONLY, ramp3d: SURFACE_ONLY,
+};
+const BARRED: Record<HeightName, Height['mode'][]> = {
+    clearance: [], retract: ['retract'], feed: ['retract', 'feed'], top: ['retract', 'feed', 'top'], bottom: ['retract', 'feed', 'bottom'],
+};
+
+const WHAT: Record<MillOperationType, { tool: string; box: string; note: string }> = {
+    face: { tool: 'Choose a milling tool with a flat end.', box: '', note: '' },
+    drill: {
+        tool: 'Choose a drill, or another tool that cuts straight down.', box: 'Holes',
+        note: 'Click the walls or the round edges of holes that run along the tool, or points to drill at. A point has no depth of its own: set the bottom height for it.',
+    },
+    contour2d: {
+        tool: 'Choose a milling tool.', box: 'Contour faces',
+        note: 'Click an edge or an upright wall to cut along the closed outline it belongs to, or a flat face square to the tool to go around the outside of it and inside its openings.',
+    },
+    adaptive2d: {
+        tool: 'Choose a milling tool with a flat end.', box: 'Pocket floors',
+        note: 'Click the floor of each pocket, one of its walls, or an edge of its outline. The pocket is cleared from the middle outwards in light cuts, around any islands standing on the floor.',
+    },
+    chamfer2d: {
+        tool: 'Choose a chamfer mill, or another tool with a tapered end.', box: 'Contour faces',
+        note: 'Click the sharp edges to break, an upright wall above them, or a flat face to take all its outlines. The chamfer is cut at the height of the edge.',
+    },
+    slot: {
+        tool: 'Choose a milling tool as wide as the slot.', box: 'Slot floors',
+        note: 'Click the floor of each slot, one of its walls, or an edge of its outline. The tool runs along the middle of the slot only.',
+    },
+    thread: {
+        tool: 'Choose a thread mill smaller than the holes.', box: 'Holes',
+        note: 'Click the walls or the round edges of holes that run along the tool. The hole\'s diameter is taken as the thread\'s largest diameter.',
+    },
+    trace: {
+        tool: 'Choose a milling tool.', box: 'Contours',
+        note: 'Click the edges to follow. The tip of the tool runs along them at their own height plus the axial offset; edges that meet are followed in one run.',
+    },
+    pocket3d: { tool: 'Choose a milling tool for roughing.', box: '', note: 'Roughing: the stock around and above the part is cleared level by level, leaving the stock to leave on every surface.' },
+    parallel3d: { tool: 'Choose a ball end mill, or another milling tool.', box: '', note: 'Finishing: parallel passes over the whole part, each following its surface.' },
+    contour3d: { tool: 'Choose a milling tool.', box: '', note: 'Finishing for steep walls: passes around the part at fixed heights, from the top down.' },
+    horizontal3d: { tool: 'Choose a milling tool with a flat end.', box: '', note: 'Finishing for flat areas: every level face of the part is cleared at its own height.' },
+    radial3d: { tool: 'Choose a ball end mill, or another milling tool.', box: '', note: 'Finishing: passes out from a centre like spokes, each following the surface.' },
+    scallop3d: { tool: 'Choose a ball end mill, or another milling tool.', box: '', note: 'Finishing: passes inwards from the part\'s edge, an even distance apart measured along the surface. Walls steeper than about 80 degrees are left to Contour.' },
+    ramp3d: { tool: 'Choose a milling tool.', box: '', note: 'Finishing for steep walls: the tool ramps down along the wall without stopping, in place of stepping from level to level. Shallow areas and floors are left to Scallop, Parallel or Horizontal.' },
+    pencil3d: { tool: 'Choose a ball end mill.', box: '', note: 'Finishing: one pass along the inside corners the tool cannot reach into, where two surfaces meet.' },
+    spiral3d: { tool: 'Choose a ball end mill, or another milling tool.', box: '', note: 'Finishing: one spiral pass from a centre outwards, following the surface.' },
+    bore: {
+        tool: 'Choose a milling tool smaller than the holes.', box: 'Holes',
+        note: 'Click the walls or the round edges of holes that run along the tool. Each is made from solid by helixes, out to its wall.',
+    },
+    circular: {
+        tool: 'Choose a milling tool smaller than the holes.', box: 'Holes',
+        note: 'Click the walls or the round edges of holes that run along the tool. The holes must already be open: the tool goes straight down the middle.',
+    },
+    pocket2d: {
+        tool: 'Choose a milling tool with a flat end.', box: 'Pocket floors',
+        note: 'Click the floor of each pocket, one of its walls, or an edge of its outline. The pocket is cleared inside the outline, around any islands standing on the floor.',
+    },
+};
+
+/** Publishes the heights' selection boxes to the view while the Heights tab is open. */
+function HeightBoxes({ editing, fields, values, put }: { editing: Editing; fields: Field[]; values: Values; put: (name: HeightName, items: PickItem[]) => void }) {
+    const part = useStudio((s) => s.history?.parts.find((p) => p.id === editing.job.part) ?? null);
+    const tool = useMemo(() => ({ id: 'cam-heights', label: 'Heights', icon: '' }) as ToolDef, []);
+    const ctx = useMemo((): Ctx => ({ part, project: null, edit: null }), [part]);
+    usePickBoxes(tool, ctx, fields, values, (next) => {
+        for (const field of fields) {
+            if (next[field.key] !== values[field.key]) {
+                put(field.key as HeightName, next[field.key] as PickItem[]);
+            }
+        }
+    });
+    return null;
+}
+
+/** The selection box of an operation: clicks on the part's faces go into it while this tab is open. */
+function GeometryPicks({ editing, op, set }: { editing: Editing; op: DrillOperation | ContourOperation | PocketOperation | BoreOperation | CircularOperation | AdaptiveOperation | ChamferOperation | SlotOperation | ThreadOperation | TraceOperation; set: (change: Partial<CamOperation>) => void }) {
+    const part = useStudio((s) => s.history?.parts.find((p) => p.id === editing.job.part) ?? null);
+    const field = useMemo((): Field => ({ key: 'faces', label: WHAT[op.type].box, kind: 'pick', entities: op.type === 'drill' ? ['edge', 'face', 'vertex'] : op.type === 'trace' ? ['edge'] : ['edge', 'face'], multi: true }), [op.type]);
+    const tool = useMemo(() => ({ id: `cam-${op.type}-geometry`, label: field.label, icon: '' }) as ToolDef, [op.type]);
+    const ctx = useMemo((): Ctx => ({ part, project: null, edit: null }), [part]);
+    const values = useMemo((): Values => ({
+        faces: [...itemsOf(op.geometry.edges, op.geometry.faces), ...(op.geometry.points ?? []).map((at): PickItem => ({ kind: 'vertex', at: [...at] }))],
+    }), [op.geometry]);
+    const put = (items: Values[string]) => set({
+        geometry: {
+            faces: faceRefs(items as PickItem[]), edges: edgePoints(items as PickItem[]),
+            points: (items as PickItem[]).flatMap((i) => i.kind === 'vertex' ? [[...i.at]] : []),
+        },
+    } as Partial<CamOperation>);
+    usePickBoxes(tool, ctx, [field], values, (next) => put(next.faces));
+    return (
+        <>
+            <div className="cam-model-box">
+                <PickList field={field} values={values} change={(_key, items) => put(items)} />
+            </div>
+            {op.type !== 'drill' && op.type !== 'bore' && op.type !== 'circular' && op.type !== 'thread' && op.type !== 'trace' && (
+                <>
+                    <button type="button" className="sk-small cam-library" disabled title="Not built yet">Reverse</button>
+                    <fieldset disabled title="An edge or wall always brings the whole closed outline it belongs to">
+                        <CheckField label="Tangent propagation" value onChange={() => { }} />
+                    </fieldset>
+                    <fieldset disabled title="Not built yet">
+                        <CheckField label="Propagate along Z" value={false} onChange={() => { }} />
+                    </fieldset>
+                </>
+            )}
+            <p className="tb-note">{WHAT[op.type].note}</p>
+        </>
+    );
+}
+
+function OperationForm({ editing }: { editing: Editing }) {
+    const [tab, setTab] = useState<typeof TABS[number][0]>('tool');
+    const preview = useJobs((s) => s.preview);
+    const type = editing.type;
+    const raw = editing.operation;
+    // Turning operations have a form of their own (TurnForm.tsx).
+    if (type === 'manualNc' || isTurnType(type) || (raw && (isTurnOperation(raw) || raw.type === 'manualNc'))) {
+        return null;
+    }
+    const op = raw;
+    const kind = OPERATION_KINDS[type].label;
+    const set = (change: Partial<CamOperation>) => useJobs.setState({ editing: { ...editing, operation: { ...op!, ...change } as CamOperation } });
+    const feeds = (change: Partial<MillOperation['feeds']>) => set({ feeds: { ...op!.feeds, ...change } });
+    const linking = (change: Partial<MillOperation['linking']>) => set({ linking: { ...op!.linking, ...change } });
+    const mm = (label: string, value: number, change: (v: number) => void, unit = 'mm') => <NumberField label={label} unit={unit} value={value} onChange={change} />;
+    const rate = (label: string, value: number, change: (v: number) => void) => mm(label, value, change, 'mm/min');
+    const library = (
+        <button type="button" className="sk-small cam-library" onClick={chooseTool}>Library...</button>
+    );
+    if (!op) {
+        return (
+            <Form name={editing.operationName} kind={kind}>
+                <Section title="Tool: none">{library}<p className="tb-note">{WHAT[type].tool}</p></Section>
+            </Form>
+        );
+    }
+    // Why this operation has no toolpath in the view, if it has none.
+    const error = preview?.operations.find((o) => o.id === op.id)?.error;
+    const d = num(op.tool.body, 'diameter') * unitScale(op.tool);
+    const flutes = num(op.tool.body, 'number-of-flutes');
+    const { feeds: f, linking: l } = op;
+    // Drilling has a cycle in place of passes, and no linking of its own.
+    const holes = op.type === 'drill' || op.type === 'bore' || op.type === 'circular' || op.type === 'thread';
+    const shown = TABS.filter(([id]) => op.type !== 'drill' || id !== 'linking');
+    const tabs = (
+        <div className="cam-icon-tabs" role="tablist">
+            {shown.map(([id, label, icon]) => {
+                const title = id === 'passes' && op.type === 'drill' ? 'Cycle' : label;
+                return (
+                    <button key={id} type="button" role="tab" aria-selected={tab === id} className={tab === id ? 'on' : ''} title={title} aria-label={title} onClick={() => setTab(id)}>
+                        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6">{icon}</svg>
+                    </button>
+                );
+            })}
+        </div>
+    );
+    const milling = op.type !== 'drill';
+    // A height set from a face, an edge or a point clicked on the part: one selection box each.
+    const heightField = (name: HeightName): Field => ({ key: name, label: `${name[0].toUpperCase()}${name.slice(1)} height from`, kind: 'pick', entities: ['face', 'edge', 'vertex'] });
+    const heightFields = (Object.keys(BARRED) as HeightName[]).filter((name) => op.heights[name].mode === 'selection').map(heightField);
+    const heightValues: Values = Object.fromEntries((Object.keys(BARRED) as HeightName[]).map((name) => {
+        const pick = op.heights[name].pick;
+        return [name, pick ? [{ kind: pick.kind, at: [...pick.at], ...(pick.normal ? { normal: [...pick.normal] } : {}) } as PickItem] : []];
+    }));
+    const putHeightPick = (name: HeightName, items: PickItem[]) => {
+        const item = items[items.length - 1];
+        const pick = item && item.kind !== 'ref' ? { kind: item.kind, at: [...item.at] as [number, number, number], ...(item.kind === 'face' && item.normal ? { normal: [...item.normal] as [number, number, number] } : {}) } : undefined;
+        const { pick: _old, ...rest } = op.heights[name];
+        set({ heights: { ...op.heights, [name]: pick ? { ...rest, pick } : rest } });
+    };
+    // A pocket is entered by its ramp and left straight up, so it has no lead feedrates.
+    const leads = op.type === 'face' || op.type === 'contour2d' || op.type === 'bore' || op.type === 'circular' || op.type === 'adaptive2d' || op.type === 'chamfer2d' || op.type === 'thread';
+    const depths = (p: { multipleDepths: boolean; maxStepdown: number }, put: (change: { multipleDepths?: boolean; maxStepdown?: number }) => void) => (
+        <>
+            <CheckField label="Multiple depths" value={p.multipleDepths} onChange={(multipleDepths) => put({ multipleDepths })} />
+            {p.multipleDepths && mm('Maximum roughing stepdown', p.maxStepdown, (maxStepdown) => put({ maxStepdown }))}
+        </>
+    );
+    const stockToLeave = (p: { stockToLeave: boolean; radialStock: number; axialStock: number }, put: (change: { stockToLeave?: boolean; radialStock?: number; axialStock?: number }) => void) => (
+        <Section title="Stock to leave" tick={p.stockToLeave} onTick={(on) => put({ stockToLeave: on })}>
+            {mm('Radial (wall) stock to leave', p.radialStock, (radialStock) => put({ radialStock }))}
+            {mm('Axial (floor) stock to leave', p.axialStock, (axialStock) => put({ axialStock }))}
+        </Section>
+    );
+    const directions: [string, string][] = [['climb', 'Climb'], ['conventional', 'Conventional']];
+    const rapids = (
+        <Section title="Linking">
+            <SelectField label="High feedrate mode" value={l.rapidMode} onChange={(v) => linking({ rapidMode: v as typeof l.rapidMode })}
+                options={[['preserve', 'Preserve rapid movement'], ['axial-radial', 'Preserve axial and radial rapid movement'], ['axial', 'Preserve axial rapid movement'],
+                    ['radial', 'Preserve radial rapid movement'], ['single', 'Preserve single axis rapid movement'], ['always', 'Always use high feed']]} />
+            {l.rapidMode !== 'preserve' && rate('High feedrate', l.highFeed, (highFeed) => linking({ highFeed }))}
+            <CheckField label="Allow rapid retract" value={l.rapidRetract} onChange={(rapidRetract) => linking({ rapidRetract })} />
+            {op.type === 'face' && <CheckField label="Keep tool down" value={l.keepDown} onChange={(keepDown) => linking({ keepDown })} />}
+            {op.type === 'face' && l.keepDown && mm('Maximum stay-down distance', l.stayDown, (stayDown) => linking({ stayDown }))}
+        </Section>
+    );
+    return (
+        <Form name={editing.operationName} kind={kind} tabs={tabs}>
+            {error && <p className="cam-error">No toolpath: {error}</p>}
+            {tab === 'tool' && (
+                <>
+                    <Section title={`Tool: T${num(op.tool.nc, 'number')} ${op.tool.description || op.tool.type}`}>
+                        {library}
+                        <div className="cam-op-tool"><ToolPreview tool={op.tool} /></div>
+                        <SelectField label="Coolant" value={f.coolant || 'disabled'} options={COOLANTS} onChange={(coolant) => feeds({ coolant })} />
+                    </Section>
+                    <Section title="Feed & speed">
+                        {mm('Spindle speed', f.rpm, (rpm) => feeds({ rpm }), 'rpm')}
+                        <NumberField label="Surface speed" unit="m/min" decimals={4} value={surfaceSpeed(d, f.rpm, 'millimeters')} onChange={(v) => feeds({ rpm: rpmForSurfaceSpeed(d, v, 'millimeters') })} />
+                        {milling && rate('Cutting feedrate', f.cutting, (cutting) => feeds(leads ? { cutting } : { cutting, leadIn: cutting, leadOut: cutting }))}
+                        {milling && flutes > 0 && <NumberField label="Feed per tooth" unit="mm" decimals={7} value={feedPerTooth(f.cutting, f.rpm, flutes)} onChange={(v) => feeds({ cutting: v * f.rpm * flutes })} />}
+                        {leads && rate('Lead-in feedrate', f.leadIn, (leadIn) => feeds({ leadIn }))}
+                        {leads && rate('Lead-out feedrate', f.leadOut, (leadOut) => feeds({ leadOut }))}
+                        {rate(op.type === 'pocket2d' || op.type === 'adaptive2d' ? 'Ramp and plunge feedrate' : 'Plunge feedrate', f.plunge, (plunge) => feeds({ plunge }))}
+                        <NumberField label="Feed per revolution" unit="mm" decimals={7} value={f.rpm > 0 ? f.plunge / f.rpm : 0} onChange={(v) => feeds({ plunge: v * f.rpm })} />
+                    </Section>
+                </>
+            )}
+            {tab === 'geometry' && onSurface(op) && <p className="tb-note">{WHAT[op.type].note} There is nothing to pick. The part is read on a grid, so walls come out up to about one grid cell proud; a machining boundary is not built yet.</p>}
+            {tab === 'geometry' && op.type === 'face'
+                && <p className="tb-note">Facing covers the outline of the job's stock. Choosing stock contours and a tool orientation of the operation's own are not built yet.</p>}
+            {tab === 'geometry' && 'geometry' in op && (
+                <>
+                    <Section title={holes ? 'Holes' : op.type === 'trace' ? 'Contours' : 'Model'}>
+                        <GeometryPicks editing={editing} op={op} set={set} />
+                        {op.type === 'drill' && (
+                            <CheckField label="Select same diameter" value={op.drill.sameDiameter} onChange={(sameDiameter) => set({ drill: { ...op.drill, sameDiameter } })} />
+                        )}
+                    </Section>
+                    {!holes && <Section title="Stock contours" soon />}
+                    {op.type === 'contour2d' && (() => {
+                        const p = op.contour;
+                        const put = (change: Partial<typeof p>) => set({ contour: { ...p, ...change } });
+                        const mm = (label: string, value: number, change: (v: number) => void) => <NumberField label={label} unit="mm" value={value} onChange={change} />;
+                        return (
+                            <Section title="Tabs" tick={!!p.tabs} onTick={(tabs) => put({ tabs, tabShape: p.tabShape ?? 'rectangular', tabWidth: p.tabWidth ?? 6, tabHeight: p.tabHeight ?? 2, tabDistance: p.tabDistance ?? 50 })}>
+                                <SelectField label="Tab shape" value={p.tabShape ?? 'rectangular'} options={[['rectangular', 'Rectangular'], ['triangular', 'Triangular']]}
+                                    onChange={(tabShape) => put({ tabShape: tabShape as 'rectangular' | 'triangular' })} />
+                                {mm('Tab width', p.tabWidth ?? 6, (tabWidth) => put({ tabWidth }))}
+                                {mm('Tab height', p.tabHeight ?? 2, (tabHeight) => put({ tabHeight }))}
+                                <SelectField label="Tab positioning" value="distance" options={[['distance', 'By distance']]} onChange={() => { }} />
+                                {mm('Tab distance', p.tabDistance ?? 50, (tabDistance) => put({ tabDistance }))}
+                                <p className="tb-note">Tabs are spread evenly along the outline. Placing them at picked points is not built yet.</p>
+                            </Section>
+                        );
+                    })()}
+                    {op.type === 'drill' && (
+                        <Section title="Order">
+                            <CheckField label="Order by depth" value={op.drill.orderByDepth} onChange={(orderByDepth) => set({ drill: { ...op.drill, orderByDepth } })} />
+                            <CheckField label="Optimize order" value={op.drill.optimizeOrder} onChange={(optimizeOrder) => set({ drill: { ...op.drill, optimizeOrder } })} />
+                        </Section>
+                    )}
+                    <Section title="Tool orientation" soon />
+                    {!holes && <Section title="Rest machining" soon />}
+                </>
+            )}
+            {tab === 'heights' && (
+                <Section title="Heights">
+                    <HeightBoxes editing={editing} fields={heightFields} values={heightValues} put={putHeightPick} />
+                    {(Object.keys(BARRED) as HeightName[]).map((name) => {
+                        const h = op.heights[name];
+                        const put = (change: Partial<Height>) => set({ heights: { ...op.heights, [name]: { ...h, ...change } } });
+                        const title = `${name[0].toUpperCase()}${name.slice(1)} height`;
+                        return (
+                            <div key={name} className="cam-height">
+                                <SelectField label={title} value={h.mode} onChange={(mode) => put({ mode: mode as Height['mode'] })}
+                                    options={HEIGHT_LABELS.filter(([m]) => !BARRED[name].includes(m) && !NOT_PICKED[op.type].includes(m))} />
+                                {h.mode === 'selection' && (
+                                    <div className="cam-height-pick">
+                                        <PickList field={heightField(name)} values={heightValues} change={(_key, items) => putHeightPick(name, items as PickItem[])} />
+                                    </div>
+                                )}
+                                {mm(`${title} offset`, h.offset, (offset) => put({ offset }))}
+                            </div>
+                        );
+                    })}
+                    {op.type === 'drill' && (
+                        <>
+                            <CheckField label="Drill tip through bottom" value={op.drill.tipThroughBottom} onChange={(tipThroughBottom) => set({ drill: { ...op.drill, tipThroughBottom } })} />
+                            {op.drill.tipThroughBottom && mm('Break-through depth', op.drill.breakThrough, (breakThrough) => set({ drill: { ...op.drill, breakThrough } }))}
+                        </>
+                    )}
+                </Section>
+            )}
+            {tab === 'passes' && op.type === 'face' && <FacePasses op={op} set={set} />}
+            {tab === 'passes' && op.type === 'drill' && <DrillCycle op={op} set={set} />}
+            {tab === 'passes' && onSurface(op) && (() => {
+                const p = ownSettings(op) as Record<string, number | boolean | string>;
+                const key = OPERATION_KINDS[op.type].key;
+                const put = (change: Record<string, number | boolean | string>) => set({ [key]: { ...p, ...change } } as Partial<CamOperation>);
+                const has = (name: string) => name in p;
+                const number = (name: string, label: string, unit = 'mm') => has(name) && mm(label, p[name] as number, (v) => put({ [name]: v }), unit);
+                const tick = (name: string, label: string) => has(name) && <CheckField label={label} value={p[name] as boolean} onChange={(v) => put({ [name]: v })} />;
+                return (
+                    <>
+                        <Section title={OPERATION_KINDS[op.type].label}>
+                            {number('tolerance', 'Tolerance')}
+                            {number('stepover', op.type === 'pocket3d' || op.type === 'horizontal3d' ? 'Maximum stepover' : 'Stepover')}
+                            {number('passAngle', 'Pass direction', 'deg')}
+                            {number('angularStep', 'Angular step', 'deg')}
+                            {number('angleFrom', 'Angle from', 'deg')}
+                            {number('angleTo', 'Angle to', 'deg')}
+                            {tick('useModelCenter', 'Centre on the part')}
+                            {has('centerX') && !p.useModelCenter && number('centerX', 'Centre X')}
+                            {has('centerY') && !p.useModelCenter && number('centerY', 'Centre Y')}
+                            {number('innerRadius', 'Inner radius')}
+                            {number('outerRadius', 'Outer radius (0: the whole part)')}
+                            {tick('clockwise', 'Clockwise')}
+                            {has('direction') && <SelectField label="Direction" value={p.direction as string} onChange={(v) => put({ direction: v })}
+                                options={op.type === 'parallel3d' || op.type === 'radial3d' || op.type === 'scallop3d' ? [...directions, ['both', 'Both ways']] : directions} />}
+                            {tick('linkFromInsideToOutside', 'From the inside outwards')}
+                            {tick('multipleDepths', 'Multiple depths')}
+                            {(!has('multipleDepths') || p.multipleDepths) && number('maxStepdown', has('multipleDepths') ? 'Maximum roughing stepdown' : 'Maximum stepdown')}
+                            {tick('limitStepovers', 'Limit the number of stepovers')}
+                            {has('numberOfStepovers') && p.limitStepovers && number('numberOfStepovers', 'Number of stepovers', '')}
+                            {number('bitangencyAngle', 'Bitangency angle', 'deg')}
+                            {number('minimumLength', 'Shortest pass kept')}
+                            {tick('flatAreaDetection', 'Flat area detection')}
+                            {tick('machineOutside', 'Also machine beside the part')}
+                        </Section>
+                        <Section title="Stock to leave" tick={p.stockToLeave as boolean} onTick={(stockToLeave) => put({ stockToLeave })}>
+                            {number('radialStock', 'Radial (wall) stock to leave')}
+                            {number('axialStock', 'Axial (floor) stock to leave')}
+                        </Section>
+                    </>
+                );
+            })()}
+            {tab === 'linking' && onSurface(op) && (
+                <>
+                    {rapids}
+                    {op.type === 'pocket3d' && (
+                        <Section title="Ramp">
+                            {mm('Ramping angle', op.pocket3d.rampAngle, (rampAngle) => set({ pocket3d: { ...op.pocket3d, rampAngle } }), 'deg')}
+                            {mm('Ramp clearance height', op.pocket3d.rampClearance, (rampClearance) => set({ pocket3d: { ...op.pocket3d, rampClearance } }))}
+                            {mm('Helical ramp diameter', op.pocket3d.helixDiameter, (helixDiameter) => set({ pocket3d: { ...op.pocket3d, helixDiameter } }))}
+                        </Section>
+                    )}
+                </>
+            )}
+            {tab === 'passes' && op.type === 'chamfer2d' && (() => {
+                const p = op.chamfer;
+                const put = (change: Partial<typeof p>) => set({ chamfer: { ...p, ...change } });
+                return (
+                    <Section title="2D chamfer">
+                        {mm('Tolerance', p.tolerance, (tolerance) => put({ tolerance }))}
+                        <SelectField label="Sideways compensation" value={p.direction} options={directions} onChange={(v) => put({ direction: v as typeof p.direction })} />
+                        {mm('Chamfer width', p.chamferWidth, (chamferWidth) => put({ chamferWidth }))}
+                        {mm('Chamfer tip offset', p.tipOffset, (tipOffset) => put({ tipOffset }))}
+                        <p className="tb-note">The tip goes below the chamfer by the tip offset. A floor or wall close under the edge is not checked: look at the simulation.</p>
+                    </Section>
+                );
+            })()}
+            {tab === 'passes' && op.type === 'slot' && (() => {
+                const p = op.slot;
+                const put = (change: Partial<typeof p>) => set({ slot: { ...p, ...change } });
+                return (
+                    <>
+                        <Section title="Slot">
+                            {mm('Tolerance', p.tolerance, (tolerance) => put({ tolerance }))}
+                            {depths(p, put)}
+                            {mm('Ramping angle', p.rampAngle, (rampAngle) => put({ rampAngle }), 'deg')}
+                            <CheckField label="Repeat finishing pass" value={p.repeatFinishingPass} onChange={(repeatFinishingPass) => put({ repeatFinishingPass })} />
+                        </Section>
+                        <Section title="Stock to leave" tick={p.stockToLeave} onTick={(stockToLeave) => put({ stockToLeave })}>
+                            {mm('Axial (floor) stock to leave', p.axialStock, (axialStock) => put({ axialStock }))}
+                        </Section>
+                    </>
+                );
+            })()}
+            {tab === 'passes' && op.type === 'thread' && (() => {
+                const p = op.thread;
+                const put = (change: Partial<typeof p>) => set({ thread: { ...p, ...change } });
+                return (
+                    <>
+                        <Section title="Thread">
+                            {mm('Tolerance', p.tolerance, (tolerance) => put({ tolerance }))}
+                            {mm('Pitch diameter offset', p.pitchDiameterOffset, (pitchDiameterOffset) => put({ pitchDiameterOffset }))}
+                            <SelectField label="Threading hand" value={p.hand} options={[['right', 'Right handed'], ['left', 'Left handed']]} onChange={(v) => put({ hand: v as typeof p.hand })} />
+                            {mm('Thread pitch', p.pitch, (pitch) => put({ pitch }))}
+                            <CheckField label="Multiple passes" value={p.multiplePasses} onChange={(multiplePasses) => put({ multiplePasses })} />
+                            {p.multiplePasses && <NumberField label="Number of stepovers" unit="" decimals={0} value={p.stepovers} onChange={(v) => put({ stepovers: Math.max(1, Math.round(v)) })} />}
+                            {p.multiplePasses && mm('Stepover', p.stepover, (stepover) => put({ stepover }))}
+                            <SelectField label="Direction" value={p.direction} options={directions} onChange={(v) => put({ direction: v as typeof p.direction })} />
+                            <CheckField label="Repeat finishing pass" value={p.repeatFinishingPass} onChange={(repeatFinishingPass) => put({ repeatFinishingPass })} />
+                            <p className="tb-note">The hole must already be open. Hand and direction together decide whether the tool climbs or descends.</p>
+                        </Section>
+                        <Section title="Stock to leave" tick={p.stockToLeave} onTick={(stockToLeave) => put({ stockToLeave })}>
+                            {mm('Radial (wall) stock to leave', p.radialStock, (radialStock) => put({ radialStock }))}
+                        </Section>
+                    </>
+                );
+            })()}
+            {tab === 'passes' && op.type === 'trace' && (() => {
+                const p = op.trace;
+                const put = (change: Partial<typeof p>) => set({ trace: { ...p, ...change } });
+                return (
+                    <Section title="Trace">
+                        {mm('Axial offset', p.axialOffset, (axialOffset) => put({ axialOffset }))}
+                        <CheckField label="Repeat finishing pass" value={p.repeatFinishingPass} onChange={(repeatFinishingPass) => put({ repeatFinishingPass })} />
+                        {mm('Pass extension', p.passExtension, (passExtension) => put({ passExtension }))}
+                        <CheckField label="Axial offset passes" value={p.axialPasses} onChange={(axialPasses) => put({ axialPasses })} />
+                        {p.axialPasses && mm('Maximum roughing stepdown', p.maxStepdown, (maxStepdown) => put({ maxStepdown }))}
+                        {p.axialPasses && <NumberField label="Number of stepdowns" unit="" decimals={0} value={p.stepdowns} onChange={(v) => put({ stepdowns: Math.max(1, Math.round(v)) })} />}
+                        <CheckField label="Both ways" value={p.bothWays} onChange={(bothWays) => put({ bothWays })} />
+                        <p className="tb-note">The tip follows the edges themselves: an axial offset below 0 cuts into the part by that much.</p>
+                    </Section>
+                );
+            })()}
+            {tab === 'linking' && (op.type === 'slot' || op.type === 'trace' || op.type === 'thread') && (
+                <>
+                    {rapids}
+                    {op.type === 'thread' && (
+                        <Section title="Leads & transitions">
+                            {mm('Horizontal lead-in/out radius', op.thread.leadRadius, (leadRadius) => set({ thread: { ...op.thread, leadRadius } }))}
+                            <CheckField label="Lead to center" value={op.thread.leadToCenter} onChange={(leadToCenter) => set({ thread: { ...op.thread, leadToCenter } })} />
+                        </Section>
+                    )}
+                </>
+            )}
+            {tab === 'passes' && op.type === 'adaptive2d' && (() => {
+                const p = op.adaptive;
+                const put = (change: Partial<typeof p>) => set({ adaptive: { ...p, ...change } });
+                return (
+                    <>
+                        <Section title="2D adaptive clearing">
+                            {mm('Tolerance', p.tolerance, (tolerance) => put({ tolerance }))}
+                            {mm('Optimal load', p.optimalLoad, (optimalLoad) => put({ optimalLoad }))}
+                            {mm('Minimum cutting radius', p.minCuttingRadius, (minCuttingRadius) => put({ minCuttingRadius }))}
+                            {depths(p, put)}
+                            <SelectField label="Direction" value={p.direction} options={directions} onChange={(v) => put({ direction: v as typeof p.direction })} />
+                            <p className="tb-note">The width of cut stays near the optimal load; in tight places between a wall and an island it can reach about two and a half times that.</p>
+                        </Section>
+                        {stockToLeave(p, put)}
+                    </>
+                );
+            })()}
+            {tab === 'linking' && op.type === 'adaptive2d' && (() => {
+                const p = op.adaptive;
+                const put = (change: Partial<typeof p>) => set({ adaptive: { ...p, ...change } });
+                return (
+                    <>
+                        {rapids}
+                        <Section title="Leads & transitions">
+                            {mm('Lift height', p.liftHeight, (liftHeight) => put({ liftHeight }))}
+                            {rate('No-engagement feedrate', p.noEngagementFeed, (noEngagementFeed) => put({ noEngagementFeed }))}
+                        </Section>
+                        <Section title="Ramp">
+                            {mm('Ramping angle', p.rampAngle, (rampAngle) => put({ rampAngle }), 'deg')}
+                            {mm('Ramp clearance height', p.rampClearance, (rampClearance) => put({ rampClearance }))}
+                            {mm('Helical ramp diameter', p.helixDiameter, (helixDiameter) => put({ helixDiameter }))}
+                        </Section>
+                    </>
+                );
+            })()}
+            {tab === 'passes' && (op.type === 'bore' || op.type === 'circular') && (() => {
+                const p = op.type === 'bore' ? op.bore : op.circular;
+                const put = (change: Partial<BoreOperation['bore']> & Partial<CircularOperation['circular']>) => set(
+                    (op.type === 'bore' ? { bore: { ...op.bore, ...change } } : { circular: { ...op.circular, ...change } }) as Partial<CamOperation>);
+                return (
+                    <>
+                        <Section title={op.type === 'bore' ? 'Bore' : 'Circular'}>
+                            {mm('Tolerance', p.tolerance, (tolerance) => put({ tolerance }))}
+                            {op.type === 'bore' && mm('Pitch', op.bore.pitch, (pitch) => put({ pitch }))}
+                            <CheckField label="Multiple passes" value={p.multiplePasses} onChange={(multiplePasses) => put({ multiplePasses })} />
+                            {p.multiplePasses && <NumberField label="Number of stepovers" unit="" decimals={0} value={p.stepovers} onChange={(v) => put({ stepovers: Math.max(1, Math.round(v)) })} />}
+                            {p.multiplePasses && mm('Stepover', p.stepover, (stepover) => put({ stepover }))}
+                            {op.type === 'bore' && <CheckField label="Finishing passes" value={op.bore.finishingPass} onChange={(finishingPass) => put({ finishingPass })} />}
+                            {op.type === 'bore' && op.bore.finishingPass && mm('Finishing stepover', op.bore.finishingStepover, (finishingStepover) => put({ finishingStepover }))}
+                            {op.type === 'circular' && depths(op.circular, put)}
+                            {op.type === 'circular' && op.circular.multipleDepths
+                                && <CheckField label="Use even stepdowns" value={op.circular.evenStepdowns} onChange={(evenStepdowns) => put({ evenStepdowns })} />}
+                            <SelectField label="Direction" value={p.direction} options={directions} onChange={(v) => put({ direction: v as typeof p.direction })} />
+                            <CheckField label="Repeat finishing pass" value={p.repeatFinishingPass} onChange={(repeatFinishingPass) => put({ repeatFinishingPass })} />
+                            {op.type === 'bore' && <p className="tb-note">The hole is made from solid: helixes further in are added by themselves, so nothing is left standing in the middle.</p>}
+                        </Section>
+                        <Section title="Stock to leave" tick={p.stockToLeave} onTick={(stockToLeave) => put({ stockToLeave })}>
+                            {mm('Radial (wall) stock to leave', p.radialStock, (radialStock) => put({ radialStock }))}
+                        </Section>
+                    </>
+                );
+            })()}
+            {tab === 'linking' && (op.type === 'bore' || op.type === 'circular') && (
+                <>
+                    {rapids}
+                    {op.type === 'circular' && (
+                        <Section title="Leads & transitions">
+                            {mm('Horizontal lead-in/out radius', op.circular.leadRadius, (leadRadius) => set({ circular: { ...op.circular, leadRadius } }))}
+                            <CheckField label="Lead to center" value={op.circular.leadToCenter} onChange={(leadToCenter) => set({ circular: { ...op.circular, leadToCenter } })} />
+                        </Section>
+                    )}
+                </>
+            )}
+            {tab === 'passes' && op.type === 'contour2d' && (() => {
+                const p = op.contour;
+                const put = (change: Partial<typeof p>) => set({ contour: { ...p, ...change } });
+                return (
+                    <>
+                        <Section title="Passes">
+                            {mm('Tolerance', p.tolerance, (tolerance) => put({ tolerance }))}
+                            <SelectField label="Sideways compensation" value={p.direction} options={directions} onChange={(v) => put({ direction: v as typeof p.direction })} />
+                            <CheckField label="Roughing passes" value={p.roughingPasses} onChange={(roughingPasses) => put({ roughingPasses })} />
+                            {p.roughingPasses && <NumberField label="Number of roughing passes" unit="" decimals={0} value={p.roughingCount} onChange={(v) => put({ roughingCount: Math.max(1, Math.round(v)) })} />}
+                            {p.roughingPasses && mm('Roughing stepover', p.roughingStepover, (roughingStepover) => put({ roughingStepover }))}
+                            {depths(p, put)}
+                        </Section>
+                        {stockToLeave(p, put)}
+                    </>
+                );
+            })()}
+            {tab === 'passes' && op.type === 'pocket2d' && (() => {
+                const p = op.pocket;
+                const put = (change: Partial<typeof p>) => set({ pocket: { ...p, ...change } });
+                return (
+                    <>
+                        <Section title="Passes">
+                            {mm('Tolerance', p.tolerance, (tolerance) => put({ tolerance }))}
+                            <SelectField label="Sideways compensation" value={p.direction} options={directions} onChange={(v) => put({ direction: v as typeof p.direction })} />
+                            {mm('Maximum stepover', p.stepover, (stepover) => put({ stepover }))}
+                            <CheckField label="Finishing pass" value={p.finishingPass} onChange={(finishingPass) => put({ finishingPass })} />
+                            {p.finishingPass && mm('Finishing stepover', p.finishingStepover, (finishingStepover) => put({ finishingStepover }))}
+                            {depths(p, put)}
+                        </Section>
+                        {stockToLeave(p, put)}
+                    </>
+                );
+            })()}
+            {tab === 'linking' && op.type === 'face' && (
+                <>
+                    {rapids}
+                    <Section title="Leads & transitions">
+                        <CheckField label="Lead-in (entry)" value={l.leadIn} onChange={(leadIn) => linking({ leadIn })} />
+                        {l.leadIn && mm('Vertical lead-in radius', l.leadRadius, (leadRadius) => linking({ leadRadius }))}
+                        <CheckField label="Lead-out (exit)" value={l.leadOut} onChange={(leadOut) => linking({ leadOut })} />
+                        {l.leadOut && <CheckField label="Same as lead-in" value={l.sameAsLeadIn} onChange={(sameAsLeadIn) => linking({ sameAsLeadIn })} />}
+                        {l.leadOut && !l.sameAsLeadIn && mm('Vertical lead-out radius', l.leadOutRadius, (leadOutRadius) => linking({ leadOutRadius }))}
+                        <SelectField label="Transition method" value={l.transition} onChange={(v) => linking({ transition: v as typeof l.transition })}
+                            options={[['none', 'No contact'], ['straight', 'Straight line'], ['smooth', 'Smooth']]} />
+                    </Section>
+                </>
+            )}
+            {tab === 'linking' && (op.type === 'contour2d' || op.type === 'chamfer2d') && (() => {
+                const p: { leadIn: ContourLead; leadOut: ContourLead; sameAsLeadIn: boolean } = op.type === 'contour2d' ? op.contour : op.chamfer;
+                const put = (change: Partial<typeof p>) => set((op.type === 'contour2d' ? { contour: { ...op.contour, ...change } } : { chamfer: { ...op.chamfer, ...change } }) as Partial<CamOperation>);
+                const lead = (name: string, value: ContourLead, change: (v: ContourLead) => void) => (
+                    <>
+                        {mm(`Horizontal ${name} radius`, value.radius, (radius) => change({ ...value, radius }))}
+                        {mm(`${name[0].toUpperCase()}${name.slice(1)} sweep angle`, value.sweep, (sweep) => change({ ...value, sweep }), 'deg')}
+                        {mm(`Linear ${name} distance`, value.length, (length) => change({ ...value, length }))}
+                    </>
+                );
+                return (
+                    <>
+                        {rapids}
+                        <Section title="Leads & transitions">
+                            <CheckField label="Lead-in (entry)" value={p.leadIn.on} onChange={(on) => put({ leadIn: { ...p.leadIn, on } })} />
+                            {p.leadIn.on && lead('lead-in', p.leadIn, (leadIn) => put({ leadIn }))}
+                            <CheckField label="Lead-out (exit)" value={p.leadOut.on} onChange={(on) => put({ leadOut: { ...p.leadOut, on } })} />
+                            {p.leadOut.on && <CheckField label="Same as lead-in" value={p.sameAsLeadIn} onChange={(sameAsLeadIn) => put({ sameAsLeadIn })} />}
+                            {p.leadOut.on && !p.sameAsLeadIn && lead('lead-out', p.leadOut, (leadOut) => put({ leadOut }))}
+                        </Section>
+                    </>
+                );
+            })()}
+            {tab === 'linking' && op.type === 'pocket2d' && (() => {
+                const p = op.pocket;
+                const put = (change: Partial<typeof p>) => set({ pocket: { ...p, ...change } });
+                return (
+                    <>
+                        {rapids}
+                        <Section title="Ramp">
+                            <SelectField label="Ramp type" value={p.rampType} options={[['helix', 'Helix'], ['plunge', 'Plunge']]} onChange={(v) => put({ rampType: v as typeof p.rampType })} />
+                            {p.rampType === 'helix' && mm('Ramping angle', p.rampAngle, (rampAngle) => put({ rampAngle }), 'deg')}
+                            {p.rampType === 'helix' && mm('Ramp clearance height', p.rampClearance, (rampClearance) => put({ rampClearance }))}
+                            {p.rampType === 'helix' && mm('Helical ramp diameter', p.helixDiameter, (helixDiameter) => put({ helixDiameter }))}
+                        </Section>
+                    </>
+                );
+            })()}
+        </Form>
+    );
+}
+
+const CYCLES: Record<typeof DRILL_CYCLES[number], string> = {
+    drilling: 'Drilling - rapid out', counterboring: 'Counterboring - dwell and rapid out', 'chip breaking': 'Chip breaking - partial retract',
+    'deep drilling': 'Deep drilling - full retract',
+};
+
+function DrillCycle({ op, set }: { op: DrillOperation; set: (change: Partial<CamOperation>) => void }) {
+    const p = op.drill;
+    const put = (change: Partial<typeof p>) => set({ drill: { ...p, ...change } });
+    const mm = (label: string, value: number, change: (v: number) => void, unit = 'mm') => <NumberField label={label} unit={unit} value={value} onChange={change} />;
+    const pecks = p.cycle === 'chip breaking' || p.cycle === 'deep drilling';
+    return (
+        <Section title="Cycle">
+            <SelectField label="Cycle type" value={p.cycle} options={DRILL_CYCLES.map((c) => [c, CYCLES[c]])} onChange={(v) => put({ cycle: v as typeof p.cycle })} />
+            {pecks && mm('Pecking depth', p.peckDepth, (peckDepth) => put({ peckDepth }))}
+            {pecks && mm('Pecking depth reduction', p.peckReduction, (peckReduction) => put({ peckReduction }))}
+            {pecks && mm('Minimum pecking depth', p.minPeck, (minPeck) => put({ minPeck }))}
+            {p.cycle === 'chip breaking' && mm('Accumulated pecking depth', p.accumulatedPeck, (accumulatedPeck) => put({ accumulatedPeck }))}
+            {pecks && mm('Chip break distance', p.chipBreak, (chipBreak) => put({ chipBreak }))}
+            {p.cycle !== 'counterboring' && <CheckField label="Dwell before retract" value={p.dwell} onChange={(dwell) => put({ dwell })} />}
+            {(p.dwell || p.cycle === 'counterboring') && mm('Dwelling period', p.dwellSeconds, (dwellSeconds) => put({ dwellSeconds }), 's')}
+            <p className="tb-note">The cycle is written out as plain moves, so it runs the same on any controller.</p>
+        </Section>
+    );
+}
+
+function FacePasses({ op, set }: { op: FaceOperation; set: (change: Partial<CamOperation>) => void }) {
+    const p = op.face;
+    const face = (change: Partial<typeof p>) => set({ face: { ...p, ...change } });
+    const mm = (label: string, value: number, change: (v: number) => void, unit = 'mm') => <NumberField label={label} unit={unit} value={value} onChange={change} />;
+    return (
+        <>
+            <Section title="Face">
+                {mm('Tolerance', p.tolerance, (tolerance) => face({ tolerance }))}
+                {mm('Stepover', p.stepover, (stepover) => face({ stepover }))}
+                {mm('Pass direction', p.passAngle, (passAngle) => face({ passAngle }), 'deg')}
+                {mm('Pass extension', p.passExtension, (passExtension) => face({ passExtension }))}
+                {mm('Stock offset', p.stockOffset, (stockOffset) => face({ stockOffset }))}
+                <CheckField label="Multiple depths" value={p.multipleDepths} onChange={(multipleDepths) => face({ multipleDepths })} />
+                {p.multipleDepths && (
+                    <>
+                        {mm('Maximum roughing stepdown', p.maxStepdown, (maxStepdown) => face({ maxStepdown }))}
+                        <CheckField label="Finishing step" value={p.finishingStep} onChange={(finishingStep) => face({ finishingStep })} />
+                        {p.finishingStep && mm('Finishing stepdown', p.finishStepdown, (finishStepdown) => face({ finishStepdown }))}
+                        {p.finishingStep && mm('Finish feedrate', p.finishFeed, (finishFeed) => face({ finishFeed }), 'mm/min')}
+                    </>
+                )}
+                <SelectField label="Direction" value={p.direction} onChange={(v) => face({ direction: v as typeof p.direction })}
+                    options={[['climb', 'Climb'], ['conventional', 'Conventional'], ['both', 'Both ways']]} />
+                <CheckField label="From other side" value={p.fromOtherSide} onChange={(fromOtherSide) => face({ fromOtherSide })} />
+            </Section>
+            <Section title="Stock to leave" tick={p.stockToLeave} onTick={(stockToLeave) => face({ stockToLeave })}>
+                {mm('Axial (floor) stock to leave', p.axialStock, (axialStock) => face({ axialStock }))}
+            </Section>
+        </>
+    );
+}

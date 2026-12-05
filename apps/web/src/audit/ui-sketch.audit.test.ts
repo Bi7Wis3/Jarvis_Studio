@@ -4,7 +4,7 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { loadSolver, solveGeometry } from '../solver';
 import { enterKey, sketchDown, sketchMove, sketchUp, startEditTool, useSketcher } from '../sketcher';
-import { ALL_TOOLS, ASSEMBLY_GROUPS, discardSketch, PART_GROUPS } from '../toolDefs';
+import { ALL_TOOLS, ASSEMBLY_GROUPS, CAM_GROUPS, discardSketch, PART_GROUPS } from '../toolDefs';
 import { confirmDiscard, isSketchForm, keepSketch, sketchPlaneText, sketchStatusText, useDiscardAsk } from '../sketchBar';
 import { lastSketchCommand } from '../sketchRepeat';
 import { begin, clicks, press } from './harness';
@@ -51,7 +51,7 @@ describe('leaving a sketch', () => {
     // Seen in the app (r2-view.mjs, step 9): a dimension selected (its form open), then Exit sketch: the left panel in
     // part mode still shows the Dimension form. The toolbar closes every sketch form when the sketch ends.
     it('every form only the sketcher has counts as a sketch form, and no tool of the part or assembly does', () => {
-        const model = new Set([...PART_GROUPS, ...ASSEMBLY_GROUPS].flatMap((g) => g.tools.map((t) => t.id)));
+        const model = new Set([...PART_GROUPS, ...ASSEMBLY_GROUPS, ...CAM_GROUPS].flatMap((g) => g.tools.map((t) => t.id)));
         expect(ALL_TOOLS.filter((t) => model.has(t.id) && isSketchForm(t)).map((t) => t.id)).toEqual([]);
         // Import, Open and Save As open from the File menu, not a toolbar; no-edit and script open from the tree (Edit body).
         const fileMenu = ['import', 'open-file', 'save-as'];

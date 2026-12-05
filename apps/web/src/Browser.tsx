@@ -1,3 +1,7 @@
+import { CamPanel } from './cam/CamPanel';
+import { SimSide } from './cam/SimSide';
+import { useSim } from './cam/simState';
+import { useCam } from './cam/camState';
 import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent, type ReactNode } from 'react';
 import { effectivePart, type FeatureFolder, type Part } from '@jarvis/core';
 import { labelInsets } from './Labels';
@@ -25,6 +29,8 @@ export function Browser() {
     const history = useStudio((s) => s.history);
     const workspace = useStudio((s) => s.workspace);
     const activePart = useStudio((s) => s.activePart);
+    const cam = useCam((s) => s.active);
+    const simulating = useSim((s) => s.open);
     const [open, setOpen] = useState(() => load(STORAGE_KEY, 'open') !== 'closed');
     const editingFeature = usePropertyManager((s) => s.open);
     // Rename and Delete from the view's menu happen in the components list: show it.
@@ -49,6 +55,14 @@ export function Browser() {
     const active = workspace === 'part' ? history.parts.find((p) => p.id === activePart) : undefined;
     // An instance is edited through its source design.
     const part = active?.instanceOf ? history.parts.find((p) => p.id === active.instanceOf) ?? active : active;
+    // CAM shows its jobs in place of the history, and its forms need the panel.
+    if (cam && part && !editingFeature) {
+        return (
+            <nav className="br cam-br" aria-label={`CAM jobs of ${part.name}`}>
+                {simulating ? <SimSide key={part.id} part={part} /> : <CamPanel key={part.id} part={part} />}
+            </nav>
+        );
+    }
     if (!open && !editingFeature) {
         return (
             <button type="button" className="br-toggle" onClick={() => setOpen(true)} title="Show browser">

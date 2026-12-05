@@ -27,6 +27,8 @@ import { runImport, type ImportJob, type ImportJobResult } from '../import/job.j
 import { withGraphics } from '../import/graphics.js';
 import { interimMesh } from './interimMesh.js';
 import { mateEntities, type MateEntityAnswer, type ModelMatePick } from './mateEntities.js';
+import { camGeometry, type CamGeometryOptions } from './camGeometry.js';
+import type { Frame, OperationGeometry, OperationPicks } from '@jarvis/core/cam';
 
 export type WorkerRequest =
     /** `interim`: send a coarse mesh first when this one will take a while (interimMesh.ts). */
@@ -51,7 +53,9 @@ export type WorkerRequest =
     | { id: number; type: 'faceOutline'; part: PartSpec; print: PrintSettings; context?: CombineContext; pick: { at: Vec3; normal?: Vec3 } }
     /** A drawing view: placed solids projected with hidden-line removal (drawingView.ts); items name a part by index. */
     | { id: number; type: 'drawingView'; parts: { part: PartSpec; context?: CombineContext }[]; print: PrintSettings;
-        items: { shape: number; matrix: number[] | null }[]; projection: Pick<ViewProjection, 'frame' | 'section' | 'quality'> };
+        items: { shape: number; matrix: number[] | null }[]; projection: Pick<ViewProjection, 'frame' | 'section' | 'quality'> }
+    /** The holes and flat regions of faces picked for a CAM operation, in the job's machining frame (camGeometry.ts). */
+    | { id: number; type: 'camGeometry'; part: PartSpec; print: PrintSettings; context?: CombineContext; frame: Frame; picks: OperationPicks; options: CamGeometryOptions };
 
 export type WorkerResponse =
     | { type: 'ready' }
@@ -70,6 +74,7 @@ export type WorkerResponse =
     | { id: number; ok: true; interferences: Interference[] }
     | { id: number; ok: true; outline: DxfEntity[] }
     | { id: number; ok: true; drawing: ViewGeometry }
+    | { id: number; ok: true; camGeometry: OperationGeometry }
     | { id: number; ok: false; error: string; partial?: MeshData }
     /** Before the answer to a mesh job: a coarse mesh of the same solid to show meanwhile. */
     | { id: number; interim: MeshData };
@@ -237,6 +242,14 @@ async function handle(request: WorkerRequest): Promise<void> {
             const shapes = request.parts.map(({ part, context }) => build(part, request.print, context).shape);
             const items = request.items.flatMap((i) => (shapes[i.shape] ? [{ shape: shapes[i.shape]!, matrix: i.matrix }] : []));
             port!.postMessage({ id: request.id, ok: true, drawing: projectDrawingView(items, request.projection) } satisfies WorkerResponse);
+        } else if (request.type === 'camGeometry') {
+            // A part whose history fails is not machined as far as it builds.
+            const built = build(request.part, request.print, request.context);
+            if (built.error || !built.shape) {
+                throw new Error(built.error ? `the part does not build: ${built.error}` : 'the part has no solid body to machine');
+            }
+            const geometry = camGeometry(built.shape, request.frame, request.picks, request.options);
+            port!.postMessage({ id: request.id, ok: true, camGeometry: geometry } satisfies WorkerResponse);
         } else if (request.type === 'import') {
             port!.postMessage({ id: request.id, ok: true, imported: await runImport(request.job) } satisfies WorkerResponse);
         } else {

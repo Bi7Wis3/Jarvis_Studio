@@ -10,6 +10,6 @@ export { fmt, attempt, fullPart, saveFeature } from './toolDefs/helpers';
 export { noEditTool } from './toolDefs/project';
 export { sketchEditTarget, sketchSteps, finishNeedsPanel, discardSketch, finishTool, finishPreviewCalls } from './toolDefs/sketchFinish';
 export { sketchPlaneTool } from './toolDefs/sketchStart';
-export { PART_GROUPS, SKETCH_GROUPS, ASSEMBLY_GROUPS, ALL_TOOLS, editorFor } from './toolDefs/toolbars';
+export { PART_GROUPS, SKETCH_GROUPS, ASSEMBLY_GROUPS, CAM_GROUPS, ALL_TOOLS, editorFor } from './toolDefs/toolbars';
 export { VIEWS, setView, fitView, perspectiveView } from './toolDefs/view';
 export type { Values, Result, Field, Ctx, PopupApi, UiSettings, ToolDef, ToolGroup } from './toolDefs/types';

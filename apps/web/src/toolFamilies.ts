@@ -31,6 +31,15 @@ const FAMILIES: (ToolFamily & { tools: string[] })[] = [
     { id: 'primitive', label: 'Primitives', tools: ['prim-box', 'prim-cylinder', 'prim-sphere', 'prim-cone', 'prim-torus', 'prim-tube', 'prim-wedge', 'prim-capsule'] },
     { id: 'display-style', label: 'Display style', tools: ['display-shadedEdges', 'display-shaded', 'display-hiddenRemoved', 'display-hiddenVisible',
         'display-wireframe', 'display-see-through'] },
+    // CAM: each menu of the ribbon is one button with a flyout.
+    { id: 'cam-drilling', label: 'Drilling', tools: ['cam-drilling-drill-wizard', 'cam-drilling-drill', 'cam-drilling-manual-nc', 'cam-drilling-probe'] },
+    { id: 'cam-2d', label: '2D Milling', tools: ['cam-2d-face', 'cam-2d-2d-adaptive-clearing', 'cam-2d-2d-pocket', 'cam-2d-2d-contour', 'cam-2d-slot',
+        'cam-2d-thread', 'cam-2d-circular', 'cam-2d-bore', 'cam-2d-trace', 'cam-2d-2d-chamfer', 'cam-2d-engrave'] },
+    { id: 'cam-3d', label: '3D Milling', tools: ['adaptive-clearing', 'pocket-clearing', 'horizontal', 'contour', 'parallel', 'scallop', 'pencil', 'radial',
+        'spiral', 'morphed-spiral', 'ramp', 'project', 'morph', 'flow'].map((n) => `cam-3d-${n}`) },
+    { id: 'cam-multi', label: 'Multi-Axis Milling', tools: ['cam-multi-flow', 'cam-multi-swarf', 'cam-multi-multi-axis-contour'] },
+    { id: 'cam-turning', label: 'Turning', tools: ['turning-profile', 'turning-profile-groove', 'turning-face', 'turning-single-groove', 'turning-chamfer',
+        'turning-part', 'turning-thread'].map((n) => `cam-turning-${n}`) },
 ];
 
 const RELATIONS: ToolFamily = { id: 'relation', label: 'Add relation' };

@@ -1,0 +1,261 @@
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterAll, describe, expect, it } from 'vitest';
+import { newTool } from '@jarvis/core/cam';
+import type { Part, Project } from '@jarvis/core';
+import type { CadKernel } from '../cad/kernel.js';
+import type { MeshService } from '../meshes.js';
+import type { ProjectStore } from '../store.js';
+import { CamJobs } from './jobs.js';
+import { MachineStore } from './machineStore.js';
+import { ToolStore } from './toolStore.js';
+
+const dir = mkdtempSync(join(tmpdir(), 'cam-jobs-'));
+afterAll(() => rmSync(dir, { recursive: true, force: true }));
+
+/** One part at x = 100, a 40 x 10 x 20 mm block about its own origin. */
+function setup() {
+    const part = { id: 'p', name: 'Block', position: [100, 0, 0], rotation: [0, 0, 0], features: [] } as unknown as Part;
+    let project = { name: 'Test', parts: [part], view: {} } as unknown as Project;
+    const store = {
+        get: () => project,
+        mutate: (change: (draft: Project) => void) => {
+            const draft = structuredClone(project);
+            change(draft);
+            project = draft;
+        },
+    } as unknown as ProjectStore;
+    const meshes = {
+        ready: async () => { },
+        meshFor: () => ({ positions: new Float32Array([-20, 0, -10, 20, 10, 10]) }),
+    } as unknown as MeshService;
+    const tools = new ToolStore(join(dir, `${Math.random()}.json`));
+    const library = tools.addLibrary('Mills');
+    const tool = newTool('flat end mill', 't1', 1);
+    tools.saveTool(library.id, tool);
+    // Stands in for the kernel: a 6 mm hole through the block at x 5, z 2 of the part, and the block's top face.
+    const kernel = {
+        camGeometry: async (_part: unknown, _print: unknown, _frame: unknown, picks: { faces: { at: number[] }[] }) => picks.faces[0].at[1] === 99
+            ? { regions: [], holes: [], problems: ['Face 1 was not found on the model (it may have changed)'] }
+            : picks.faces[0].at[1] === 10
+                ? { regions: [{ z: -1, outer: [[-20, -10], [20, -10], [20, 10], [-20, 10]], holes: [] }], holes: [], problems: [] }
+                : { regions: [], holes: [{ x: 5, y: -2, diameter: 6, top: -1, bottom: -11, through: true }], problems: [] },
+    } as unknown as CadKernel;
+    const machines = new MachineStore(join(dir, `${Math.random()}-machines.json`));
+    machines.save({ id: 'm1', name: 'Small', maker: '', kind: 'milling', travel: [30, 0, 0], maxRpm: 0, maxFeed: 0, post: 'grbl' });
+    return new CamJobs(store, meshes, tools, kernel, machines);
+}
+
+describe('CAM jobs', () => {
+    it('makes a job with the first operation and posts it', async () => {
+        const jobs = setup();
+        const { job, operation } = jobs.saveOperation(undefined, { toolId: 't1' });
+        expect(jobs.list()).toHaveLength(1);
+        const { geometry, operations } = await jobs.preview(job);
+        // The part's own frame, wherever it sits in the assembly: top centre of the stock.
+        expect(job.part).toBe('p');
+        expect(geometry.frame.origin).toEqual([0, 11, 0]);
+        expect(operations[0]).toMatchObject({ id: operation.id, error: null });
+        const out = await jobs.post(job.id);
+        expect(out.fileName).toBe('Test.nc');
+        expect(out.code).toContain('M30');
+    });
+
+    it('changes only what is given, and reports what is wrong', async () => {
+        const jobs = setup();
+        const job = jobs.save({ name: 'Top side' });
+        jobs.save({ id: job.id, stock: { top: 2 } });
+        expect(jobs.job(job.id).stock).toMatchObject({ mode: 'sides', side: 1, top: 2 });
+        expect(() => jobs.save({ id: job.id, wcs: { x: '+y' } })).toThrow('X axis');
+        const { operation } = jobs.saveOperation(job.id, { toolId: 't1' });
+        jobs.saveOperation(job.id, { id: operation.id, heights: { bottom: { mode: 'origin', offset: 3 } } });
+        const { operations } = await jobs.preview(jobs.job(job.id));
+        expect(operations[0].error).toContain('bottom height is above');
+        await expect(jobs.post(job.id)).rejects.toThrow('Face1: The bottom height');
+        jobs.removeOperation(job.id, operation.id);
+        await expect(jobs.post(job.id)).rejects.toThrow('no operation');
+    });
+
+    it('keeps round stock and gives it back in the preview geometry', async () => {
+        const jobs = setup();
+        const job = jobs.save({ stock: { shape: 'cylinder', axis: 'z', diameter: 50 } });
+        expect(jobs.job(job.id).stock).toMatchObject({ shape: 'cylinder', axis: 'z', diameter: 50, side: 1 });
+        const { geometry } = await jobs.preview(jobs.job(job.id));
+        expect(geometry.round).toMatchObject({ axis: 'z', radius: 25 });
+        expect(geometry.stock.max[0] - geometry.stock.min[0]).toBeCloseTo(50);
+        expect(() => jobs.save({ id: job.id, stock: { diameter: -1 } })).toThrow('diameter');
+        expect(() => jobs.save({ id: job.id, stock: { axis: 'w' } })).toThrow('axis');
+    });
+
+    it('warns when the job does not fit its machine', async () => {
+        const jobs = setup();
+        const { job } = jobs.saveOperation(undefined, { toolId: 't1' });
+        expect((await jobs.preview(job)).warnings).toEqual([]);
+        const fitted = jobs.save({ id: job.id, machine: 'm1' });
+        expect((await jobs.preview(fitted)).warnings[0]).toContain('more than the 30 mm Small travels');
+        expect((await jobs.post(job.id)).warnings[0]).toContain('Small');
+    });
+
+    it('adds a drill and a contour on picked faces, and says what is wrong with a pick', async () => {
+        const jobs = setup();
+        const { job, operation } = jobs.saveOperation(undefined, { type: 'drill', toolId: 't1' });
+        expect(operation).toMatchObject({ type: 'drill', name: 'Drill1', geometry: { faces: [] } });
+        expect((await jobs.preview(job)).operations[0].error).toBe('Pick the holes to drill');
+        const picked = jobs.saveOperation(job.id, { id: operation.id, geometry: { faces: [{ at: [5, 5, 2] }] } });
+        const drilled = (await jobs.preview(picked.job)).operations[0];
+        expect(drilled.error).toBeNull();
+        // Down to the hole's bottom, in the machining frame.
+        expect(drilled.path!.lowestZ).toBeCloseTo(-11);
+        expect(drilled.path!.moves.some((m) => m.to[0] === 5 && m.to[1] === -2 && Math.abs(m.to[2] + 11) < 1e-9)).toBe(true);
+
+        const lost = jobs.saveOperation(job.id, { id: operation.id, geometry: { faces: [{ at: [0, 99, 0] }] } });
+        expect((await jobs.preview(lost.job)).operations[0].error).toContain('was not found');
+        expect(() => jobs.saveOperation(job.id, { id: operation.id, type: 'face' })).toThrow('cannot be changed');
+
+        const contour = jobs.saveOperation(job.id, { type: 'contour2d', toolId: 't1', geometry: { faces: [{ at: [0, 10, 0], normal: [0, 1, 0] }] } });
+        expect(contour.operation.name).toBe('2D Contour2');
+        jobs.moveOperation(job.id, contour.operation.id, -1);
+        expect(jobs.job(job.id).operations.map((o) => o.type)).toEqual(['contour2d', 'drill']);
+        jobs.moveOperation(job.id, contour.operation.id, 5);
+        const paths = (await jobs.preview(contour.job)).operations;
+        expect(paths[1].error).toBeNull();
+        expect(paths[1].path!.moves.some((m) => m.kind === 'cut')).toBe(true);
+    });
+});
+
+/** A stepped shaft along model X, front (free end) at x = 30: radius 5 for 10 mm, then 8, then 9.5 to x = 0. */
+function shaftMesh(segments = 48) {
+    const profile: [number, number][] = [[30, 5], [20, 5], [20, 8], [10, 8], [10, 9.5], [0, 9.5]];
+    const positions: number[] = [];
+    const indices: number[] = [];
+    const ring = (x: number, r: number) => {
+        const start = positions.length / 3;
+        for (let i = 0; i < segments; i++) {
+            const a = 2 * Math.PI * i / segments;
+            positions.push(x, r * Math.cos(a), r * Math.sin(a));
+        }
+        return start;
+    };
+    const rings = profile.map(([x, r]) => ring(x, r));
+    for (let k = 0; k + 1 < rings.length; k++) {
+        for (let i = 0; i < segments; i++) {
+            const j = (i + 1) % segments;
+            const [a, b, c, d] = [rings[k] + i, rings[k] + j, rings[k + 1] + i, rings[k + 1] + j];
+            indices.push(a, c, b, b, c, d);
+        }
+    }
+    for (const [k, x] of [[0, 30], [rings.length - 1, 0]]) {
+        const centre = positions.length / 3;
+        positions.push(x, 0, 0);
+        for (let i = 0; i < segments; i++) {
+            indices.push(centre, rings[k] + i, rings[k] + (i + 1) % segments);
+        }
+    }
+    return { positions: new Float32Array(positions), indices: new Uint32Array(indices) };
+}
+
+function turnSetup() {
+    const part = { id: 'p', name: 'Shaft', position: [0, 0, 0], rotation: [0, 0, 0], features: [] } as unknown as Part;
+    let project = { name: 'Shaft', parts: [part], view: {} } as unknown as Project;
+    const store = {
+        get: () => project,
+        mutate: (change: (draft: Project) => void) => {
+            const draft = structuredClone(project);
+            change(draft);
+            project = draft;
+        },
+    } as unknown as ProjectStore;
+    const mesh = shaftMesh();
+    const meshes = { ready: async () => { }, meshFor: () => mesh } as unknown as MeshService;
+    const tools = new ToolStore(join(dir, `${Math.random()}.json`));
+    const library = tools.addLibrary('Lathe');
+    tools.saveTool(library.id, newTool('turning general', 'g', 1));
+    tools.saveTool(library.id, newTool('turning grooving', 'r', 2));
+    tools.saveTool(library.id, newTool('turning threading', 'th', 3));
+    tools.saveTool(library.id, newTool('flat end mill', 'm', 4));
+    const machines = new MachineStore(join(dir, `${Math.random()}-machines.json`));
+    return new CamJobs(store, meshes, tools, {} as CadKernel, machines);
+}
+
+describe('CAM turning jobs', () => {
+    it('reads the profile, makes the bar and the paths of face, profile and part, in the spindle frame', async () => {
+        const jobs = turnSetup();
+        const job = jobs.save({ type: 'turning', turning: { axis: '+x', backStock: 5 } });
+        expect(job.turning).toMatchObject({ axis: '+x', sideStock: 1, frontStock: 1, backStock: 5, maxRpm: 3000 });
+        for (const [type, toolId] of [['turnFace', 'g'], ['turnProfile', 'g'], ['turnPart', 'r']]) {
+            jobs.saveOperation(job.id, { type, toolId });
+        }
+        const saved = jobs.job(job.id);
+        expect(saved.operations.map((o) => o.name)).toEqual(['Turning Face1', 'Turning Profile2', 'Turning Part3']);
+        const preview = await jobs.preview(saved);
+        expect(preview.geometry.frame.z).toEqual([1, 0, 0]);
+        expect(preview.geometry.frame.origin).toEqual([30, 0, 0]);
+        const { profile, stock } = preview.turning!;
+        expect(profile.outer[0].z).toBeCloseTo(0);
+        expect(profile.outer[0].x).toBeCloseTo(5, 3);
+        expect(profile.outer[profile.outer.length - 1].z).toBeCloseTo(-30);
+        expect(stock.diameter).toBeCloseTo(21, 3);
+        expect(stock.zFront).toBeCloseTo(1);
+        expect(stock.zBack).toBeCloseTo(-35);
+        for (const op of preview.operations) {
+            expect(op.error).toBeNull();
+            expect(op.path!.moves.some((m) => m.kind === 'cut' || m.kind === 'plunge')).toBe(true);
+            // Every point lies in the half-plane through the spindle line: [radius, 0, z].
+            expect(op.path!.moves.every((m) => m.to[1] === 0)).toBe(true);
+        }
+        // The part's default parting Z is the back of the outline.
+        const part = saved.operations[2];
+        expect(part.type === 'turnPart' && part.turn.partZ).toBeCloseTo(-30);
+    });
+
+    it('keeps milling and turning operations apart', () => {
+        const jobs = turnSetup();
+        const turning = jobs.save({ type: 'turning' });
+        expect(() => jobs.saveOperation(turning.id, { type: 'face', toolId: 'm' })).toThrow('A turning job takes only turning operations');
+        expect(() => jobs.saveOperation(turning.id, { type: 'turnFace', toolId: 'r' })).toThrow('Facing needs a general turning tool');
+        const milling = jobs.save({ name: 'Mill' });
+        expect(() => jobs.saveOperation(milling.id, { type: 'turnFace', toolId: 'g' })).toThrow('A milling job takes only milling operations');
+        expect(() => jobs.saveOperation(milling.id, { type: 'face', toolId: 'g' })).toThrow('needs a milling tool');
+        expect(() => jobs.save({ id: turning.id, type: 'milling' })).toThrow('cannot be changed');
+    });
+
+    it('posts lathe code, with G33 only when there is a thread', async () => {
+        const jobs = turnSetup();
+        const job = jobs.save({ type: 'turning', turning: { backStock: 5 } });
+        jobs.saveOperation(job.id, { type: 'turnFace', toolId: 'g' });
+        jobs.saveOperation(job.id, { type: 'turnProfile', toolId: 'g' });
+        const plain = await jobs.post(job.id);
+        expect(plain.fileName).toBe('Shaft.nc');
+        expect(plain.code).toContain('M30');
+        expect(plain.code).not.toMatch(/G33|G95|G96|M6\b/);
+        const { operation } = jobs.saveOperation(job.id, { type: 'turnThread', toolId: 'th' });
+        // From the first cylinder of the outline (a step shows within one 0.05 mm slice of its place).
+        const thread = operation.type === 'turnThread' ? operation.turn : null;
+        expect(thread!.threadDiameter).toBeCloseTo(10, 4);
+        expect(thread!.threadEnd).toBeCloseTo(-10, 1);
+        const threaded = await jobs.post(job.id);
+        expect(threaded.code).toMatch(/G33 .*K1/);
+        expect(threaded.code).not.toMatch(/G95|G96|M6\b/);
+        expect(threaded.code.split('\n').filter((l) => l.startsWith('G33')).every((l) => !/F/.test(l))).toBe(true);
+        expect(threaded.warnings.some((w) => w.includes('G33'))).toBe(true);
+    });
+});
+
+describe('manual NC steps', () => {
+    it('puts a stop before the next operation and a comment at the end of the program', async () => {
+        const jobs = setup();
+        const job = jobs.save({});
+        jobs.saveOperation(job.id, { type: 'manualNc', manual: { command: 'stop', text: 'Check the clamps' } });
+        jobs.saveOperation(job.id, { type: 'face', toolId: 't1' });
+        jobs.saveOperation(job.id, { type: 'manualNc', manual: { command: 'dwell', seconds: 2.5 } });
+        expect(() => jobs.saveOperation(job.id, { type: 'manualNc', manual: { command: 'comment', text: '' } })).toThrow('type the comment');
+        const preview = await jobs.preview(jobs.job(job.id));
+        expect(preview.operations.map((o) => o.error)).toEqual([null, null, null]);
+        const code = (await jobs.post(job.id)).code.split('\n');
+        const stop = code.indexOf('M0');
+        expect(code[stop - 1]).toBe('(Check the clamps)');
+        expect(stop).toBeLessThan(code.findIndex((l) => l.startsWith('S')));
+        expect(code.slice(-6)).toEqual(['G4 P2.5', 'M5', 'M9', 'M30', '%', '']);
+    });
+});

@@ -1,0 +1,660 @@
+/* The tool library window and its dialogs. */
+
+.cam-page,
+.cam-shade {
+    position: fixed;
+    inset: 0;
+    z-index: 70;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: rgba(4, 6, 12, 0.6);
+    padding: 16px;
+}
+
+.cam-shade {
+    z-index: 72;
+}
+
+.cam-window,
+.cam-dialog {
+    display: flex;
+    flex-direction: column;
+    box-sizing: border-box;
+    background: #10141c;
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    border-radius: 10px;
+    box-shadow: 0 18px 60px rgba(0, 0, 0, 0.6);
+    font-size: 13px;
+    gap: 10px;
+    padding: 12px;
+    color: var(--text);
+}
+
+.cam-window {
+    width: min(1180px, 100%);
+    height: min(760px, 100%);
+}
+
+.cam-dialog {
+    width: min(920px, 100%);
+    height: min(620px, 100%);
+}
+
+.cam-head {
+    font-weight: 600;
+}
+
+.cam-body,
+.cam-dialog-body {
+    flex: 1;
+    display: flex;
+    gap: 10px;
+    min-height: 0;
+}
+
+.cam-left {
+    width: 260px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    min-height: 0;
+}
+
+.cam-tree {
+    flex: 1;
+    overflow: auto;
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    padding: 6px;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+}
+
+.cam-tree > button {
+    text-align: left;
+    background: none;
+    border: 0;
+    border-radius: 5px;
+    color: inherit;
+    padding: 4px 8px;
+    cursor: pointer;
+}
+
+.cam-tree > button.cam-child {
+    padding-left: 22px;
+}
+
+.cam-tree > button.on,
+.cam-table tr.on {
+    background: color-mix(in srgb, var(--accent) 28%, transparent);
+}
+
+.cam-tree em,
+.cam-input em {
+    font-style: normal;
+    color: var(--muted);
+    font-size: 12px;
+}
+
+.cam-view {
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    background: #0b0f18;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 6px;
+}
+
+.cam-left .cam-view {
+    height: 300px;
+}
+
+.cam-dialog-body .cam-view {
+    width: 230px;
+}
+
+.cam-preview {
+    width: 100%;
+    height: 100%;
+    cursor: grab;
+    touch-action: none;
+    user-select: none;
+}
+
+.cam-preview:active {
+    cursor: grabbing;
+}
+
+.cam-preview polygon,
+.cam-preview line,
+.cam-preview circle {
+    stroke: #0b0f18;
+    stroke-width: 1;
+    vector-effect: non-scaling-stroke;
+}
+
+.cam-cutter,
+.cam-insert {
+    fill: #e8c25a;
+}
+
+.cam-insert.hot {
+    fill: #ffe08a;
+}
+
+.cam-shaft {
+    fill: #aab4c6;
+}
+
+.cam-holder {
+    fill: #4f86b8;
+}
+
+.cam-shank {
+    fill: #7b8396;
+}
+
+.cam-hole,
+.cam-tip {
+    fill: #0b0f18;
+}
+
+.cam-preview .cam-tip {
+    stroke: var(--accent-2);
+    stroke-width: 5;
+    stroke-linecap: round;
+}
+
+.cam-preview .cam-axis {
+    stroke: var(--muted);
+    stroke-dasharray: 6 4;
+}
+
+.cam-preview .cam-mark {
+    stroke: var(--accent-2);
+    stroke-width: 1.5;
+}
+
+.cam-right,
+.cam-pane {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    min-width: 0;
+    min-height: 0;
+}
+
+.cam-pane {
+    overflow: auto;
+    padding-right: 4px;
+}
+
+.cam-filter,
+.cam-row,
+.cam-foot {
+    display: flex;
+    gap: 8px;
+    align-items: center;
+    flex-wrap: wrap;
+}
+
+.cam-row {
+    align-items: flex-end;
+}
+
+.cam-row > .cam-field {
+    flex: 1;
+}
+
+.cam-tabs {
+    display: flex;
+    gap: 2px;
+}
+
+.cam-tabs button {
+    background: none;
+    border: 1px solid var(--line);
+    color: var(--muted);
+    border-radius: 6px;
+    padding: 4px 10px;
+    cursor: pointer;
+}
+
+.cam-tabs button.on {
+    color: var(--text);
+    border-color: var(--accent);
+}
+
+.cam-table {
+    flex: 1;
+    overflow: auto;
+    border: 1px solid var(--line);
+    border-radius: 8px;
+}
+
+.cam-table table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 13px;
+}
+
+.cam-table th {
+    position: sticky;
+    top: 0;
+    background: var(--panel);
+    text-align: left;
+    padding: 4px 8px;
+    white-space: nowrap;
+}
+
+.cam-table th button {
+    background: none;
+    border: 0;
+    color: var(--muted);
+    font: inherit;
+    padding: 0;
+    cursor: pointer;
+}
+
+.cam-table td {
+    padding: 4px 8px;
+    border-top: 1px solid var(--line);
+    white-space: nowrap;
+}
+
+.cam-table tbody tr {
+    cursor: default;
+}
+
+.cam-clash {
+    color: #ffb454;
+}
+
+.cam-error {
+    color: #ff8080;
+    flex: 1;
+}
+
+.cam-warning {
+    color: #ffc233;
+    font-size: 12px;
+    margin: 4px 8px;
+}
+
+.cam-told {
+    color: var(--muted);
+    flex: 1;
+}
+
+.cam-note {
+    color: var(--muted);
+    font-size: 12px;
+    margin: 4px 8px;
+}
+
+.cam-columns {
+    display: flex;
+    gap: 14px;
+    align-items: flex-start;
+}
+
+.cam-columns > div {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.cam-group {
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    margin: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    min-width: 0;
+}
+
+.cam-group legend {
+    color: var(--muted);
+    font-size: 12px;
+}
+
+.cam-field {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    font-size: 12px;
+    min-width: 0;
+}
+
+.cam-input {
+    display: flex;
+    gap: 4px;
+    align-items: center;
+}
+
+.cam-input input,
+.cam-input select {
+    flex: 1 1 0;
+    width: 0;
+    min-width: 0;
+}
+
+.cam-input em {
+    flex: none;
+}
+
+.cam-filter select,
+.cam-foot select {
+    width: auto;
+}
+
+.cam-filter input {
+    flex: 1;
+    width: auto;
+}
+
+.cam-window button,
+.cam-dialog button {
+    font-family: inherit;
+}
+
+.cam-window input:not([type='checkbox']),
+.cam-window select,
+.cam-dialog input:not([type='checkbox']),
+.cam-dialog select {
+    background: var(--bg);
+    color: var(--text);
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    padding: 4px 6px;
+}
+
+.cam-check {
+    display: flex;
+    gap: 6px;
+    align-items: center;
+    font-size: 12px;
+}
+
+.cam-sections {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    align-items: flex-start;
+}
+
+/* The left panel in CAM mode. */
+.br.cam-br {
+    overflow: hidden;
+    font-size: 12px;
+}
+
+.cam-tree-panel,
+.cam-form {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    min-height: 0;
+    padding: 10px;
+    overflow-x: hidden;
+    overflow-y: auto;
+}
+
+.cam-form {
+    overflow: hidden;
+}
+
+.cam-form-body {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    min-height: 0;
+    overflow-y: auto;
+}
+
+.cam-pm-head {
+    display: flex;
+    flex-direction: column;
+    color: var(--muted);
+}
+
+.cam-pm-head b {
+    color: var(--text);
+    font-size: 13px;
+}
+
+.cam-actions,
+.cam-ok-row,
+.cam-icon-tabs {
+    display: flex;
+    gap: 6px;
+}
+
+.cam-node {
+    display: flex;
+    border-radius: 5px;
+}
+
+.cam-node.op {
+    padding-left: 14px;
+}
+
+.cam-node.on {
+    background: rgba(139, 92, 246, 0.22);
+}
+
+.cam-node.off > button:first-child {
+    opacity: 0.45;
+    text-decoration: line-through;
+}
+
+.cam-node button,
+.cam-section .cam-sec-head button,
+.cam-icon-tabs button,
+.cam-ok,
+.cam-cancel {
+    border: 0;
+    background: none;
+    color: var(--text);
+    font: inherit;
+    cursor: pointer;
+}
+
+.cam-node button:first-child {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-align: left;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.cam-node em {
+    color: var(--muted);
+    font-style: normal;
+}
+
+.cam-ok-row button {
+    font-size: 17px;
+}
+
+.cam-ok {
+    color: #4ade80;
+}
+
+.cam-cancel {
+    color: #f87171;
+}
+
+.cam-icon-tabs {
+    gap: 2px;
+    border-bottom: 1px solid var(--line);
+}
+
+.cam-icon-tabs button {
+    padding: 5px 9px;
+    border: 1px solid transparent;
+    border-radius: 6px 6px 0 0;
+    color: var(--muted);
+}
+
+.cam-icon-tabs button.on {
+    border-color: var(--line);
+    color: var(--accent);
+}
+
+.cam-section {
+    flex: none;
+    border: 1px solid var(--line);
+    border-radius: 6px;
+}
+
+.cam-section .cam-sec-head {
+    display: flex;
+    align-items: center;
+    padding: 0 6px;
+    background: rgba(255, 255, 255, 0.04);
+}
+
+.cam-section .cam-sec-head button {
+    display: flex;
+    flex: 1;
+    justify-content: space-between;
+    gap: 6px;
+    padding: 5px 2px;
+    font-weight: 600;
+    text-align: left;
+}
+
+.cam-section .cam-sec-head i {
+    color: var(--muted);
+    font-style: normal;
+}
+
+.cam-section fieldset {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    min-width: 0;
+    margin: 0;
+    padding: 7px;
+    border: 0;
+}
+
+.cam-section fieldset:disabled {
+    opacity: 0.45;
+}
+
+.cam-form .tb-note,
+.cam-tree-panel .tb-note,
+.cam-br p {
+    margin: 0;
+}
+
+.cam-form .cam-input input,
+.cam-form .cam-input select {
+    flex: 1 1 0;
+    width: 0;
+    min-width: 0;
+    padding: 4px 6px;
+    border: 1px solid var(--line);
+    border-radius: 5px;
+    background: #07090f;
+    color: var(--text);
+    font: inherit;
+}
+
+.br.cam-br {
+    max-height: calc(100% - 176px);
+}
+
+.cam-tree-panel > *,
+.cam-form > * {
+    flex: none;
+}
+
+.cam-form {
+    max-height: 100%;
+}
+
+.cam-form > .cam-form-body {
+    flex: 1 1 auto;
+}
+
+.cam-op-tool {
+    height: 150px;
+    margin: 6px 0;
+    border: 1px solid var(--line, #2a3142);
+    border-radius: 6px;
+    background: #0d111a;
+}
+
+/* The selection box of an operation: across the section, tall, as in the reference form. */
+.cam-model-box .pm-pick {
+    display: block;
+}
+
+.cam-model-box .pm-pick > span {
+    display: none;
+}
+
+.cam-model-box .pm-pick-list {
+    width: 100%;
+    min-height: 120px;
+    box-sizing: border-box;
+}
+
+.cam-section.cam-soon {
+    opacity: 0.45;
+}
+
+.cam-section.cam-soon .cam-sec-head button {
+    cursor: default;
+}
+
+.cam-section fieldset fieldset {
+    padding: 0;
+}
+
+/* The panel's buttons go onto a second line rather than off its edge. */
+.cam-actions {
+    flex-wrap: wrap;
+}
+
+.cam-actions .sk-small {
+    white-space: nowrap;
+}
+
+/* A height's own selection box: across the form, one line tall. */
+.cam-height-pick .pm-pick {
+    display: block;
+}
+
+.cam-height-pick .pm-pick > span {
+    display: none;
+}
+
+.cam-height-pick .pm-pick-list {
+    width: 100%;
+    box-sizing: border-box;
+}
+
+/* A turning feedrate with what it comes to in the other unit at the spindle speed. */
+.cam-feed-pair {
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+}
+
+.cam-beside {
+    color: var(--muted);
+    font-size: 11px;
+    text-align: right;
+}
