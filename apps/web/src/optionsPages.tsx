@@ -411,7 +411,7 @@ export function DisplayPage({ draft, setDraft, onPage }: PageProps) {
                 <Check label="Show the ground grid" value={d.grid} onChange={(grid) => set({ grid })} />
             </Section>
             <Section title="Background">
-                <ColourRow label="Background colour" value={d.background} onChange={(background) => set({ background })} />
+                <Note>The view's background (a colour, a gradient or a picture) is on the Lighting page.</Note>
             </Section>
             <Section title="View">
                 <Choice

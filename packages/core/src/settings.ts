@@ -260,6 +260,28 @@ export interface LightingSettings {
 
 export type ViewTransition = 'off' | 'fast' | 'normal' | 'slow';
 
+/** What is behind the model: one colour, two colours top to bottom or middle to corners, or a picture. */
+export type BackdropKind = 'plain' | 'gradient' | 'radial' | 'image';
+export const BACKDROP_KINDS: readonly BackdropKind[] = ['plain', 'gradient', 'radial', 'image'];
+
+/** The view's background other than the plain colour (SolidWorks: Background appearance, Gradient and Image file). */
+export interface Backdrop {
+    kind: BackdropKind;
+    /** Gradient: the colours at the top and the bottom of the view. */
+    top: string;
+    bottom: string;
+    /** Radial: the colours in the middle of the view and in its corners. */
+    centre: string;
+    edge: string;
+    /** Picture, as a data URL (png, jpeg or webp); '' for none, and then the plain colour shows. */
+    image: string;
+    /** fill: the picture covers the view and is cut off where it does not fit; stretch: all of it, pulled to the view. */
+    imageFit: 'fill' | 'stretch';
+}
+
+/** Longest picture the settings keep, in characters of its data URL (the settings travel as one small request). */
+export const MAX_BACKDROP_IMAGE = 700_000;
+
 export interface DisplaySettings {
     meshQuality: MeshQuality;
     antialias: boolean;
@@ -279,7 +301,9 @@ export interface DisplaySettings {
     /** Hidden edges in Hidden lines visible (System Options > Display: Hidden edges displayed as). */
     hiddenEdges: 'dashed' | 'solid';
     grid: boolean;
+    /** The plain background colour; also what shows while a picture loads or when none is chosen. */
     background: string;
+    backdrop: Backdrop;
     transition: ViewTransition;
     perspective: { model: boolean; sketch: boolean };
     /** fast: an open sketch is drawn plainly (no bloom, frozen shadows, one pixel per screen pixel, frames on demand). */
@@ -474,6 +498,7 @@ export const DEFAULT_SETTINGS: StudioSettings = {
         hiddenEdges: 'dashed',
         grid: true,
         background: '#04060b',
+        backdrop: { kind: 'plain', top: '#1b2638', bottom: '#04060b', centre: '#243247', edge: '#04060b', image: '', imageFit: 'fill' },
         transition: 'normal',
         perspective: { model: true, sketch: false },
         sketchQuality: 'fast',
@@ -507,6 +532,8 @@ const num = (v: unknown, fallback: number, min: number, max: number): number =>
 const int = (v: unknown, fallback: number, min: number, max: number): number => Math.round(num(v, fallback, min, max));
 const pick = <T extends string>(v: unknown, options: readonly T[], fallback: T): T => (options.includes(v as T) ? (v as T) : fallback);
 const colour = (v: unknown, fallback: string): string => (typeof v === 'string' && /^#[0-9a-f]{6}$/i.test(v) ? v.toLowerCase() : fallback);
+const picture = (v: unknown): string => (typeof v === 'string' && v.length <= MAX_BACKDROP_IMAGE
+    && /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/]+={0,2}$/.test(v) ? v : '');
 const ident = (v: unknown, fallback: string): string => (typeof v === 'string' && /^[\w-]{1,40}$/.test(v) ? v : fallback);
 
 /** A model alias or id: letters, digits and . - _ [ ] : only (it goes on a command line and in the logs). */
@@ -728,6 +755,19 @@ function fileSettings(v: unknown): FileSettings {
     };
 }
 
+function backdrop(v: unknown, base: Backdrop): Backdrop {
+    const r = obj(v);
+    return {
+        kind: pick(r.kind, BACKDROP_KINDS, base.kind),
+        top: colour(r.top, base.top),
+        bottom: colour(r.bottom, base.bottom),
+        centre: colour(r.centre, base.centre),
+        edge: colour(r.edge, base.edge),
+        image: r.image === undefined ? base.image : picture(r.image),
+        imageFit: pick(r.imageFit, ['fill', 'stretch'] as const, base.imageFit),
+    };
+}
+
 /** The two drags, valid and different: one drag cannot do both, so moving wins. */
 function componentDrags(raw: Record<string, unknown>, base: GeneralSettings): Pick<GeneralSettings, 'moveDrag' | 'rotateDrag'> {
     const moveDrag = pick(raw.moveDrag, COMPONENT_DRAGS, base.moveDrag ?? 'shift+left');
@@ -775,6 +815,7 @@ export function normaliseSettings(raw: unknown, base: StudioSettings = DEFAULT_S
             hiddenEdges: pick(display.hiddenEdges, ['dashed', 'solid'] as const, d.display.hiddenEdges),
             grid: bool(display.grid, d.display.grid),
             background: colour(display.background, d.display.background),
+            backdrop: backdrop(display.backdrop, d.display.backdrop),
             transition: pick(display.transition, ['off', 'fast', 'normal', 'slow'] as const, d.display.transition),
             perspective: {
                 model: bool(perspective.model, d.display.perspective.model),

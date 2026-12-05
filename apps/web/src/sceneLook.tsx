@@ -3,6 +3,7 @@
 
 import { sphericalPoint, type DisplaySettings, type ViewTransition } from '@jarvis/core/settings';
 import { useOptions } from './options';
+import { ViewBackground } from './viewBackground';
 import { ViewLights } from './viewLights';
 
 /** Unit vector of an azimuth (degrees from +Z towards +X) and elevation (degrees above the ground plane), Y up. */
@@ -56,10 +57,10 @@ export function pixelRatioRange(max: number): [number, number] {
 /** Background, lights and environment, inside the canvas. */
 export function SceneLook() {
     const lighting = useOptions((s) => s.settings.lighting);
-    const background = useOptions((s) => s.settings.display.background);
+    const display = useOptions((s) => s.settings.display);
     return (
         <>
-            <color attach="background" args={[background]} />
+            <ViewBackground display={display} />
             <ViewLights lighting={lighting} />
         </>
     );

@@ -12,13 +12,14 @@ import {
 } from 'three';
 import { explodeOffsets, type Part, type Project } from '@jarvis/core';
 import { buildGeometry, instanceTransforms } from '@jarvis/core/geometry';
-import type { LightingSettings } from '@jarvis/core/settings';
+import type { DisplaySettings, LightingSettings } from '@jarvis/core/settings';
 import { directionalWorld, dragLighting, lightKey, panelWorld, pointWorld, targetWorld, type Grab, type V3 } from './lightMath';
 import { ErrorBoundary } from './ErrorBoundary';
 import { useKernelMesh } from './meshes';
 import { niceStep } from './numberText';
 import { partLook } from './partView';
 import { useStudio } from './state';
+import { ViewBackground } from './viewBackground';
 import { viewCamera, ViewLights } from './viewLights';
 
 const SELECT_COLOR = '#c48bff';
@@ -74,7 +75,8 @@ function useViewCamera(): Snapshot {
 
 export interface OverviewProps {
     lighting: LightingSettings;
-    background: string;
+    /** The view's background, as the display settings have it. */
+    display: Pick<DisplaySettings, 'background' | 'backdrop'>;
     /** The light picked (lightKey), or null. */
     selected: string | null;
     onSelect: (key: string) => void;
@@ -115,7 +117,7 @@ export function LightOverview(props: OverviewProps) {
 }
 
 function OverviewScene(props: OverviewProps & { fit: MutableRefObject<(() => void) | null> }) {
-    const { lighting, background, selected, fit } = props;
+    const { lighting, display, selected, fit } = props;
     const project = useStudio((s) => s.project);
     const camera = useViewCamera();
     const invalidate = useThree((s) => s.invalidate);
@@ -129,10 +131,10 @@ function OverviewScene(props: OverviewProps & { fit: MutableRefObject<(() => voi
         overviewModel.centre = model.centre;
         overviewModel.radius = model.radius;
     }, [model]);
-    useEffect(() => invalidate(), [lighting, camera, model, selected, background, invalidate]);
+    useEffect(() => invalidate(), [lighting, camera, model, selected, display, invalidate]);
     return (
         <>
-            <color attach="background" args={[background]} />
+            <ViewBackground display={display} />
             <ViewLights lighting={lighting} view={camera.quaternion} />
             <Model project={project} onBounds={onBounds} />
             <Guides centre={model.centre} radius={R} />

@@ -414,3 +414,11 @@
     border-color: rgba(180, 107, 255, 0.7);
     background: rgba(180, 107, 255, 0.2);
 }
+
+.op-backdrop-thumb {
+    width: 64px;
+    height: 40px;
+    border: 1px solid var(--line);
+    border-radius: 4px;
+    object-fit: cover;
+}

@@ -104,7 +104,8 @@ and speech input, install Python 3 and run **Set up voice and speech** from the 
   the screen, as a row or a column, and comes back where you left it.
 - **Options:** general, sketch, tool defaults, units, display (including mesh quality), lighting, AI assistant,
   speech input, toolbars and files. The lighting page shows the model with its lights and the view's camera in a small 3D overview,
-  where directional, point and spot lights are placed by dragging.
+  where directional, point and spot lights are placed by dragging, and sets what is behind the model: one colour, a
+  gradient from top to bottom or from the middle to the corners, or a picture of your own.
 - **Jarvis:** type in the prompt bar, or hold **Talk** and speak: the words appear as you pause, and on release only
   the last phrase is left to recognise, so the request goes off a fraction of a second later. Jarvis uses the same
   tools as the UI. For a bigger

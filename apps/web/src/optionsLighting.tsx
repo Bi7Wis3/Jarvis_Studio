@@ -2,15 +2,16 @@
 // lights and the view's camera, presets, the ambient light, directional, point and spot lights, and the environment's
 // light panels. Everything edits the page's draft; nothing applies before Apply or OK.
 
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import {
     LIGHTING_PRESETS, lightCount, MAX_LIGHT_REACH, MAX_LIGHTS, placedLight, withPreset, type DirectionalLight, type LightCommon,
-    type LightCoordinates, type Lightformer, type LightingSettings, type PointLight, type SpotLight,
+    type Backdrop, type BackdropKind, type DisplaySettings, type LightCoordinates, type Lightformer, type LightingSettings, type PointLight, type SpotLight,
 } from '@jarvis/core/settings';
 import { lightKey, lockDirectional, lockPoint, lockSpot } from './lightMath';
 import { LightOverview, overviewModel } from './lightOverview';
 import { niceStep, roundTo } from './numberText';
 import { Check, Choice, ColourRow, Note, NumberRow, Section, withCategory, type PageProps } from './optionsPages';
+import { backdropPicture } from './viewBackground';
 import { viewCamera } from './viewLights';
 
 const PRESETS: ['studio' | 'bright' | 'dark', string][] = [['studio', 'Studio'], ['bright', 'Bright'], ['dark', 'Dark']];
@@ -22,6 +23,76 @@ const newId = (prefix: string, taken: { id: string }[]) => {
         }
     }
 };
+
+const BACKDROPS: [BackdropKind, string][] = [
+    ['plain', 'One colour'], ['gradient', 'Gradient, top to bottom'], ['radial', 'Gradient, middle to corners'], ['image', 'Picture'],
+];
+
+/** What is behind the model: a colour, two colours running into each other, or a picture from a file. */
+function BackgroundSection({ display, onChange }: { display: DisplaySettings; onChange: (display: DisplaySettings) => void }) {
+    const b = display.backdrop;
+    const set = (patch: Partial<Backdrop>) => onChange({ ...display, backdrop: { ...b, ...patch } });
+    const file = useRef<HTMLInputElement>(null);
+    const [problem, setProblem] = useState('');
+    const choose = async (picked: File | undefined) => {
+        if (!picked) {
+            return;
+        }
+        try {
+            set({ image: await backdropPicture(picked) });
+            setProblem('');
+        } catch (error) {
+            setProblem(error instanceof Error ? error.message : 'That picture could not be read.');
+        }
+    };
+    return (
+        <Section title="Background">
+            <Choice label="Background" value={b.kind} options={BACKDROPS} onChange={(kind) => set({ kind })} />
+            {b.kind === 'plain' && <ColourRow label="Colour" value={display.background} onChange={(background) => onChange({ ...display, background })} />}
+            {b.kind === 'gradient' && (
+                <>
+                    <ColourRow label="Top colour" value={b.top} onChange={(top) => set({ top })} />
+                    <ColourRow label="Bottom colour" value={b.bottom} onChange={(bottom) => set({ bottom })} />
+                </>
+            )}
+            {b.kind === 'radial' && (
+                <>
+                    <ColourRow label="Middle colour" value={b.centre} onChange={(centre) => set({ centre })} />
+                    <ColourRow label="Corner colour" value={b.edge} onChange={(edge) => set({ edge })} />
+                </>
+            )}
+            {b.kind === 'image' && (
+                <>
+                    <div className="op-list">
+                        {b.image && <img className="op-backdrop-thumb" src={b.image} alt="The background picture" />}
+                        <button type="button" className="sk-small" onClick={() => file.current?.click()}>{b.image ? 'Choose another picture' : 'Choose a picture'}</button>
+                        {b.image && <button type="button" className="sk-small" onClick={() => set({ image: '' })}>Remove picture</button>}
+                        <input
+                            ref={file}
+                            type="file"
+                            accept="image/png,image/jpeg,image/webp"
+                            hidden
+                            onChange={(e) => {
+                                void choose(e.target.files?.[0]);
+                                e.target.value = '';
+                            }}
+                        />
+                    </div>
+                    <Choice
+                        label="Picture fit"
+                        value={b.imageFit}
+                        options={[['fill', 'Fill the view (cut off at the sides)'], ['stretch', 'Stretch to the view']]}
+                        onChange={(imageFit) => set({ imageFit })}
+                    />
+                    <ColourRow label="Colour without a picture" value={display.background} onChange={(background) => onChange({ ...display, background })} />
+                    {problem && <p className="tb-note op-note op-list-status error">{problem}</p>}
+                    <Note>A copy of the picture is kept with the settings, made smaller when it is large (PNG, JPEG or WebP).</Note>
+                </>
+            )}
+            <Note>The background stays put as the view turns. Edges and the grid are drawn for a dark background.</Note>
+        </Section>
+    );
+}
 
 const rowId = (key: string) => `op-light-${key.replace(':', '-')}`;
 
@@ -168,12 +239,13 @@ export function LightingPage({ draft, setDraft }: PageProps) {
             <div className="op-light-top">
                 <LightOverview
                     lighting={l}
-                    background={draft.settings.display.background}
+                    display={draft.settings.display}
                     selected={picked}
                     onSelect={setPicked}
                     onChange={set}
                 />
             </div>
+            <BackgroundSection display={draft.settings.display} onChange={(display) => setDraft(withCategory(draft, 'display', display))} />
             <Section title="Presets">
                 <div className="op-list">
                     {PRESETS.map(([name, label]) => (

@@ -587,7 +587,8 @@ Not started unless marked; each item is described in `docs/SOLIDWORKS_REFERENCE.
 - [~] Display and selection options: hidden edges solid/dashed, tangent edge display (visible, phantom, removed),
   anti-aliasing; selection of hidden edges, selection through transparency, default bulk selection method (box or
   lasso). Done in Options > Display: anti-aliasing, pixel ratio, bloom, ground shadow, edge colour and opacity,
-  ground grid, background colour (plain), perspective, sketch view quality.
+  ground grid, perspective, sketch view quality. Background (Options > Lighting): one colour, gradient top to
+  bottom, gradient middle to corners, or a picture (fill or stretch).
 - [~] View options: reverse wheel zoom, zoom to fit on standard view, arrow-key rotation increment, mouse speed,
   view transitions. Done: view transition off, fast, normal, slow (Options > Display).
 - [ ] Default templates and backup/auto-recover: default part/assembly template, auto-save interval and backup

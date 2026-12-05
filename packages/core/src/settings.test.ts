@@ -201,6 +201,18 @@ describe('patches and resets', () => {
         expect('nonsense' in s).toBe(false);
     });
 
+    it('keeps a gradient, a radial and a picture background, and drops what is not a picture', () => {
+        const image = 'data:image/png;base64,iVBORw0KGgo=';
+        const s = normaliseSettings({ display: { backdrop: { kind: 'radial', centre: '#AABBCC', edge: 'red', image, imageFit: 'stretch' } } });
+        expect(s.display.backdrop).toEqual({ ...DEFAULT_SETTINGS.display.backdrop, kind: 'radial', centre: '#aabbcc', image, imageFit: 'stretch' });
+        expect(normaliseSettings({ display: { backdrop: { kind: 'video', image: 'https://example.com/a.png' } } }).display.backdrop)
+            .toEqual(DEFAULT_SETTINGS.display.backdrop);
+        expect(normaliseSettings({}).display.backdrop.kind).toBe('plain');
+        // Changing one colour leaves the rest of the background as it was.
+        const patched = applyPatch(s, { display: { backdrop: { top: '#101010' } } });
+        expect(patched.display.backdrop).toEqual({ ...s.display.backdrop, top: '#101010' });
+    });
+
     it('keeps the fields a patch leaves out, nested ones too, and replaces lists whole', () => {
         // Seen live: switching only See-through off reset the owner's background, edges, style and the rest to defaults.
         const own = applyPatch(defaultSettings(), {
