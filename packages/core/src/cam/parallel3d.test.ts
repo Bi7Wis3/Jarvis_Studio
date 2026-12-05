@@ -150,7 +150,7 @@ describe('3D parallel', { timeout: 300000 }, () => {
         const inside = parallelToolpath(op(ballMill(6)), g, s);
         // The dome's edge counts as one cell further out: walls are covered to the next cell centre.
         for (const { to } of feedPieces(inside, ['cut'])) {
-            expect(Math.hypot(to[0], to[1])).toBeLessThan(12 + 3 + 0.3 + RES);
+            expect(Math.hypot(to[0], to[1])).toBeLessThan(12 + 3 + 0.3 + 1.5 * RES);
         }
         const all = parallelToolpath(op(ballMill(6), (x) => {
             x.parallel.machineOutside = true;

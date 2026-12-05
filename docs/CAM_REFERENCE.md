@@ -159,6 +159,10 @@ Spiral work on the whole part with nothing picked. The server reads the part's m
 from the tool (at most 400 x 400 cells over the stock) and works out, per cell, how low the tool's tip may go
 (drop-cutter, exact for the tool's end shape on that grid). Walls come out up to about one cell proud, never
 gouged; the roughing adds one more cell.
+- Walls: the part is read at cell centres only, so every wall (a cell beside one more than two cells higher, or
+  beside the part's edge) is taken to reach the next cell centre. Without that the finishing strategies cut up to a
+  cell into walls (measured 0.27 mm on the owner's part, 2026-12-05). A step lower than two cells is not covered and
+  may be cut into sideways by up to one cell.
 - Pocket Clearing: tolerance, maximum stepover, maximum stepdown, direction, flat area detection, stock to leave
   (on from the start), ramping angle, ramp clearance height, helical ramp diameter. Level by level from the stock
   top; areas open to the outside are entered from beside the stock, closed ones by a helix.
