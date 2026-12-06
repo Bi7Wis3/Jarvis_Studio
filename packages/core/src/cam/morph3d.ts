@@ -2,7 +2,8 @@
 
 import type { Chain, OperationGeometry, P2 } from './geometry';
 import { resolveHeights, type JobGeometry, type OperationBase, type OperationPicks } from './job';
-import { checkFeeds, fieldFor, millingTool, new3dBase, round4, runsAlong, runStep, stockLeft, tipAt, writeRuns, type Run, type RunContext } from './link3d';
+import { checkFeeds, fieldFor, limitRuns, millingTool, new3dBase, round4, runsAlong, runStep, stockLeft, tipAt, writeRuns, type Run, type RunContext } from './link3d';
+import { limitsOf } from './limits3d';
 import { checkPassShaping, newPassShaping, shapePasses, type PassShaping } from './passes3d';
 import { pathWriter } from './moves';
 import { densify, type Surface3d } from './surface3d';
@@ -153,7 +154,7 @@ export function morphPasses(first: Chain, second: Chain, p: Pick<MorphParams, 'u
     return passes;
 }
 
-export function morphToolpath(op: MorphOperation, g: JobGeometry, picked: OperationGeometry, surface: Surface3d): Toolpath {
+export function morphToolpath(op: MorphOperation, g: JobGeometry, picked: OperationGeometry, surface: Surface3d, boundary?: P2[][]): Toolpath {
     const { profile } = millingTool(op.tool, 'Morph');
     // An operation saved before the pass options existed has none: as new.
     const p = { ...newPassShaping(), ...op.morph };
@@ -188,26 +189,27 @@ export function morphToolpath(op: MorphOperation, g: JobGeometry, picked: Operat
     const count = p.axialPasses ? p.stepdowns : 1;
     const w = pathWriter(op.linking);
     let passes: P2[][] | null = null;
+    const limits = limitsOf(op, g, surface, profile.radius, tolerance, boundary);
     let any = false;
     for (let level = count - 1; level >= 0; level--) {
         // Each depth has the tool on the part with that much more left on it.
         const { field, grid, floor } = fieldFor(surface, profile, radial, axial + level * (p.axialPasses ? p.maxStepdown : 0), filletRadius(p));
-        const ctx: RunContext = { field, grid, floor, heights: h, feeds: f, linking: op.linking, step: runStep(grid), tolerance, machineOutside: false, leads: { in: p.leadInRadius, out: p.leadOutRadius } };
+        const ctx: RunContext = { field, grid, floor, heights: h, feeds: f, linking: op.linking, step: runStep(grid), tolerance, machineOutside: false, leads: { in: p.leadInRadius, out: p.leadOutRadius }, ...limits };
         passes ??= morphPasses(chains[0], chains[1], p, ctx.step);
         const runs: Run[] = [];
         passes.forEach((pass, k) => {
             // Up or down milling sets the way each piece runs; otherwise open passes may go back and forth.
             const backwards = p.upDownMilling === 'any' && !chains[0].closed && p.bothWays && k % 2 === 1;
-            const lines = runsAlong(ctx, backwards ? [...pass].reverse() : pass, h.bottom).map((r) => r.pts);
+            const lines = limitRuns(ctx, runsAlong(ctx, backwards ? [...pass].reverse() : pass, h.bottom)).map((r) => r.pts);
             runs.push(...shapePasses(lines, p, ctx.step, (x, y) => tipAt(ctx, x, y)).map((pts) => ({ pts, level: h.bottom })));
         });
         if (runs.length) {
             any = true;
-            writeRuns(w, ctx, runs);
+            writeRuns(w, { ...ctx, limited: true }, runs);
         }
     }
     if (!any) {
-        throw new Error('No pass is left: none lies over the part as the tool sees it, or every piece is shorter than the minimum fragment length');
+        throw new Error(`No pass is left: none lies over the part as the tool sees it, or every piece is shorter than the minimum fragment length${limits.allowed || limits.slope ? ', or outside the machining boundary or the slope range' : ''}`);
     }
     return w.done();
 }

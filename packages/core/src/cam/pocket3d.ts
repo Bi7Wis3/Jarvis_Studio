@@ -6,6 +6,7 @@ import { resolveHeights, type JobGeometry, type OperationBase } from './job';
 import { areaLoops, cutAreaLoops, type RingCache } from './clear3d';
 import { flatAreas } from './horizontal3d';
 import { checkFeeds, enterAt, fieldFor, fitHelix, leave, millingTool, new3dBase, round4, stockLeft, writeHelix } from './link3d';
+import { boundaryRegions } from './limits3d';
 import { pathWriter } from './moves';
 import { segmentInside, startNearest, toLoops, type Region2 } from './offset';
 import { cellSize } from './simulate';
@@ -60,7 +61,7 @@ export function newPocket3dOperation(id: string, name: string, tool: CamTool): P
     };
 }
 
-export function pocket3dToolpath(op: Pocket3dOperation, g: JobGeometry, surface: Surface3d): Toolpath {
+export function pocket3dToolpath(op: Pocket3dOperation, g: JobGeometry, surface: Surface3d, boundary?: P2[][]): Toolpath {
     const { profile, diameter } = millingTool(op.tool, 'Pocket clearing');
     const p = op.pocket3d;
     if (!(p.stepover > 0)) {
@@ -85,6 +86,7 @@ export function pocket3dToolpath(op: Pocket3dOperation, g: JobGeometry, surface:
     const [heights, refine] = padded.triangles ? [field, steps] : [growField(field, grid), { jump: steps.jump }];
     const tolerance = Math.max(p.tolerance, 0.000001);
     const R = profile.radius;
+    const allowed = boundaryRegions(op.boundary, g, surface, R, tolerance, boundary);
 
     let levels = depthLevels(h.top, h.bottom, true, p.maxStepdown, 0);
     if (p.flatAreaDetection) {
@@ -109,7 +111,8 @@ export function pocket3dToolpath(op: Pocket3dOperation, g: JobGeometry, surface:
     let skipped = 0;
     levels.forEach((z, li) => {
         const above = li === 0 ? h.top : levels[li - 1];
-        const areas = combineRegions(levelRegions(heights, grid, z + 1e-5, padded.triangles ? tolerance / 2 : tolerance, refine), [reachStock], 'intersection');
+        const reach = combineRegions(levelRegions(heights, grid, z + 1e-5, padded.triangles ? tolerance / 2 : tolerance, refine), [reachStock], 'intersection');
+        const areas = allowed ? combineRegions(reach, allowed, 'intersection') : reach;
         for (const area of areas) {
             // Open to the outside: some of the area lies beyond the stock, where the tool can come down in the air.
             let entry: P2 | null = null;

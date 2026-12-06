@@ -112,6 +112,43 @@ describe('CAM jobs', () => {
         expect((await jobs.preview(gone.job)).operations[0].error).toBe('Sketch 1 of the chosen sketches is no longer in the part');
     });
 
+    it('saves a machining boundary and slope limits, and refuses an open sketch line as the boundary', async () => {
+        const jobs = setup();
+        const line = (id: string, a: string, b: string) => ({ id, kind: 'line', a, b });
+        const sketches = [
+            { id: 'open', op: 'sketch', name: 'Line', sketch: { plane: 'top', offset: 10, profiles: [], geometry: { points: [{ id: 'a', u: -5, v: 0 }, { id: 'b', u: 5, v: 0 }], curves: [line('l', 'a', 'b')], constraints: [] } } },
+            {
+                id: 'closed', op: 'sketch', name: 'Square', sketch: {
+                    plane: 'top', offset: 10, profiles: [], geometry: {
+                        points: [{ id: 'a', u: -5, v: -3 }, { id: 'b', u: 5, v: -3 }, { id: 'c', u: 5, v: 3 }, { id: 'd', u: -5, v: 3 }],
+                        curves: [line('1', 'a', 'b'), line('2', 'b', 'c'), line('3', 'c', 'd'), line('4', 'd', 'a')], constraints: [],
+                    },
+                },
+            },
+        ];
+        (jobs as unknown as { store: ProjectStore }).store.mutate((draft) => {
+            draft.parts[0].features = sketches as unknown as Part['features'];
+        });
+        const { job, operation } = jobs.saveOperation(undefined, { type: 'parallel3d', toolId: 't1' });
+        expect(operation).not.toHaveProperty('boundary');
+        expect(operation).not.toHaveProperty('slope');
+        const saved = jobs.saveOperation(job.id, { id: operation.id, boundary: { mode: 'selection', sketches: ['open'] }, slope: { on: true, to: 45 } });
+        expect(saved.operation).toMatchObject({ boundary: { mode: 'selection', containment: 'center', offset: 0, sketches: ['open'] }, slope: { on: true, from: 0, to: 45 } });
+        // Kept when something else changes.
+        expect(jobs.saveOperation(job.id, { id: operation.id, name: 'Finish' }).operation).toMatchObject({ boundary: { mode: 'selection' }, slope: { to: 45 } });
+        expect(() => jobs.saveOperation(job.id, { id: operation.id, boundary: { mode: 'faces' } })).toThrow('boundary mode');
+        expect(() => jobs.saveOperation(job.id, { id: operation.id, boundary: { containment: 'beside' } })).toThrow('boundary containment');
+        expect(() => jobs.saveOperation(job.id, { id: operation.id, slope: { to: 95 } })).toThrow('slope to');
+        expect((await jobs.preview(saved.job)).operations[0].error).toBe('The machining boundary has an open line: only closed outlines can bound the area');
+        const none = jobs.saveOperation(job.id, { id: operation.id, boundary: { sketches: [] } });
+        expect((await jobs.preview(none.job)).operations[0].error).toBe('Tick the sketches whose closed outlines make the machining boundary');
+        const gone = jobs.saveOperation(job.id, { id: operation.id, boundary: { sketches: ['nothing'] } });
+        expect((await jobs.preview(gone.job)).operations[0].error).toBe('Machining boundary: Sketch 1 of the chosen sketches is no longer in the part');
+        // A closed outline gets past the boundary: what stops this path is the test's stand-in mesh.
+        const closed = jobs.saveOperation(job.id, { id: operation.id, boundary: { sketches: ['closed'] } });
+        expect((await jobs.preview(closed.job)).operations[0].error).not.toMatch(/boundary/);
+    });
+
     it('makes a job with the first operation and posts it', async () => {
         const jobs = setup();
         const { job, operation } = jobs.saveOperation(undefined, { toolId: 't1' });

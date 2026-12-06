@@ -252,9 +252,30 @@ themselves (`dropExact.ts`, closed form for flat, ball, bull-nose and pointed en
   not a face). Planning takes several times as long with fillets on: measured on the owner's part with a 6 mm ball and a 3.3 mm
   fillet, one placement of the tool costs about seven times a plain one on average (one in ten placements needs the
   search, and under 1 in 100 ends up higher).
+- Machining boundary and slope (2026-12-06; Parallel, Radial, Scallop, Spiral, Morphed spiral, Pencil, Project,
+  Morph, Contour, Pocket, Horizontal (not Flow, which has no boundary in the reference form); the slope not on Pocket and Horizontal; `limits3d.ts`). Stored on the
+  operation itself (`boundary`, `slope`); absent means none, and with none every path is as before. Boundary modes:
+  None, Bounding box (the rectangle of the model's box seen along the tool), Silhouette (the outline of the part seen
+  along the tool, holes through it left out: found at the cell centres, placed on the triangles' own edges by halving
+  and its corners closed in, so it is true to the operation's tolerance; a sliver of the part narrower than a cell
+  can be missed) and Selection (the closed outlines of sketches of the part ticked in a list, an outline inside
+  another a hole and one inside that an island again; an open line, an outline standing along the tool or a sketch
+  no longer in the part stops the operation with a line saying so). Tool containment: tool inside the boundary (moved
+  in by the tool's radius), centre on it, or outside it (moved out by the radius, round corners); additional offset
+  moves it further out (below 0: in). The result is the area the tool's centre may cut in. Passes are cut exactly
+  where they cross it, the cut point placed on the pass and never below the tip's height there; ends carried on by
+  the fragment extension are cut back at the boundary; a stay-down link is only made where the straight way between
+  the runs lies within the boundary, otherwise the tool retracts. Contour loops crossed by the boundary become open
+  pieces; Pocket and Horizontal clear the areas at each level less what lies outside the boundary. Lead arcs come
+  down from above the pass and may reach past the boundary by their radius. Slope (its own tick): from and to slope
+  angle in degrees, 0 level and 90 upright; only where the surface the tool's tip rides on slopes within the range is
+  cut (its steepest slope from tip heights 0.001 mm either side, looked at every cell along a pass and cut where a
+  limit is passed to within the tolerance, 0.01 mm at most). Stay-down links may still cross steeper ground. Not
+  built: picking faces or edges of the model as the boundary (sketches stand in for them), Silhouette aperture,
+  Contact point boundary, Contact only, Reverse and tangent propagation; the boundary and slope on Adaptive and Ramp.
 - Ours: "Also machine beside the part" (off: passes stop at the part's edge), "Centre on the part".
-- Not built in any of them: machining boundary, rest machining, slope limits, shallow areas, cusp height, smoothing,
-  feed optimisation, leads, holder checks. Multi-axis Flow is not built (3D Flow is 3-axis only).
+- Not built in any of them: rest machining, shallow areas, cusp height, smoothing, feed optimisation, leads, holder
+  checks. Multi-axis Flow is not built (3D Flow is 3-axis only).
 - Toolpaths are kept by the server until an operation's settings, picks, the stock or the part change, since the
   roughing of a large part takes about a minute to work out.
 

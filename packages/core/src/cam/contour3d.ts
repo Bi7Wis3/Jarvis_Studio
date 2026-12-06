@@ -3,9 +3,10 @@
 
 import type { P2 } from './geometry';
 import { resolveHeights, type JobGeometry, type OperationBase, type Vec3 } from './job';
-import { checkFeeds, clearAbove, enterAt, fieldFor, leave, millingTool, new3dBase, round4, stockLeft } from './link3d';
+import { checkFeeds, clearAbove, enterAt, fieldFor, leave, millingTool, new3dBase, round4, runStep, stockLeft, tipAt } from './link3d';
+import { clipLoop, limitsOf, slopePieces } from './limits3d';
 import { pathWriter } from './moves';
-import { loopLength, regionLoops, startNearest, toLoops } from './offset';
+import { loopLength, regionLoops, segmentInside, startNearest, toLoops } from './offset';
 import { levelRegions, type Surface3d } from './surface3d';
 import { filletRadius, newFillets, type FilletParams } from './fillet3d';
 import { depthLevels, type Toolpath } from './toolpath';
@@ -44,7 +45,7 @@ export function newContour3dOperation(id: string, name: string, tool: CamTool): 
     };
 }
 
-export function contour3dToolpath(op: Contour3dOperation, g: JobGeometry, surface: Surface3d): Toolpath {
+export function contour3dToolpath(op: Contour3dOperation, g: JobGeometry, surface: Surface3d, boundary?: P2[][]): Toolpath {
     const { profile } = millingTool(op.tool, 'Contour');
     const p = op.contour3d;
     if (!(p.maxStepdown > 0)) {
@@ -57,6 +58,23 @@ export function contour3dToolpath(op: Contour3dOperation, g: JobGeometry, surfac
     const levels = depthLevels(h.top, h.bottom, true, p.maxStepdown, 0);
     const { field, grid, steps } = fieldFor(surface, profile, radial, axial, filletRadius(p));
     const tolerance = Math.max(p.tolerance, 0.000001);
+    const { allowed, slope } = limitsOf(op, g, surface, profile.radius, tolerance, boundary);
+    const tip = (x: number, y: number) => tipAt({ field, grid }, x, y);
+    /** A loop at height z cut by the boundary and the slope range: whole, or open pieces. */
+    const limit = (loop: P2[], z: number): { pts: P2[]; closed: boolean }[] => {
+        let pieces = allowed ? clipLoop(loop, z, allowed) : [{ pts: loop, closed: true }];
+        if (slope) {
+            pieces = pieces.flatMap((piece) => {
+                const line: Vec3[] = (piece.closed ? [...piece.pts, piece.pts[0]] : piece.pts).map((q) => [q[0], q[1], z]);
+                const cut = slopePieces(line, slope, tip, () => z, 2 * runStep(grid), Math.min(tolerance, 0.01));
+                return cut.map((pts) => {
+                    const closed = piece.closed && cut.length === 1 && pts.length === line.length && Math.hypot(pts[0][0] - pts[pts.length - 1][0], pts[0][1] - pts[pts.length - 1][1]) < 1e-9;
+                    return { pts: (closed ? pts.slice(0, -1) : pts).map((q) => [q[0], q[1]] as P2), closed };
+                });
+            });
+        }
+        return pieces.filter((piece) => piece.closed || loopLength(piece.pts) - Math.hypot(piece.pts[0][0] - piece.pts[piece.pts.length - 1][0], piece.pts[0][1] - piece.pts[piece.pts.length - 1][1]) > 4 * tolerance);
+    };
     // The loops come with the part on their right: climb milling with a clockwise spindle.
     const reverse = (p.direction === 'climb') !== f.clockwise;
     // The grid's own edge bounds the areas too; loops lying wholly on it do not touch the part.
@@ -70,31 +88,33 @@ export function contour3dToolpath(op: Contour3dOperation, g: JobGeometry, surfac
         const left = levelRegions(field, grid, z, tolerance, steps)
             .flatMap(regionLoops)
             .filter((l) => !l.every(onEdge) && loopLength(l) > 4 * tolerance)
-            .map((l) => reverse ? [...l].reverse() : l);
+            .map((l) => reverse ? [...l].reverse() : l)
+            .flatMap((l) => allowed || slope ? limit(l, z) : [{ pts: l, closed: true }]);
         while (left.length) {
             const at = w.at();
             let pick = 0;
             if (at) {
                 let best = Infinity;
                 left.forEach((l, i) => {
-                    const d = toLoops([at[0], at[1]], [l]).d;
+                    const d = l.closed ? toLoops([at[0], at[1]], [l.pts]).d : Math.hypot(l.pts[0][0] - at[0], l.pts[0][1] - at[1]);
                     if (d < best) {
                         best = d;
                         pick = i;
                     }
                 });
             }
-            const loop = left.splice(pick, 1)[0];
-            const pts = at ? startNearest(loop, [at[0], at[1]]) : loop;
+            const item = left.splice(pick, 1)[0];
+            const pts = at && item.closed ? startNearest(item.pts, [at[0], at[1]]) : item.pts;
             const start: Vec3 = [pts[0][0], pts[0][1], z];
-            const near = at && link.keepDown && Math.hypot(start[0] - at[0], start[1] - at[1]) <= link.stayDown + 1e-9;
+            const near = at && link.keepDown && Math.hypot(start[0] - at[0], start[1] - at[1]) <= link.stayDown + 1e-9
+                && (!allowed || segmentInside([at[0], at[1]], [start[0], start[1]], allowed));
             if (near && clearAbove(field, grid, at, start, h.bottom)) {
                 w.feed('cut', start, f.cutting);
             } else {
                 // Down at the loop's start from the feed height.
                 enterAt(w, h, f, start);
             }
-            for (const q of [...pts.slice(1), pts[0]]) {
+            for (const q of item.closed ? [...pts.slice(1), pts[0]] : pts.slice(1)) {
                 w.feed('cut', [q[0], q[1], z], f.cutting);
             }
         }

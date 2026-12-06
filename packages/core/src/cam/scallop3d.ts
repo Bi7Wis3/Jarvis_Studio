@@ -7,6 +7,7 @@ import { resolveHeights, type JobGeometry, type OperationBase } from './job';
 import { checkFeeds, fieldFor, millingTool, new3dBase, round4, runsAlong, runStep, stockLeft, writeRuns, type Run, type RunContext, shapeRuns } from './link3d';
 import { newPassShaping, type PassShaping } from './passes3d';
 import { pathWriter } from './moves';
+import { limitsOf } from './limits3d';
 import { loopLength, regionLoops, startNearest } from './offset';
 import type { Grid } from './simulate';
 import { densify, levelRegions, type Surface3d } from './surface3d';
@@ -204,7 +205,7 @@ function deadEnds(dist: Float64Array, g: Grid, deep: Int32Array, count: number, 
     return out;
 }
 
-export function scallopToolpath(op: ScallopOperation, g: JobGeometry, surface: Surface3d): Toolpath {
+export function scallopToolpath(op: ScallopOperation, g: JobGeometry, surface: Surface3d, boundary?: P2[][]): Toolpath {
     const { profile } = millingTool(op.tool, 'Scallop');
     const p = op.scallop;
     if (!(p.stepover > 0)) {
@@ -219,7 +220,8 @@ export function scallopToolpath(op: ScallopOperation, g: JobGeometry, surface: S
     const h = resolveHeights(op.heights, g);
     const { field, grid, floor } = fieldFor(surface, profile, radial, axial, filletRadius(p));
     const tolerance = Math.max(p.tolerance, 0.000001);
-    const ctx: RunContext = { field, grid, floor, heights: h, feeds: f, linking: op.linking, step: runStep(grid), tolerance, machineOutside: true };
+    const ctx: RunContext = { field, grid, floor, heights: h, feeds: f, linking: op.linking, step: runStep(grid), tolerance, machineOutside: true,
+        ...limitsOf(op, g, surface, profile.radius, tolerance, boundary) };
 
     const N = grid.nx * grid.ny;
     const area = new Uint8Array(N);

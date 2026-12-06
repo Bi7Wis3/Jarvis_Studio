@@ -4,7 +4,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { effectivePart, type Part } from '@jarvis/core';
 import {
     AXES, defaultTurning, DRILL_CYCLES, feedPerTooth, isTurnOperation, isTurnType, num, FILLET_TYPES, hasPassOptions, newPassShaping, onFaces, onLines, onSurface, OPERATION_KINDS, ownSettings, rpmForSurfaceSpeed, surfaceSpeed, unitScale,
-    type MillOperation, type MillOperationType,
+    type MillOperation, type MillOperationType, newBoundary, newSlope, takesBoundary, takesSlope, type MachiningBoundary, type SlopeLimit,
     type CamJob, type CamOperation, type ContourLead, type ContourOperation, type DrillOperation, type FaceOperation, type Height, type HeightName,
     type AdaptiveOperation, type BoreOperation, type CircularOperation, type ChamferOperation, type SlotOperation, type ThreadOperation, type TraceOperation, type ProjectOperation, type MorphOperation, type FlowOperation, type Machine, newMachine, type PocketOperation, type Side,
 } from '@jarvis/core/cam';
@@ -434,6 +434,52 @@ function SketchPicks({ editing, op, set }: { editing: Editing; op: TraceOperatio
     );
 }
 
+/** The machining boundary and slope limits of a 3D strategy: where it may cut, seen along the tool. */
+function Limits({ editing, op, set }: { editing: Editing; op: MillOperation; set: (change: Partial<CamOperation>) => void }) {
+    const parts = useStudio((s) => s.history?.parts);
+    const raw = parts?.find((p) => p.id === editing.job.part);
+    const sketches = (raw ? effectivePart(raw, parts ?? []).features ?? [] : []).filter((f) => f.op === 'sketch');
+    const b = { ...newBoundary(), ...op.boundary };
+    const s = { ...newSlope(), ...op.slope };
+    const putBoundary = (change: Partial<MachiningBoundary>) => set({ boundary: { ...b, ...change } });
+    const putSlope = (change: Partial<SlopeLimit>) => set({ slope: { ...s, ...change } });
+    const chosen = b.sketches ?? [];
+    const gone = chosen.filter((id) => !sketches.some((f) => f.id === id));
+    const choose = (id: string, on: boolean) => putBoundary({ sketches: on ? [...chosen.filter((x) => x !== id), id] : chosen.filter((x) => x !== id) });
+    return (
+        <>
+            <Section title="Machining boundary">
+                <SelectField label="Boundary" value={b.mode} onChange={(mode) => putBoundary({ mode: mode as MachiningBoundary['mode'] })}
+                    options={[['none', 'None'], ['box', 'Bounding box'], ['silhouette', 'Silhouette'], ['selection', 'Selection']]} />
+                {b.mode === 'box' && <p className="tb-note">The rectangle of the model's box, seen along the tool.</p>}
+                {b.mode === 'silhouette' && <p className="tb-note">The outline of the part seen along the tool. Holes through the part are not part of it.</p>}
+                {b.mode === 'selection' && (
+                    <>
+                        {sketches.map((f) => <CheckField key={f.id} label={featureName(f)} value={chosen.includes(f.id)} onChange={(on) => choose(f.id, on)} />)}
+                        {gone.map((id) => <CheckField key={id} label="A sketch no longer in the part (untick to drop it)" value onChange={() => choose(id, false)} />)}
+                        {!sketches.length && <p className="tb-note">This part has no sketches.</p>}
+                        <p className="tb-note">Tick the sketches whose closed outlines bound the area. An outline inside another is a hole. Picking faces or edges of the part as the boundary is not built yet.</p>
+                    </>
+                )}
+                {b.mode !== 'none' && (
+                    <>
+                        <SelectField label="Tool containment" value={b.containment} onChange={(containment) => putBoundary({ containment: containment as MachiningBoundary['containment'] })}
+                            options={[['inside', 'Tool inside the boundary'], ['center', 'Tool centre on the boundary'], ['outside', 'Tool outside the boundary']]} />
+                        <NumberField label="Additional offset" unit="mm" value={b.offset} onChange={(offset) => putBoundary({ offset })} />
+                    </>
+                )}
+            </Section>
+            {takesSlope(op) && (
+                <Section title="Slope" tick={s.on} onTick={(on) => putSlope({ on })}>
+                    <NumberField label="From slope angle" unit="deg" value={s.from} onChange={(from) => putSlope({ from })} />
+                    <NumberField label="To slope angle" unit="deg" value={s.to} onChange={(to) => putSlope({ to })} />
+                    <p className="tb-note">Only where the surface under the tool slopes within these angles is cut: 0 is level, 90 upright.</p>
+                </Section>
+            )}
+        </>
+    );
+}
+
 function OperationForm({ editing }: { editing: Editing }) {
     const [tab, setTab] = useState<typeof TABS[number][0]>('tool');
     const preview = useJobs((s) => s.preview);
@@ -542,7 +588,12 @@ function OperationForm({ editing }: { editing: Editing }) {
                     </Section>
                 </>
             )}
-            {tab === 'geometry' && onSurface(op) && <p className="tb-note">{WHAT[op.type].note} There is nothing to pick. A machining boundary is not built yet.</p>}
+            {tab === 'geometry' && onSurface(op) && (
+                <>
+                    <p className="tb-note">{WHAT[op.type].note} There is nothing to pick on the part.{takesBoundary(op) ? '' : ' A machining boundary and slope limits are not built for it yet.'}</p>
+                    {takesBoundary(op) && <Limits editing={editing} op={op} set={set} />}
+                </>
+            )}
             {tab === 'geometry' && op.type === 'face'
                 && <p className="tb-note">Facing covers the outline of the job's stock. Choosing stock contours and a tool orientation of the operation's own are not built yet.</p>}
             {tab === 'geometry' && 'geometry' in op && (
@@ -554,6 +605,7 @@ function OperationForm({ editing }: { editing: Editing }) {
                         )}
                     </Section>
                     {(op.type === 'trace' || op.type === 'project3d' || op.type === 'morph3d') && <SketchPicks editing={editing} op={op} set={set} />}
+                    {takesBoundary(op) && <Limits editing={editing} op={op} set={set} />}
                     {!holes && !onLines(op) && !onFaces(op) && <Section title="Stock contours" soon />}
                     {op.type === 'contour2d' && (() => {
                         const p = op.contour;

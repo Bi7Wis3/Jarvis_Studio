@@ -3,6 +3,8 @@
 import { resolveHeights, type JobGeometry, type OperationBase } from './job';
 import { areaLoops, cutAreaLoops } from './clear3d';
 import { checkFeeds, fieldFor, leave, millingTool, new3dBase, round4, stockLeft } from './link3d';
+import type { P2 } from './geometry';
+import { boundaryRegions } from './limits3d';
 import { pathWriter } from './moves';
 import { offsetRegions } from './offset';
 import { combineRegions, levelRegions, maskRegions, type Surface3d } from './surface3d';
@@ -99,7 +101,7 @@ export function flatAreas(s: Surface3d, flatness = 1e-3, minCells = 4): FlatArea
     return out;
 }
 
-export function horizontalToolpath(op: HorizontalOperation, g: JobGeometry, surface: Surface3d): Toolpath {
+export function horizontalToolpath(op: HorizontalOperation, g: JobGeometry, surface: Surface3d, boundary?: P2[][]): Toolpath {
     const { profile } = millingTool(op.tool, 'Horizontal');
     const p = op.horizontal;
     // The flat middle of the tool's end: what leaves a flat floor.
@@ -120,6 +122,7 @@ export function horizontalToolpath(op: HorizontalOperation, g: JobGeometry, surf
     const { field, grid, surface: padded, steps } = fieldFor(surface, profile, radial, axial);
     const tolerance = Math.max(p.tolerance, 0.000001);
     const reverse = (p.direction === 'climb') !== f.clockwise;
+    const allowed = boundaryRegions(op.boundary, g, surface, profile.radius, tolerance, boundary);
 
     const w = pathWriter(op.linking);
     for (const area of flatAreas(padded)) {
@@ -133,7 +136,8 @@ export function horizontalToolpath(op: HorizontalOperation, g: JobGeometry, surf
         // Tool centres whose flat end reaches the area, where the tool can go down to its height.
         const near = offsetRegions(maskRegions(area.mask, grid, tolerance), flatR, tolerance);
         const reach = levelRegions(field, grid, z + tolerance, tolerance, steps);
-        for (const r of combineRegions(near, reach, 'intersection')) {
+        const areas = combineRegions(near, reach, 'intersection');
+        for (const r of allowed ? combineRegions(areas, allowed, 'intersection') : areas) {
             const loops = areaLoops(r, p.stepover, flatR * (1 - 1e-6), tolerance, false)
                 .map((l) => reverse ? { ...l, pts: [...l.pts].reverse() } : l);
             if (loops.length) {

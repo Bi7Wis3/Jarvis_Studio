@@ -3,7 +3,8 @@
 
 import type { FlowFace, OperationGeometry, P2 } from './geometry';
 import { resolveHeights, type JobGeometry, type OperationBase, type OperationPicks, type Vec3 } from './job';
-import { checkFeeds, fieldFor, millingTool, new3dBase, runsAlong, runStep, stockLeft, tipAt, writeRuns, type Run, type RunContext } from './link3d';
+import { checkFeeds, fieldFor, limitRuns, millingTool, new3dBase, runsAlong, runStep, stockLeft, tipAt, writeRuns, type Run, type RunContext } from './link3d';
+import { limitsOf } from './limits3d';
 import { checkPassShaping, newPassShaping, shapePasses, type PassShaping } from './passes3d';
 import { pathWriter } from './moves';
 import { densify, type Surface3d } from './surface3d';
@@ -147,7 +148,7 @@ function flatDense(pts: Vec3[], step: number): P2[] {
     return out;
 }
 
-export function flowToolpath(op: FlowOperation, g: JobGeometry, picked: OperationGeometry, surface: Surface3d): Toolpath {
+export function flowToolpath(op: FlowOperation, g: JobGeometry, picked: OperationGeometry, surface: Surface3d, boundary?: P2[][]): Toolpath {
     const { profile } = millingTool(op.tool, 'Flow');
     const p = { ...newPassShaping(), ...op.flow };
     const f = op.feeds;
@@ -177,7 +178,8 @@ export function flowToolpath(op: FlowOperation, g: JobGeometry, picked: Operatio
     const h = resolveHeights(op.heights, g, { top: Math.max(...zs), bottom: Math.min(...zs) });
     const { field, grid, floor } = fieldFor(surface, profile, radial, axial);
     const tolerance = Math.max(p.tolerance, 0.000001);
-    const ctx: RunContext = { field, grid, floor, heights: h, feeds: f, linking: op.linking, step: runStep(grid), tolerance, machineOutside: false, leads: { in: p.leadInRadius, out: p.leadOutRadius } };
+    const ctx: RunContext = { field, grid, floor, heights: h, feeds: f, linking: op.linking, step: runStep(grid), tolerance, machineOutside: false, leads: { in: p.leadInRadius, out: p.leadOutRadius },
+        ...limitsOf(op, g, surface, profile.radius, tolerance, boundary) };
     const runs: Run[] = [];
     passes.forEach((pass, k) => {
         const first = pass[0][0];
@@ -190,15 +192,15 @@ export function flowToolpath(op: FlowOperation, g: JobGeometry, picked: Operatio
         for (const pts of stretches) {
             const xy = flatDense(pts, ctx.step);
             if (xy.length >= 2) {
-                lines.push(...runsAlong(ctx, xy, h.bottom).map((r) => r.pts));
+                lines.push(...limitRuns(ctx, runsAlong(ctx, xy, h.bottom)).map((r) => r.pts));
             }
         }
         runs.push(...shapePasses(lines, p, ctx.step, (x, y) => tipAt(ctx, x, y)).map((pts) => ({ pts, level: h.bottom })));
     });
     if (!runs.length) {
-        throw new Error('No pass is left: none lies over the part as the tool sees it, or every piece is shorter than the minimum fragment length');
+        throw new Error(`No pass is left: none lies over the part as the tool sees it, or every piece is shorter than the minimum fragment length${ctx.allowed || ctx.slope ? ', or outside the machining boundary or the slope range' : ''}`);
     }
     const w = pathWriter(op.linking);
-    writeRuns(w, ctx, runs);
+    writeRuns(w, { ...ctx, limited: true }, runs);
     return w.done();
 }

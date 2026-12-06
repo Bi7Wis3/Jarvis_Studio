@@ -183,6 +183,28 @@ export interface Linking {
     transition: typeof TRANSITIONS[number];
 }
 
+export const BOUNDARY_MODES = ['none', 'box', 'silhouette', 'selection'] as const;
+export const BOUNDARY_CONTAINMENTS = ['inside', 'center', 'outside'] as const;
+
+/** Where a 3D strategy may cut, seen along the tool (limits3d.ts). */
+export interface MachiningBoundary {
+    /** The model's box, the part's outline, or the closed outlines of chosen sketches. */
+    mode: typeof BOUNDARY_MODES[number];
+    /** The tool kept inside the boundary, its centre on it, or kept outside it (allowed past it by its radius). */
+    containment: typeof BOUNDARY_CONTAINMENTS[number];
+    /** Moves the boundary further out (below 0: in), mm. */
+    offset: number;
+    /** Ids of the sketch steps whose closed outlines make the boundary (selection). */
+    sketches?: string[];
+}
+
+/** Only where the surface under the tool slopes within these angles (degrees from level) is cut. */
+export interface SlopeLimit {
+    on: boolean;
+    from: number;
+    to: number;
+}
+
 /** What every operation has. */
 export interface OperationBase {
     id: string;
@@ -193,6 +215,9 @@ export interface OperationBase {
     feeds: Feeds;
     heights: Heights;
     linking: Linking;
+    /** 3D strategies only; none when absent. */
+    boundary?: MachiningBoundary;
+    slope?: SlopeLimit;
 }
 
 export interface FaceOperation extends OperationBase {

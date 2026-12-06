@@ -6,6 +6,7 @@ import { resolveHeights, type JobGeometry, type OperationBase, type Vec3 } from 
 import { checkFeeds, fieldFor, millingTool, new3dBase, refineAlong, runStep, stockLeft, THIN, writeRuns, type Run, type RunContext, shapeRuns } from './link3d';
 import { newPassShaping, type PassShaping } from './passes3d';
 import { pathWriter } from './moves';
+import { limitsOf } from './limits3d';
 import type { Grid } from './simulate';
 import { densify, thinPoints, type Surface3d } from './surface3d';
 import type { Toolpath } from './toolpath';
@@ -146,7 +147,7 @@ function chains(mask: Uint8Array, nx: number): number[][] {
     return out;
 }
 
-export function pencilToolpath(op: PencilOperation, g: JobGeometry, surface: Surface3d): Toolpath {
+export function pencilToolpath(op: PencilOperation, g: JobGeometry, surface: Surface3d, boundary?: P2[][]): Toolpath {
     const { profile } = millingTool(op.tool, 'Pencil');
     const p = op.pencil;
     if (!(p.bitangencyAngle > 0) || !(p.bitangencyAngle < 180)) {
@@ -161,7 +162,8 @@ export function pencilToolpath(op: PencilOperation, g: JobGeometry, surface: Sur
     const h = resolveHeights(op.heights, g);
     const { field, grid, floor, steps } = fieldFor(surface, profile, radial, axial);
     const tolerance = Math.max(p.tolerance, 0.000001);
-    const ctx: RunContext = { field, grid, floor, heights: h, feeds: f, linking: op.linking, step: runStep(grid), tolerance, machineOutside: true };
+    const ctx: RunContext = { field, grid, floor, heights: h, feeds: f, linking: op.linking, step: runStep(grid), tolerance, machineOutside: true,
+        ...limitsOf(op, g, surface, profile.radius, tolerance, boundary) };
     // The tip height exactly at a point: beside a wall, reading between cells would lift the tool up it.
     const exact = steps.exact!;
 

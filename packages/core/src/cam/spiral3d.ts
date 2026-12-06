@@ -4,6 +4,7 @@ import type { P2 } from './geometry';
 import { resolveHeights, type JobGeometry, type OperationBase } from './job';
 import { checkFeeds, fieldFor, millingTool, new3dBase, round4, runsAlong, runStep, stockLeft, writeRuns, type Run, type RunContext } from './link3d';
 import { pathWriter } from './moves';
+import { limitsOf } from './limits3d';
 import { radialLayout } from './radial3d';
 import type { Surface3d } from './surface3d';
 import { depthLevels, type Toolpath } from './toolpath';
@@ -64,7 +65,7 @@ export function newSpiralOperation(id: string, name: string, tool: CamTool): Spi
     };
 }
 
-export function spiralToolpath(op: SpiralOperation, g: JobGeometry, surface: Surface3d): Toolpath {
+export function spiralToolpath(op: SpiralOperation, g: JobGeometry, surface: Surface3d, boundary?: P2[][]): Toolpath {
     const { profile } = millingTool(op.tool, 'Spiral');
     const p = op.spiral;
     if (!(p.stepover > 0)) {
@@ -92,7 +93,8 @@ export function spiralToolpath(op: SpiralOperation, g: JobGeometry, surface: Sur
     const { field, grid, floor } = fieldFor(surface, profile, radial, axial);
     const tolerance = Math.max(p.tolerance, 0.000001);
     const step = runStep(grid);
-    const ctx: RunContext = { field, grid, floor, heights: h, feeds: f, linking: op.linking, step, tolerance, machineOutside: p.machineOutside };
+    const ctx: RunContext = { field, grid, floor, heights: h, feeds: f, linking: op.linking, step, tolerance, machineOutside: p.machineOutside,
+        ...limitsOf(op, g, surface, profile.radius, tolerance, boundary) };
 
     // r = inner + stepover * t / (2 pi); points no further apart than the step along the curve.
     // Made from the inside out and turned round for outside in: the way round is that of travel either way.

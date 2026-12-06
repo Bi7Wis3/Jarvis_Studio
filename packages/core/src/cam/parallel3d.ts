@@ -5,6 +5,7 @@ import { resolveHeights, type JobGeometry, type OperationBase } from './job';
 import { checkFeeds, fieldFor, millingTool, new3dBase, round4, runsAlong, runStep, stockLeft, writeRuns, type Run, type RunContext, shapeRuns } from './link3d';
 import { newPassShaping, type PassShaping } from './passes3d';
 import { pathWriter } from './moves';
+import { limitsOf } from './limits3d';
 import type { Surface3d } from './surface3d';
 import { densify } from './surface3d';
 import { filletRadius, newFillets, type FilletParams } from './fillet3d';
@@ -57,7 +58,7 @@ export function newParallelOperation(id: string, name: string, tool: CamTool): P
     };
 }
 
-export function parallelToolpath(op: ParallelOperation, g: JobGeometry, surface: Surface3d): Toolpath {
+export function parallelToolpath(op: ParallelOperation, g: JobGeometry, surface: Surface3d, boundary?: P2[][]): Toolpath {
     const { profile } = millingTool(op.tool, 'Parallel');
     const p = op.parallel;
     if (!(p.stepover > 0)) {
@@ -73,7 +74,8 @@ export function parallelToolpath(op: ParallelOperation, g: JobGeometry, surface:
     const levels = p.multipleDepths ? depthLevels(h.top, h.bottom, true, p.maxStepdown, 0) : [h.bottom];
     const { field, grid, floor } = fieldFor(surface, profile, radial, axial, filletRadius(p));
     const tolerance = Math.max(p.tolerance, 0.000001);
-    const ctx: RunContext = { field, grid, floor, heights: h, feeds: f, linking: op.linking, step: runStep(grid), tolerance, machineOutside: p.machineOutside };
+    const ctx: RunContext = { field, grid, floor, heights: h, feeds: f, linking: op.linking, step: runStep(grid), tolerance, machineOutside: p.machineOutside,
+        ...limitsOf(op, g, surface, profile.radius, tolerance, boundary) };
 
     // u runs along the passes, v across them; the passes cover the model's box grown by the tool.
     const a = p.passAngle * Math.PI / 180;

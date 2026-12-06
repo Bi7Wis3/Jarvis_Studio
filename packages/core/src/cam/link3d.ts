@@ -8,6 +8,7 @@ import { arcPieces, type PathWriter } from './moves';
 import { insideRegion, loopMiddle, offsetRegions, regionLoops, segmentInside, toLoops, type Region2 } from './offset';
 import { cellSize, toolProfile, type Grid, type ToolProfile } from './simulate';
 import { exactDrop } from './dropExact';
+import { clipToRegions, slopePieces } from './limits3d';
 import { filletedDrop } from './fillet3d';
 import { densify, dropField, hasModel, padSurface, pointDrop, safeDropAt, steepJump, thinPoints, toolEnd, type StepRefine, type Surface3d } from './surface3d';
 import { isTurning, num, type CamTool } from './tools';
@@ -100,7 +101,8 @@ export function fieldFor(surface: Surface3d, profile: ToolProfile, radial: numbe
                     const k = j * g.nx + i;
                     const sx = (flat[j * g.nx + Math.min(g.nx - 1, i + 1)] - flat[j * g.nx + Math.max(0, i - 1)]) / (2 * g.cellX);
                     const sy = (flat[Math.min(g.ny - 1, j + 1) * g.nx + i] - flat[Math.max(0, j - 1) * g.nx + i]) / (2 * g.cellY);
-                    field[k] = rounded.from(g.x0 + (i + 0.5) * g.cellX, y, flat[k], sx, sy);
+                    const x = g.x0 + (i + 0.5) * g.cellX;
+                    field[k] = rounded.plainStands(x, y, flat[k], sx, sy) ? flat[k] : rounded.at(x, y);
                 }
             }
         }
@@ -144,6 +146,12 @@ export interface RunContext {
     machineOutside: boolean;
     /** Radii of the upright arcs onto and off a pass that is not reached by a link (0 or none: straight down and up). */
     leads?: { in: number; out: number };
+    /** The machining boundary: the regions the tool's centre may cut in (limits3d.ts). */
+    allowed?: Region2[];
+    /** Only where the tip's surface slopes within these angles (degrees from level) is cut. */
+    slope?: { from: number; to: number };
+    /** The runs have had the limits applied already (before the pass options shaped them). */
+    limited?: boolean;
 }
 
 export interface Run {
@@ -322,15 +330,38 @@ function linkWay(ctx: RunContext, a: Vec3, b: Vec3, level: number): { pts: Vec3[
 }
 
 /**
+ * The runs cut to the machining boundary and the slope range, if the context has them: pieces outside are left out,
+ * cut exactly where the boundary or a slope limit is passed.
+ */
+export function limitRuns(ctx: RunContext, runs: Run[], slope = true): Run[] {
+    if (!ctx.allowed && !(slope && ctx.slope)) {
+        return runs;
+    }
+    const tip = (x: number, y: number) => tipAt(ctx, x, y);
+    return runs.flatMap((run) => {
+        const height = (x: number, y: number) => Math.max(tip(x, y), run.level, ctx.heights.bottom);
+        let pieces = [run.pts];
+        if (ctx.allowed) {
+            pieces = pieces.flatMap((pts) => clipToRegions(pts, ctx.allowed!, height));
+        }
+        if (slope && ctx.slope) {
+            pieces = pieces.flatMap((pts) => slopePieces(pts, ctx.slope!, tip, height, 2 * ctx.step, Math.min(ctx.tolerance, 0.01)));
+        }
+        return pieces.map((pts) => ({ pts, level: run.level }));
+    });
+}
+
+/**
  * The runs with a strategy's pass options applied (short pieces left out, ends carried on, up or down milling), and
  * the context with its lead arcs. Settings saved before these options existed count as new ones.
  */
 export function shapeRuns(ctx: RunContext, runs: Run[], settings: Partial<PassShaping>): { ctx: RunContext; runs: Run[] } {
     const p = { ...newPassShaping(), ...settings };
     checkPassShaping(p);
+    const limited = ctx.allowed || ctx.slope;
     return {
-        ctx: { ...ctx, leads: { in: p.leadInRadius, out: p.leadOutRadius } },
-        runs: runs.flatMap((run) => shapePasses([run.pts], p, ctx.step, (x, y) => Math.max(tipAt(ctx, x, y), run.level, ctx.heights.bottom))
+        ctx: { ...ctx, leads: { in: p.leadInRadius, out: p.leadOutRadius }, ...(limited ? { limited: true } : {}) },
+        runs: limitRuns(ctx, runs).flatMap((run) => shapePasses([run.pts], p, ctx.step, (x, y) => Math.max(tipAt(ctx, x, y), run.level, ctx.heights.bottom))
             .map((pts) => ({ pts, level: run.level }))),
     };
 }
@@ -340,6 +371,8 @@ export function shapeRuns(ctx: RunContext, runs: Run[], settings: Partial<PassSh
  * no longer than the stay-down distance (and keep-down is on); otherwise it retracts and plunges at the next run.
  */
 export function writeRuns(w: PathWriter, ctx: RunContext, runs: Run[]): void {
+    // Ends carried on by the pass options are cut back at the boundary too.
+    runs = limitRuns(ctx, runs, !ctx.limited);
     const { heights: h, feeds: f, linking: link } = ctx;
     const tip = (x: number, y: number) => tipAt(ctx, x, y);
     const off = (run: Run) => {
@@ -352,7 +385,9 @@ export function writeRuns(w: PathWriter, ctx: RunContext, runs: Run[]): void {
         const start = run.pts[0];
         const at = w.at();
         let linked = false;
-        if (prev && at && prev.level === run.level && link.keepDown && Math.hypot(start[0] - at[0], start[1] - at[1]) <= link.stayDown + 1e-9) {
+        // Staying down only where the way lies within the boundary.
+        if (prev && at && prev.level === run.level && link.keepDown && Math.hypot(start[0] - at[0], start[1] - at[1]) <= link.stayDown + 1e-9
+            && (!ctx.allowed || segmentInside([at[0], at[1]], [start[0], start[1]], ctx.allowed))) {
             const way = linkWay(ctx, at, start, run.level);
             way.pts.slice(1).forEach((p, i, all) => w.feed(way.down && i === all.length - 1 ? 'plunge' : 'cut', p, way.down && i === all.length - 1 ? f.plunge : f.cutting));
             linked = true;

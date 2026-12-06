@@ -29,8 +29,11 @@ export const isBall = (p: ToolProfile): boolean => p.kind === 'bull' && p.flat <
 export interface FilletedDrop {
     /** The tip height at a point. */
     at: (x: number, y: number) => number;
-    /** The same where the plain tip height and its slope there are already known. */
-    from: (x: number, y: number, plain: number, slopeX: number, slopeY: number) => number;
+    /**
+     * Whether the plain tip height stands at a point, given it and a slope there (a rough one will do: a yes is
+     * always right, a no means `at` has to look).
+     */
+    plainStands: (x: number, y: number, plain: number, slopeX: number, slopeY: number) => boolean;
 }
 
 /**
@@ -46,7 +49,7 @@ export function filletedDrop(index: TriangleIndex, profile: ToolProfile, opts: {
     const r = profile.radius;
     const rho = fillet - r;
     if (!(rho > 1e-9)) {
-        return { at: plain, from: (_x, _y, h) => h };
+        return { at: plain, plainStands: () => true };
     }
     const big: ToolProfile = { ...profile, radius: fillet, corner: fillet, tipLength: fillet };
     // Centre height of the fillet ball; far down where nothing is under it, so the part's outer foot is not filleted.
@@ -96,17 +99,14 @@ export function filletedDrop(index: TriangleIndex, profile: ToolProfile, opts: {
         }
         return best - r;
     };
-    const from = (x: number, y: number, h: number, sx: number, sy: number): number => {
+    const plainStands = (x: number, y: number, h: number, sx: number, sy: number): boolean => {
         // Clear of the part, at the stock's bottom: that is not a face, so there is no corner with it to round.
         if (h <= opts.floor + 1e-9) {
-            return h;
+            return true;
         }
         // A fillet ball touching where the tool touches, on the same side: free there, the corner is not too sharp.
         const l = Math.hypot(sx, sy, 1);
-        if (centre(x - rho * sx / l, y - rho * sy / l) <= h + r + rho / l + SLACK) {
-            return h;
-        }
-        return Math.max(h, lowest(x, y));
+        return centre(x - rho * sx / l, y - rho * sy / l) <= h + r + rho / l + SLACK;
     };
     const E = 1e-3;
     const at = (x: number, y: number): number => {
@@ -114,8 +114,10 @@ export function filletedDrop(index: TriangleIndex, profile: ToolProfile, opts: {
         if (h <= opts.floor + 1e-9 || centre(x, y) <= h + fillet + SLACK) {
             return h;
         }
-        const tried = from(x, y, h, (plain(x + E, y) - plain(x - E, y)) / (2 * E), (plain(x, y + E) - plain(x, y - E)) / (2 * E));
-        return tried;
+        if (plainStands(x, y, h, (plain(x + E, y) - plain(x - E, y)) / (2 * E), (plain(x, y + E) - plain(x, y - E)) / (2 * E))) {
+            return h;
+        }
+        return Math.max(h, lowest(x, y));
     };
-    return { at, from };
+    return { at, plainStands };
 }

@@ -2,7 +2,8 @@
 
 import type { OperationGeometry, P2 } from './geometry';
 import { resolveHeights, type JobGeometry, type OperationBase, type OperationPicks, type Vec3 } from './job';
-import { checkFeeds, enterAt, fieldFor, leave, millingTool, new3dBase, round4, runsAlong, runStep, stockLeft, tipAt, type RunContext } from './link3d';
+import { checkFeeds, enterAt, fieldFor, leave, limitRuns, millingTool, new3dBase, round4, runsAlong, runStep, stockLeft, tipAt, type RunContext } from './link3d';
+import { limitsOf } from './limits3d';
 import { checkPassShaping, leadArc, leadOutArc, newPassShaping, shapePasses, type PassShaping } from './passes3d';
 import { pathWriter, where } from './moves';
 import { densify, type Surface3d } from './surface3d';
@@ -63,7 +64,7 @@ export function projectOffsets(p: ProjectParams): number[] {
     return Array.from({ length: count }, (_, i) => p.axialOffset + (count - 1 - i) * (p.axialPasses ? p.maxStepdown : 0));
 }
 
-export function projectToolpath(op: ProjectOperation, g: JobGeometry, picked: OperationGeometry, surface: Surface3d): Toolpath {
+export function projectToolpath(op: ProjectOperation, g: JobGeometry, picked: OperationGeometry, surface: Surface3d, boundary?: P2[][]): Toolpath {
     const { profile } = millingTool(op.tool, 'Project');
     // An operation saved before the pass options existed has none: as new.
     const p = { ...newPassShaping(), ...op.project };
@@ -91,7 +92,8 @@ export function projectToolpath(op: ProjectOperation, g: JobGeometry, picked: Op
     });
     const { field, grid, floor } = fieldFor(surface, profile, radial, axial, filletRadius(p));
     const tolerance = Math.max(p.tolerance, 0.000001);
-    const ctx: RunContext = { field, grid, floor, heights: h, feeds: f, linking: op.linking, step: runStep(grid), tolerance, machineOutside: false };
+    const ctx: RunContext = { field, grid, floor, heights: h, feeds: f, linking: op.linking, step: runStep(grid), tolerance, machineOutside: false,
+        ...limitsOf(op, g, surface, profile.radius, tolerance, boundary) };
 
     // Each line on the part: the edges seen from above, with the tip's height below every point.
     let lines: Vec3[][] = [];
@@ -121,8 +123,18 @@ export function projectToolpath(op: ProjectOperation, g: JobGeometry, picked: Op
     if (!lines.length) {
         throw new Error('None of the picked edges lies over the part as the tool sees it: an edge along the tool cannot be projected');
     }
+    if (ctx.allowed || ctx.slope) {
+        lines = limitRuns(ctx, lines.map((pts) => ({ pts, level: h.bottom }))).map((r) => r.pts);
+        if (!lines.length) {
+            throw new Error('No pass is left inside the machining boundary and the slope range');
+        }
+    }
     const tip = (x: number, y: number) => tipAt(ctx, x, y);
     lines = shapePasses(lines, p, ctx.step, tip);
+    if (ctx.allowed) {
+        // Ends carried on by the pass options are cut back at the boundary.
+        lines = limitRuns(ctx, lines.map((pts) => ({ pts, level: h.bottom })), false).map((r) => r.pts);
+    }
     if (!lines.length) {
         throw new Error('Every piece of the passes is shorter than the minimum fragment length');
     }
