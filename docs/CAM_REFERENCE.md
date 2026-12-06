@@ -141,9 +141,11 @@ a round boss) for Circular.
   hand, pitch diameter offset, multiple passes, direction, repeat finishing pass, radial stock, lead radius, lead
   to centre. Right-hand climbing runs bottom up, right-hand conventional top down; left-hand mirrors. Not built:
   multiple threads, helical leads, compensation in the control, external threads on bosses.
-- Trace: picked edges only; edges that meet become one run. The tool's tip follows them at their own height plus the
+- Trace: picked edges and whole sketches; lines that meet become one run. The tool's tip follows them at their own height plus the
   axial offset; axial offset passes (stepdown, number), pass extension, both ways, repeat finishing pass. Not built:
   left and right compensation, maximum angle, up/down milling, lead radii, retraction policy.
+  Whole sketches of the part (2026-12-06) can be ticked as lines in place of or beside edges, as the reference picks a
+  sketch: every curve but construction geometry, sampled to the tolerance and joined end to end with the edges.
 
 **Simulation (first version, 2026-12-05).** Simulate in the CAM toolbar plays the job in hand: the left panel holds
 the player (start, back and forward by move and by operation, play, end, time line, speed), display choices (stock
@@ -210,14 +212,15 @@ themselves (`dropExact.ts`, closed form for flat, ball, bull-nose and pointed en
   the part by that much), axial offset passes with maximum roughing stepdown, number of stepdowns and order by depth,
   both ways (open lines back and forth; our tick in place of the Direction list), stock to leave, and the pass
   options and fillets below. Stretches that do not lie over the part are left out, and an edge along the tool cannot
-  be projected. Not built: picking sketches (the reference picks a sketch; only edges of the part can be picked
-  here), Reverse, chaining tolerance.
+  be projected. Whole sketches of the part can be ticked as lines too, as for Trace. Not built: Reverse, chaining
+  tolerance.
 - Morph (2026-12-06): the picked edges must make two lines, both open or both closed; passes are spread between them,
   each point of a pass lying between the points the same share of the way along the two lines (the reference's
   "Simple" morph mode), the tool riding on the part. The second line is turned to run with the first. Tolerance, use
   stepover with maximum stepover (the widest place between the lines sets the number of passes) or a number of
-  stepovers, pass extension, axial offset passes (always depth by depth), both ways, stock to leave. Not built:
-  picking sketches, number of offset stepovers and contour offset (what they do is not known from the screens).
+  stepovers, pass extension, axial offset passes (always depth by depth), both ways, stock to leave. Whole sketches
+  of the part can be ticked as lines too, as for Trace. Not built: number of offset stepovers and contour offset
+  (what they do is not known from the screens).
 - Pass options (2026-12-06; Project, Morph, Parallel, Radial, Scallop, Pencil; `passes3d.ts`). Up/down milling: Don't
   care, Up milling or Down milling; a pass is split where its slope turns and each piece is cut the chosen way; slopes
   within the up/down shallow angle are cut as they come (our reading of the option names; the help digest has no

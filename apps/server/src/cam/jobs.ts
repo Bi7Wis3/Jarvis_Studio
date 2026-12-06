@@ -21,6 +21,8 @@ import type { ProjectStore } from '../store.js';
 import type { AnyTool } from '../tools.js';
 import type { MachineStore } from './machineStore.js';
 import { toolSchema, type ToolStore } from './toolStore.js';
+import { joinPieces } from './chains.js';
+import { sketchPieces } from './sketchChains.js';
 
 const n = z.number().finite();
 const side = z.enum(['min', 'center', 'max']);
@@ -50,7 +52,7 @@ const face = z.object({
     maxStepdown: n.positive(), finishingStep: z.boolean(), finishStepdown: n.min(0), finishFeed: n.min(0), stockToLeave: z.boolean(), axialStock: n, tolerance: n.positive(),
 });
 const vec = z.tuple([n, n, n]);
-const geometry = z.object({ faces: z.array(z.object({ at: vec, normal: vec.optional() })), edges: z.array(vec).optional(), points: z.array(vec).optional() });
+const geometry = z.object({ faces: z.array(z.object({ at: vec, normal: vec.optional() })), edges: z.array(vec).optional(), points: z.array(vec).optional(), sketches: z.array(z.string()).optional() });
 const drill = z.object({
     cycle: z.enum(DRILL_CYCLES), sameDiameter: z.boolean(), optimizeOrder: z.boolean(), orderByDepth: z.boolean(), tipThroughBottom: z.boolean(),
     breakThrough: n.min(0), peckDepth: n.positive(), peckReduction: n.min(0), minPeck: n.positive(), accumulatedPeck: n.min(0), chipBreak: n.min(0),
@@ -301,7 +303,7 @@ function pathOf(op: MillOperation, geometry: JobGeometry, picked: OperationGeome
         default:
     }
     if (!picked) {
-        throw new Error(op.type === 'drill' ? 'Pick the holes to drill' : op.type === 'project3d' ? 'Pick the edges to project' : op.type === 'morph3d' ? 'Pick the edges of two lines for the passes to be spread between' : op.type === 'trace' ? 'Pick the edges to trace' : onHoles(op) ? 'Pick the holes to mill' : onFloors(op) ? 'Pick the floors or outlines of the pockets' : 'Pick the outlines to cut');
+        throw new Error(op.type === 'drill' ? 'Pick the holes to drill' : op.type === 'project3d' ? 'Pick the edges or sketches to project' : op.type === 'morph3d' ? 'Pick the edges or sketches of two lines for the passes to be spread between' : op.type === 'trace' ? 'Pick the edges or sketches to trace' : onHoles(op) ? 'Pick the holes to mill' : onFloors(op) ? 'Pick the floors or outlines of the pockets' : 'Pick the outlines to cut');
     }
     // A pick that cannot be used stops the operation: cutting only some of what was picked would go unnoticed.
     if (picked.problems.length) {
@@ -617,11 +619,23 @@ export class CamJobs {
             try {
                 // The exact faces picked, read off the model by the kernel.
                 const points = op.type === 'drill' ? op.geometry.points ?? [] : [];
+                const lines = op.type === 'trace' || onLines(op);
+                const tolerance = op.type === 'drill' ? 0.01 : Math.max(own(op).tolerance as number, 0.0001);
                 let picked = 'geometry' in op && op.geometry.faces.length + (op.geometry.edges?.length ?? 0) > 0
                     ? await this.kernel.camGeometry(effectivePart(part, project.parts), project.print ?? DEFAULT_PRINT, geometry.frame, op.geometry,
-                        { sameDiameter: op.type === 'drill' && op.drill.sameDiameter, pocket: onFloors(op), drill: onHoles(op), chains: op.type === 'trace' || onLines(op), tolerance: op.type === 'drill' ? 0.01 : Math.max(own(op).tolerance as number, 0.0001) },
+                        { sameDiameter: op.type === 'drill' && op.drill.sameDiameter, pocket: onFloors(op), drill: onHoles(op), chains: lines, tolerance },
                         combineContext(part, project.parts))
                     : null;
+                const sketches = lines && 'geometry' in op ? op.geometry.sketches ?? [] : [];
+                if (sketches.length) {
+                    // Whole sketches chosen as lines, read off the saved sketch (no kernel), joined with the picked edges.
+                    const drawn = sketchPieces(effectivePart(part, project.parts).features ?? [], sketches, geometry.frame, tolerance);
+                    const edges = picked?.chains ?? [];
+                    picked = {
+                        regions: picked?.regions ?? [], holes: picked?.holes ?? [], problems: [...(picked?.problems ?? []), ...drawn.problems],
+                        chains: [...edges.filter((c) => c.closed), ...joinPieces([...edges.filter((c) => !c.closed).map((c) => c.points), ...drawn.pieces])],
+                    };
+                }
                 if (points.length) {
                     // A picked point is a place to drill: top and bottom at its own height, the depth set by the heights.
                     const f = geometry.frame;
@@ -811,9 +825,9 @@ export function camJobTools(jobs: CamJobs): AnyTool[] {
                 + 'Milling types: face (default), drill, contour2d, pocket2d, bore (a hole made or opened out by helixes, with a tool smaller than it), '
                 + 'circular (the wall of an open hole milled in circles); both take holes as drill does, without points; adaptive2d (a pocket cleared with the '
                 + 'width of cut held near optimalLoad; geometry as pocket2d), chamfer2d (edges of outlines broken with a tapered tool; geometry as contour2d), '
-                + 'slot (a slot floor cut along its centre line), thread (holes, with a thread mill), trace (geometry.edges only: the tool tip follows them), '
-                + 'project3d (geometry.edges only: the edges seen along the tool, the tip riding on the part below them; settings under project), '
-                + 'morph3d (geometry.edges only, making two lines: passes spread between the two, each a blend of them, riding on the part; settings under morph). '
+                + 'slot (a slot floor cut along its centre line), thread (holes, with a thread mill), trace (geometry.edges, and geometry.sketches: ids of sketch steps of the part whose curves are followed whole; the tool tip follows them), '
+                + 'project3d (geometry.edges and geometry.sketches as trace: the lines seen along the tool, the tip riding on the part below them; settings under project), '
+                + 'morph3d (geometry.edges and geometry.sketches as trace, making two lines: passes spread between the two, each a blend of them, riding on the part; settings under morph). '
                 + '3D, on the whole part with no geometry: pocket3d (roughing level by level), parallel3d, contour3d (waterlines), horizontal3d (flat areas), radial3d, spiral3d, scallop3d (passes an even distance apart along the surface; settings under scallop), pencil3d (one pass along inside corners; under pencil), ramp3d (steep walls, ramping down along them; under ramp), adaptive3d (roughing level by level at a constant load, flat-ended tools; under adaptive3d), morphedSpiral3d (one spiral from the part\'s outline inwards; under morphedSpiral); '
                 + 'their settings go under pocket3d, parallel, contour3d, horizontal, radial, spiral. '
                 + 'drill, contour2d and pocket2d need geometry: {faces: [{at: [x,y,z], normal?: [x,y,z]}], edges: [[x,y,z]]}, points on faces and at the '

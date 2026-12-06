@@ -71,7 +71,7 @@ describe('CAM jobs', () => {
         const jobs = setup();
         const { job, operation } = jobs.saveOperation(undefined, { type: 'project3d', toolId: 't1' });
         expect(operation).toMatchObject({ type: 'project3d', name: 'Project1', geometry: { faces: [] }, project: { tolerance: 0.001, axialOffset: 0, bothWays: true } });
-        expect((await jobs.preview(job)).operations[0].error).toBe('Pick the edges to project');
+        expect((await jobs.preview(job)).operations[0].error).toBe('Pick the edges or sketches to project');
         const cut = jobs.saveOperation(job.id, { id: operation.id, project: { axialOffset: -0.2, axialPasses: true, stepdowns: 2 } });
         expect(cut.operation).toMatchObject({ project: { axialOffset: -0.2, axialPasses: true, stepdowns: 2, tolerance: 0.001 } });
         expect(() => jobs.saveOperation(job.id, { id: operation.id, project: { stepdowns: 0 } })).toThrow();
@@ -80,6 +80,24 @@ describe('CAM jobs', () => {
         const shaped = jobs.saveOperation(job.id, { id: operation.id, project: { upDownMilling: 'up', upDownShallowAngle: 10, leadInRadius: 1, fillets: true, filletRadius: 4 } });
         expect(shaped.operation).toMatchObject({ project: { upDownMilling: 'up', upDownShallowAngle: 10, leadInRadius: 1, fillets: true, filletRadius: 4 } });
         expect(() => jobs.saveOperation(job.id, { id: operation.id, project: { upDownMilling: 'sideways' } })).toThrow();
+    });
+
+    it('traces a whole sketch chosen without edges, read off the saved sketch without the kernel', async () => {
+        const jobs = setup();
+        const sketch = {
+            id: 'sk', op: 'sketch', name: 'Engraving',
+            sketch: { plane: 'top', offset: 10, profiles: [], geometry: { points: [{ id: 'a', u: -5, v: 0 }, { id: 'b', u: 5, v: 0 }], curves: [{ id: 'l', kind: 'line', a: 'a', b: 'b' }], constraints: [] } },
+        };
+        (jobs as unknown as { store: ProjectStore }).store.mutate((draft) => {
+            draft.parts[0].features = [sketch] as unknown as Part['features'];
+        });
+        const { job } = jobs.saveOperation(undefined, { type: 'trace', toolId: 't1', geometry: { faces: [], sketches: ['sk'] } });
+        const traced = (await jobs.preview(job)).operations[0];
+        expect(traced.error).toBeNull();
+        // The line lies on the block's top (part Y 10), 1 mm under the stock's top.
+        expect(traced.path!.lowestZ).toBeCloseTo(-1);
+        const gone = jobs.saveOperation(job.id, { id: job.operations[0].id, geometry: { faces: [], sketches: ['nothing'] } });
+        expect((await jobs.preview(gone.job)).operations[0].error).toBe('Sketch 1 of the chosen sketches is no longer in the part');
     });
 
     it('makes a job with the first operation and posts it', async () => {

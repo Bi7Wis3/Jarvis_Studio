@@ -1,7 +1,7 @@
 // The left panel in CAM mode: the jobs and operations of the part, and their forms in the tree's place.
 
 import { useEffect, useMemo, useState } from 'react';
-import type { Part } from '@jarvis/core';
+import { effectivePart, type Part } from '@jarvis/core';
 import {
     AXES, defaultTurning, DRILL_CYCLES, feedPerTooth, isTurnOperation, isTurnType, num, FILLET_TYPES, hasPassOptions, newPassShaping, onLines, onSurface, OPERATION_KINDS, ownSettings, rpmForSurfaceSpeed, surfaceSpeed, unitScale,
     type MillOperation, type MillOperationType,
@@ -12,6 +12,7 @@ import { PickList, usePickBoxes } from '../PickList';
 import { edgePoints, faceRefs, itemsOf, type PickItem } from '../pickField';
 import type { Ctx, Field, ToolDef, Values } from '../toolDefs';
 import { runTool, useStudio } from '../state';
+import { featureName } from '../historyText';
 import {
     chooseTool, draftJob, editJob, editOperation, jobsOfPart, machineRequest, newJob, useJobs, withJobType, type Editing,
 } from './camJobs';
@@ -320,7 +321,7 @@ const WHAT: Record<MillOperationType, { tool: string; box: string; note: string 
     },
     trace: {
         tool: 'Choose a milling tool.', box: 'Contours',
-        note: 'Click the edges to follow. The tip of the tool runs along them at their own height plus the axial offset; edges that meet are followed in one run.',
+        note: 'Click the edges to follow, or tick whole sketches below. The tip of the tool runs along them at their own height plus the axial offset; lines that meet are followed in one run.',
     },
     pocket3d: { tool: 'Choose a milling tool for roughing.', box: '', note: 'Roughing: the stock around and above the part is cleared level by level, leaving the stock to leave on every surface.' },
     parallel3d: { tool: 'Choose a ball end mill, or another milling tool.', box: '', note: 'Finishing: parallel passes over the whole part, each following its surface.' },
@@ -333,11 +334,11 @@ const WHAT: Record<MillOperationType, { tool: string; box: string; note: string 
     ramp3d: { tool: 'Choose a milling tool.', box: '', note: 'Finishing for steep walls: the tool ramps down along the wall without stopping, in place of stepping from level to level. Shallow areas and floors are left to Scallop, Parallel or Horizontal.' },
     project3d: {
         tool: 'Choose a ball end mill, or another milling tool.', box: 'Contours',
-        note: 'Click edges of the part. The tool follows them as seen from above, its tip riding on the part below: an axial offset below 0 cuts into the part by that much. Sketch lines cannot be picked yet.',
+        note: 'Click edges of the part, or tick whole sketches below. The tool follows them as seen from above, its tip riding on the part below: an axial offset below 0 cuts into the part by that much.',
     },
     morph3d: {
         tool: 'Choose a ball end mill, or another milling tool.', box: 'Contours',
-        note: 'Click edges of the part that make two lines, both open or both closed. The passes are spread between the two, each a blend of them, with the tool riding on the part. Sketch lines cannot be picked yet.',
+        note: 'Click edges of the part, or tick whole sketches below, that make two lines, both open or both closed. The passes are spread between the two, each a blend of them, with the tool riding on the part.',
     },
     pencil3d: { tool: 'Choose a ball end mill.', box: '', note: 'Finishing: one pass along the inside corners the tool cannot reach into, where two surfaces meet.' },
     spiral3d: { tool: 'Choose a ball end mill, or another milling tool.', box: '', note: 'Finishing: one spiral pass from a centre outwards, following the surface.' },
@@ -381,6 +382,7 @@ function GeometryPicks({ editing, op, set }: { editing: Editing; op: DrillOperat
     }), [op.geometry]);
     const put = (items: Values[string]) => set({
         geometry: {
+            ...op.geometry,
             faces: faceRefs(items as PickItem[]), edges: edgePoints(items as PickItem[]),
             points: (items as PickItem[]).flatMap((i) => i.kind === 'vertex' ? [[...i.at]] : []),
         },
@@ -404,6 +406,27 @@ function GeometryPicks({ editing, op, set }: { editing: Editing; op: DrillOperat
             )}
             <p className="tb-note">{WHAT[op.type].note}</p>
         </>
+    );
+}
+
+/** Whole sketches of the part chosen as lines to follow, a tick each. */
+function SketchPicks({ editing, op, set }: { editing: Editing; op: TraceOperation | ProjectOperation | MorphOperation; set: (change: Partial<CamOperation>) => void }) {
+    const parts = useStudio((s) => s.history?.parts);
+    const raw = parts?.find((p) => p.id === editing.job.part);
+    const sketches = (raw ? effectivePart(raw, parts ?? []).features ?? [] : []).filter((f) => f.op === 'sketch');
+    const chosen = op.geometry.sketches ?? [];
+    const gone = chosen.filter((id) => !sketches.some((f) => f.id === id));
+    const choose = (id: string, on: boolean) => {
+        const next = on ? [...chosen.filter((x) => x !== id), id] : chosen.filter((x) => x !== id);
+        const { sketches: _old, ...rest } = op.geometry;
+        set({ geometry: next.length ? { ...rest, sketches: next } : rest } as Partial<CamOperation>);
+    };
+    return (
+        <Section title="Sketches">
+            {sketches.map((f) => <CheckField key={f.id} label={featureName(f)} value={chosen.includes(f.id)} onChange={(on) => choose(f.id, on)} />)}
+            {gone.map((id) => <CheckField key={id} label="A sketch no longer in the part (untick to drop it)" value onChange={() => choose(id, false)} />)}
+            {!sketches.length && <p className="tb-note">This part has no sketches.</p>}
+        </Section>
     );
 }
 
@@ -526,6 +549,7 @@ function OperationForm({ editing }: { editing: Editing }) {
                             <CheckField label="Select same diameter" value={op.drill.sameDiameter} onChange={(sameDiameter) => set({ drill: { ...op.drill, sameDiameter } })} />
                         )}
                     </Section>
+                    {(op.type === 'trace' || op.type === 'project3d' || op.type === 'morph3d') && <SketchPicks editing={editing} op={op} set={set} />}
                     {!holes && !onLines(op) && <Section title="Stock contours" soon />}
                     {op.type === 'contour2d' && (() => {
                         const p = op.contour;

@@ -6,6 +6,7 @@ import { getOC, localGC, type Edge, type Face, type Shape3D } from 'replicad';
 import type { Vec3 } from '@jarvis/core';
 import type { Frame, HoleGeometry, OperationGeometry, OperationPicks, P2, PlanarRegion } from '@jarvis/core/cam';
 import { resolveEdges, resolveFaces } from './refs.js';
+import { arcSteps, joinPieces, sampleCurve } from '../cam/chains.js';
 
 export interface CamGeometryOptions {
     /** Also every other hole along the tool of the same diameter as a picked one. */
@@ -203,14 +204,6 @@ const holeOut = (hole: Hole, all: Face[], allEdges: Edge[][], f: Frame): HoleGeo
 
 // ---- Flat faces ---------------------------------------------------------------------------------------------
 
-/** Distance from p to the segment a-b. */
-function offSegment(p: Vec3, a: Vec3, b: Vec3): number {
-    const ab = sub(b, a);
-    const l2 = dot(ab, ab);
-    const t = l2 > 0 ? Math.max(0, Math.min(1, dot(sub(p, a), ab) / l2)) : 0;
-    return len(sub(p, add(a, scale(ab, t))));
-}
-
 /** An edge as points from its start to its end (as its curve runs), straight pieces within `tolerance` of it. */
 function sampleEdge(edge: Edge, tolerance: number): Vec3[] {
     const oc = getOC();
@@ -224,32 +217,11 @@ function sampleEdge(edge: Edge, tolerance: number): Vec3[] {
             return [at(t0), at(t1)];
         }
         if (type === 'GeomAbs_Circle' || edge.geomType === 'CIRCLE') {
-            // Even steps whose sagitta R (1 - cos(step / 2)) is within the tolerance.
-            const radius = r(a.Circle()).Radius();
-            const step = tolerance >= radius ? Math.PI / 2 : 2 * Math.acos(1 - tolerance / radius);
-            const n = Math.max(1, Math.ceil(Math.abs(t1 - t0) / step - 1e-9));
+            const n = arcSteps(r(a.Circle()).Radius(), t1 - t0, tolerance);
             return Array.from({ length: n + 1 }, (_, i) => at(t0 + ((t1 - t0) * i) / n));
         }
         // Any other curve: halved where a point between two samples strays from their chord.
-        const out: Vec3[] = [at(t0)];
-        const split = (ta: number, pa: Vec3, tb: number, pb: Vec3, depth: number): void => {
-            const strays = depth < 30 && [0.25, 0.5, 0.75].some((k) => offSegment(at(ta + (tb - ta) * k), pa, pb) > tolerance);
-            if (strays) {
-                const tm = (ta + tb) / 2;
-                const pm = at(tm);
-                split(ta, pa, tm, pm, depth + 1);
-                split(tm, pm, tb, pb, depth + 1);
-            } else {
-                out.push(pb);
-            }
-        };
-        const n = 16;
-        for (let i = 0; i < n; i++) {
-            const ta = t0 + ((t1 - t0) * i) / n;
-            const tb = t0 + ((t1 - t0) * (i + 1)) / n;
-            split(ta, out[out.length - 1], tb, at(tb), 0);
-        }
-        return out;
+        return sampleCurve(at, t0, t1, tolerance);
     } finally {
         gc();
     }
@@ -361,34 +333,10 @@ export function camGeometry(shape: Shape3D, frame: Frame, picks: OperationPicks,
                 out.problems.push(`Edge ${i + 1} was not found on the model (it may have changed)`);
                 return;
             }
-            const points = sampleEdge(edge, options.tolerance).map((p) => machine(frame, p));
-            if (points.length >= 2 && !pieces.some((q) => len(sub(q[0], points[0])) + len(sub(q[q.length - 1], points[points.length - 1])) < 1e-6)) {
-                pieces.push(points);
-            }
+            pieces.push(sampleEdge(edge, options.tolerance).map((p) => machine(frame, p)));
         });
         // Edges that meet end to end become one run.
-        const near = (a: Vec3, b: Vec3) => len(sub(a, b)) <= 1e-6;
-        out.chains = [];
-        while (pieces.length) {
-            let run = pieces.shift()!;
-            for (let grew = true; grew;) {
-                grew = false;
-                for (let i = 0; i < pieces.length; i++) {
-                    const q = pieces[i];
-                    const [head, tail] = [run[0], run[run.length - 1]];
-                    const joined = near(tail, q[0]) ? [...run, ...q.slice(1)] : near(tail, q[q.length - 1]) ? [...run, ...[...q].reverse().slice(1)]
-                        : near(head, q[q.length - 1]) ? [...q, ...run.slice(1)] : near(head, q[0]) ? [...[...q].reverse(), ...run.slice(1)] : null;
-                    if (joined && !near(head, tail)) {
-                        run = joined;
-                        pieces.splice(i, 1);
-                        grew = true;
-                        break;
-                    }
-                }
-            }
-            const closed = run.length > 2 && near(run[0], run[run.length - 1]);
-            out.chains.push({ points: closed ? run.slice(0, -1) : run, closed });
-        }
+        out.chains = joinPieces(pieces);
         return out;
     }
     const all = shape.faces;

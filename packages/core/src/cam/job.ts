@@ -201,12 +201,14 @@ export interface FaceOperation extends OperationBase {
 
 /**
  * What was picked on the model for an operation, in the part's own frame: faces by a point on each and its outward
- * normal, edges by the point halfway along each, and points (drilling only: a hole is drilled at each).
+ * normal, edges by the point halfway along each, points (drilling only: a hole is drilled at each), and whole sketches by
+ * the id of their sketch step (operations that follow lines: trace, project, morph).
  */
 export interface OperationPicks {
     faces: { at: Vec3; normal?: Vec3 }[];
     edges?: Vec3[];
     points?: Vec3[];
+    sketches?: string[];
 }
 
 export const DRILL_CYCLES = ['drilling', 'counterboring', 'chip breaking', 'deep drilling'] as const;
