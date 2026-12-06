@@ -234,9 +234,13 @@ themselves (`dropExact.ts`, closed form for flat, ball, bull-nose and pointed en
   turns sharper there and leaves the stock of the corner. Ball end mills only (the form shows the section for a ball
   end mill; another tool with fillets on is refused). Worked out on the triangles: the tool's centre may be wherever
   it lies within (fillet radius - tool radius) of a place where a ball of the fillet radius touches nothing; where
-  the corner is not sharper than the fillet the height is the plain one exactly, and it is never lower. A radius no
+  the corner is not sharper than the fillet the height is the plain one exactly, and it is never lower; a corner that
+  would lift the fillet ball by less than 0.002 mm is left as it is (the facets of a meshed hollow face are such
+  corners). A radius no
   larger than the tool's changes nothing. The foot of the part's outside walls is not rounded (the stock's bottom is
-  not a face). Planning takes noticeably longer with fillets on.
+  not a face). Planning takes several times as long with fillets on: measured on the owner's part with a 6 mm ball and a 3.3 mm
+  fillet, one placement of the tool costs about seven times a plain one on average (one in ten placements needs the
+  search, and under 1 in 100 ends up higher).
 - Ours: "Also machine beside the part" (off: passes stop at the part's edge), "Centre on the part".
 - Not built in any of them: machining boundary, rest machining, slope limits, shallow areas, cusp height, smoothing,
   feed optimisation, leads, holder checks. Flow is not built.

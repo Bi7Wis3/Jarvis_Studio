@@ -31,7 +31,8 @@ describe('fillets', { timeout: 300000 }, () => {
         const plain = exactDrop(s.triangles!, ball, opts);
         const drop = filletedDrop(s.triangles!, ball, opts, 5);
         for (let x = -8; x <= 2 - 1e-9; x += 0.05) {
-            expect(Math.abs(drop.at(x, -6) - rounded(x))).toBeLessThan(2e-5);
+            // Within the slack that keeps the facets of meshed hollow faces from counting as corners.
+            expect(Math.abs(drop.at(x, -6) - rounded(x))).toBeLessThan(3e-3);
             expect(drop.at(x, -6)).toBeGreaterThanOrEqual(plain(x, -6));
         }
         // Away from the corner, and on top of the wall, exactly the plain height.
@@ -53,7 +54,7 @@ describe('fillets', { timeout: 300000 }, () => {
         o.project.filletRadius = 5;
         const path = projectToolpath(o, g, line, s);
         for (const { to } of feedPieces(path, ['cut'])) {
-            expect(Math.abs(to[2] - rounded(to[0]))).toBeLessThan(0.002);
+            expect(Math.abs(to[2] - rounded(to[0]))).toBeLessThan(0.004);
         }
         expect(worstGouge(path, ballMill(6), shape, 0, 0.05, 0.001).depth).toBeLessThan(0.002);
 

@@ -52,15 +52,18 @@ export function filletedDrop(index: TriangleIndex, profile: ToolProfile, opts: {
     // Centre height of the fillet ball; far down where nothing is under it, so the part's outer foot is not filleted.
     const drop = exactDrop(index, big, { ...opts, floor: -1e9 });
     const centre = (x: number, y: number) => drop(x, y) + fillet;
+    // A corner that would lift the fillet ball by less than this counts as not sharper than the fillet: the facets
+    // of a meshed hollow face are such corners, and each would otherwise be searched.
+    const SLACK = 2e-3;
     const lowest = (x: number, y: number): number => {
         // The lowest the tool's centre may be: under some free fillet ball's centre within rho of it.
         const g = (dx: number, dy: number) => centre(x + dx, y + dy) - Math.sqrt(Math.max(0, rho * rho - dx * dx - dy * dy));
         let bx = 0;
         let by = 0;
         let best = g(0, 0);
-        for (const share of [0.3, 0.55, 0.75, 0.9, 1]) {
-            for (let k = 0; k < 12; k++) {
-                const a = 2 * Math.PI * (k + (share > 0.6 ? 0.5 : 0)) / 12;
+        for (const share of [0.35, 0.65, 0.85, 1]) {
+            for (let k = 0; k < 10; k++) {
+                const a = 2 * Math.PI * (k + (share > 0.6 ? 0.5 : 0)) / 10;
                 const dx = share * rho * Math.cos(a);
                 const dy = share * rho * Math.sin(a);
                 const v = g(dx, dy);
@@ -71,7 +74,7 @@ export function filletedDrop(index: TriangleIndex, profile: ToolProfile, opts: {
                 }
             }
         }
-        for (let step = rho / 6; step > 2e-6; step /= 2) {
+        for (let step = rho / 6; step > 5e-5; step /= 2) {
             let moved = true;
             for (let turns = 0; moved && turns < 8; turns++) {
                 moved = false;
@@ -96,7 +99,7 @@ export function filletedDrop(index: TriangleIndex, profile: ToolProfile, opts: {
     const from = (x: number, y: number, h: number, sx: number, sy: number): number => {
         // A fillet ball touching where the tool touches, on the same side: free there, the corner is not too sharp.
         const l = Math.hypot(sx, sy, 1);
-        if (centre(x - rho * sx / l, y - rho * sy / l) <= h + r + rho / l + 1e-6) {
+        if (centre(x - rho * sx / l, y - rho * sy / l) <= h + r + rho / l + SLACK) {
             return h;
         }
         return Math.max(h, lowest(x, y));
@@ -104,7 +107,7 @@ export function filletedDrop(index: TriangleIndex, profile: ToolProfile, opts: {
     const E = 1e-3;
     const at = (x: number, y: number): number => {
         const h = plain(x, y);
-        if (centre(x, y) <= h + fillet + 1e-6) {
+        if (centre(x, y) <= h + fillet + SLACK) {
             return h;
         }
         const tried = from(x, y, h, (plain(x + E, y) - plain(x - E, y)) / (2 * E), (plain(x, y + E) - plain(x, y - E)) / (2 * E));
