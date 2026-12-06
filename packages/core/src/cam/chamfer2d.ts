@@ -201,7 +201,7 @@ export function chamferToolpath(op: ChamferOperation, g: JobGeometry, picked: Op
     if (!picked.regions.length) {
         throw new Error('Pick the faces to chamfer');
     }
-    const tolerance = Math.max(p.tolerance, 0.0001);
+    const tolerance = Math.max(p.tolerance, 0.000001);
     // Material on the right of travel is climb milling with a clockwise spindle.
     const rightMaterial = (p.direction === 'climb') === f.clockwise;
     const w = pathWriter(op.linking);

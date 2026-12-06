@@ -143,7 +143,7 @@ const drawingGeometry = new DrawingGeometry(kernel);
 // Cutting tools are kept apart from the projects.
 const toolLibrary = new ToolStore();
 const machines = new MachineStore();
-const camJobs = new CamJobs(store, meshes, toolLibrary, kernel, machines);
+const camJobs = new CamJobs(store, meshes, toolLibrary, kernel, machines, () => settings.get().machining);
 const tools = [
     ...createTools(store),
     ...createHostTools(store, host),

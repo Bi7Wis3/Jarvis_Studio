@@ -163,6 +163,35 @@ function simulate(shape: Shape, o: Pocket3dOperation, path: Toolpath) {
     return { gouge, rest, sim };
 }
 
+/** The most stock any straight-down move goes into, in the middle of the tool where it cannot cut downwards. */
+function deepestStraightDown(g: JobGeometry, tool: CamTool, path: Toolpath): { depth: number; at: number[] | null } {
+    const sim = new Simulation({ geometry: g, operations: [{ id: 'p', name: 'p', tool, path }], resolution: RES });
+    const R = toolProfile(tool).radius;
+    let depth = 0;
+    let at: number[] | null = null;
+    path.moves.forEach((m, i) => {
+        const from = path.moves[i - 1]?.to;
+        if (!from || Math.hypot(m.to[0] - from[0], m.to[1] - from[1]) > 1e-6 || from[2] - m.to[2] < 1e-6) {
+            return;
+        }
+        sim.advanceTo(i);
+        const { nx, ny, x0, y0, cellX, cellY } = sim.grid;
+        for (let j = 0; j < ny; j++) {
+            for (let k = 0; k < nx; k++) {
+                // Clear of the rim, where the grid cannot tell a wall from the floor.
+                if (Math.hypot(x0 + (k + 0.5) * cellX - m.to[0], y0 + (j + 0.5) * cellY - m.to[1]) < R - 0.4) {
+                    const into = Math.min(sim.heights[j * nx + k], from[2]) - m.to[2];
+                    if (into > depth) {
+                        depth = into;
+                        at = m.to;
+                    }
+                }
+            }
+        }
+    });
+    return { depth, at };
+}
+
 describe('3D pocket clearing', { timeout: 600000 }, () => {
     it('makes a new operation with modest starting values', () => {
         const o = newPocket3dOperation('p', 'Pocket1', flatMill(6));
@@ -232,12 +261,15 @@ describe('3D pocket clearing', { timeout: 600000 }, () => {
                 });
                 const path = plan(shape, o);
                 const g = worstGouge(path, tool, shape, slack, 0.1, o.pocket3d.tolerance);
-                expect(g.depth, `${name} ${tool.type} at ${g.at}`).toBeLessThan(1e-3);
+                // The walls are placed to the tolerance, either side of true.
+                expect(g.depth, `${name} ${tool.type} at ${g.at}`).toBeLessThanOrEqual(o.pocket3d.tolerance);
             }
         }
         // The dome with a ball, simulated.
+        // At a fine tolerance: on a steep flank the vertical depth measured here is more than the tolerance across it.
         const o = op(ballMill(6), (x) => {
             x.pocket3d.stockToLeave = false;
+            x.pocket3d.tolerance = 0.001;
         });
         const { gouge, rest } = simulate(dome, o, plan(dome, o));
         expect(gouge).toBeLessThan(1e-3);
@@ -254,6 +286,47 @@ describe('3D pocket clearing', { timeout: 600000 }, () => {
         const zs = new Set(feedPieces(path, ['cut']).map(({ to }) => Number(to[2].toFixed(6))));
         // The plate's top plus the axial stock.
         expect(zs.has(0.5)).toBe(true);
+    });
+
+    it('ramps into places too narrow for an entry helix, never straight down into stock', () => {
+        // Closed slots only a little wider than the 6 mm tool, and one roomy enough for a helix.
+        for (const width of [6.3, 6.5, 9]) {
+            const a = width / 2;
+            const shape = prismShape([
+                { x0: -15, y0: -15, x1: 15, y1: -a, top: 10 }, { x0: -15, y0: a, x1: 15, y1: 15, top: 10 },
+                { x0: -15, y0: -a, x1: -10, y1: a, top: 10 }, { x0: 10, y0: -a, x1: 15, y1: a, top: 10 },
+                { x0: -10, y0: -a, x1: 10, y1: a, top: 4 },
+            ], -5);
+            const g = jobFor(shape, 2, 1);
+            const o = op(flatMill(6), (x) => {
+                x.pocket3d.stockToLeave = false;
+            });
+            const path = pocket3dToolpath(o, g, surfaceOf(shape, g, RES));
+            const inSlot = feedPieces(path, ['cut']).filter(({ to }) => Math.abs(to[0]) < 10 && Math.abs(to[1]) < a && to[2] < 9.6);
+            expect(inSlot.length, `width ${width} is cleared`).toBeGreaterThan(0);
+            const into = deepestStraightDown(g, o.tool, path);
+            expect(into.depth, `width ${width} at ${into.at}`).toBeLessThan(0.05);
+            expect(worstGouge(path, o.tool, shape, Math.SQRT2 * RES, 0.1, o.pocket3d.tolerance).depth, `width ${width}`)
+                .toBeLessThanOrEqual(o.pocket3d.tolerance);
+        }
+    });
+
+    it('leaves a place too small to ramp into, and says so', () => {
+        // A closed 6.3 mm square for the 6 mm tool: its centre has 0.3 mm to move in.
+        const a = 3.15;
+        const shape = prismShape([
+            { x0: -15, y0: -15, x1: 15, y1: -a, top: 10 }, { x0: -15, y0: a, x1: 15, y1: 15, top: 10 },
+            { x0: -15, y0: -a, x1: -a, y1: a, top: 10 }, { x0: a, y0: -a, x1: 15, y1: a, top: 10 },
+            { x0: -a, y0: -a, x1: a, y1: a, top: 4 },
+        ], -5);
+        const g = jobFor(shape, 2, 1);
+        const o = op(flatMill(6), (x) => {
+            x.pocket3d.stockToLeave = false;
+        });
+        const path = pocket3dToolpath(o, g, surfaceOf(shape, g, RES));
+        expect(path.warnings?.join(' ')).toMatch(/left uncut: too narrow to ramp into/);
+        expect(feedPieces(path).filter(({ to }) => Math.abs(to[0]) < a && Math.abs(to[1]) < a && to[2] < 9.6)).toEqual([]);
+        expect(deepestStraightDown(g, o.tool, path).depth).toBeLessThan(0.05);
     });
 
     it('refuses bad input in plain words', () => {

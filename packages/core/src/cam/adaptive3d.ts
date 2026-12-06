@@ -14,7 +14,7 @@ import { resolveHeights, type JobGeometry, type OperationBase } from './job';
 import { flatAreas } from './horizontal3d';
 import { checkFeeds, fieldFor, fitHelix, leave, millingTool, new3dBase, round4, stockLeft, writeHelix } from './link3d';
 import { pathWriter } from './moves';
-import { oriented, regionLoops, type Region2 } from './offset';
+import { oriented, regionLoops, segmentInside, type Region2 } from './offset';
 import { combineRegions, densify, growField, levelRegions, thinPoints, type Surface3d } from './surface3d';
 import { depthLevels, type Toolpath } from './toolpath';
 import type { CamTool } from './tools';
@@ -190,10 +190,12 @@ function insideOf(paths: Paths): Inside {
 
 /**
  * The shortest way from a to b through points that `ok` accepts, found on a lattice of squares and then pulled tight,
- * as the points to go through (b last). Null when there is none of at most `longest`.
+ * as the points to go through (b last). Null when there is none of at most `longest`. Every leg of the answer also
+ * passes `leg`, which can look at the whole line where `ok` only looks at points along it.
  */
-export function routeThrough(a: P2, b: P2, ok: (q: P2) => boolean, square: number, longest: number): P2[] | null {
-    const straight = (p: P2, q: P2) => densify(p, q, square / 2).slice(1, -1).every(ok);
+export function routeThrough(a: P2, b: P2, ok: (q: P2) => boolean, square: number, longest: number,
+    leg: (p: P2, q: P2) => boolean = () => true): P2[] | null {
+    const straight = (p: P2, q: P2) => densify(p, q, square / 2).slice(1, -1).every(ok) && leg(p, q);
     if (dist(a, b) > longest) {
         return null;
     }
@@ -259,7 +261,7 @@ export function routeThrough(a: P2, b: P2, ok: (q: P2) => boolean, square: numbe
         tight.push(way[j]);
         i = j;
     }
-    return tight;
+    return tight.every((q, i) => leg(i ? tight[i - 1] : a, q)) ? tight : null;
 }
 
 // ---- The plan of one area ----
@@ -307,7 +309,11 @@ function planArea(area: Region2, s: PlanSettings): Plan {
     const innerPaths = grow(areaPaths, -tolerance, tolerance / 4);
     const allowed = insideOf(areaPaths);
     // A point on the area's own boundary counts as in it.
-    const allowedNear = insideOf(grow(areaPaths, tolerance / 2, tolerance / 4));
+    const nearPaths = grow(areaPaths, tolerance / 2, tolerance / 4);
+    const allowedNear = insideOf(nearPaths);
+    // Whether a straight line stays in the area all the way: points along it can step over a corner.
+    const nearArea = regionsOf(nearPaths);
+    const stays = (a: P2, b: P2): boolean => segmentInside(a, b, nearArea);
     // The width of cut the bends are planned for, as a multiple of the load.
     const target = 1.5;
     const rho = Math.max(minRadius, (2 * radius - load) / (2 * (target - 1)));
@@ -347,7 +353,7 @@ function planArea(area: Region2, s: PlanSettings): Plan {
         const start = lead.length ? lead[0] : cut[0];
         if (!pos || dist(pos, start) > 1e-9) {
             const clearTool = freeArea();
-            const way = pos && routeThrough(pos, start, (q) => allowedNear.has(q) && clearTool.has(q), Math.max(spacing, radius / 3), s.stayDown);
+            const way = pos && routeThrough(pos, start, (q) => allowedNear.has(q) && clearTool.has(q), Math.max(spacing, radius / 3), s.stayDown, stays);
             steps.push(way ? { type: 'lift', way } : { type: 'jump', to: start });
         }
         const line = [...lead, ...cut, ...out];
@@ -377,7 +383,7 @@ function planArea(area: Region2, s: PlanSettings): Plan {
             for (let d = spacing; d <= radius; d += spacing) {
                 for (let k = 0; k < 16; k++) {
                     const q: P2 = [T[0] + d * Math.cos(k * Math.PI / 8), T[1] + d * Math.sin(k * Math.PI / 8)];
-                    if (f.has(q) && allowed.has(q) && allowed.holds(q, T, spacing)) {
+                    if (f.has(q) && allowed.has(q) && allowed.holds(q, T, spacing) && stays(q, T)) {
                         return { at: i, from: q };
                     }
                 }
@@ -469,27 +475,32 @@ function planArea(area: Region2, s: PlanSettings): Plan {
         }
     };
 
-    /** Once along the area's outline wherever the tool there reaches the stock. */
+    /**
+     * Once along the area's outline wherever the tool there reaches the stock and takes no more than the load off it.
+     * Elsewhere the area was never entered, and going there would be a plunge into solid stock.
+     */
     const wallPass = () => {
         const inAir = insideOf(grow(s.beside, -(radius - tolerance), tolerance / 4));
+        const beside = insideOf(grow(cleared, load - radius, tolerance / 4));
+        const cutting = (q: P2) => !inAir.has(q) && beside.has(q);
         for (const path of areaPaths) {
             const raw = fromPath(path);
             const loop = (s.asTheyCome ? raw : [...raw].reverse()).flatMap((a, i, all) => densify(a, all[(i + 1) % all.length], spacing).slice(0, -1));
-            const air = loop.map((q) => inAir.has(q));
-            const first = air.indexOf(true);
+            // Start from a point not cut, so no run is split where the loop begins.
+            const first = loop.findIndex((q) => !cutting(q));
             const closed = [...loop.slice(Math.max(first, 0)), ...loop.slice(0, Math.max(first, 0))];
             closed.push(closed[0]);
             let run: P2[] = [];
             closed.forEach((q, i) => {
-                if (!inAir.has(q)) {
-                    if (!run.length && i) {
+                if (cutting(q)) {
+                    if (!run.length && i && inAir.has(closed[i - 1])) {
                         run.push(closed[i - 1]);
                     }
                     run.push(q);
                     if (i < closed.length - 1) {
                         return;
                     }
-                } else if (run.length) {
+                } else if (run.length && inAir.has(q)) {
                     run.push(q);
                 }
                 if (run.length > 1) {
@@ -576,8 +587,9 @@ export function adaptive3dToolpath(op: Adaptive3dOperation, g: JobGeometry, surf
     const { radial, axial } = stockLeft(p.stockToLeave, p.radialStock, p.axialStock);
     const h = resolveHeights(op.heights, g);
     const { field, grid, surface: padded, steps } = fieldFor(surface, profile, radial, axial);
-    const safe = growField(field, grid);
     const tolerance = Math.max(p.tolerance, 0.001);
+    // Against triangles the areas' outlines are found on the surface itself. A made-up grid alone is grown to be safe.
+    const [heights, refine] = padded.triangles ? [field, steps] : [growField(field, grid), { jump: steps.jump }];
 
     let levels = depthLevels(h.top, h.bottom, true, p.maxStepdown, 0);
     if (p.flatAreaDetection) {
@@ -602,7 +614,7 @@ export function adaptive3dToolpath(op: Adaptive3dOperation, g: JobGeometry, surf
     // Walls stand upright over many levels: the same area is planned once.
     const planned = new Map<string, Plan>();
     const planOf = (area: Region2): Plan => {
-        const key = regionLoops(area).map((l) => l.map((q) => `${q[0].toFixed(3)},${q[1].toFixed(3)}`).join(' ')).join('|');
+        const key = regionLoops(area).map((l) => l.map((q) => `${q[0].toFixed(5)},${q[1].toFixed(5)}`).join(' ')).join('|');
         let plan = planned.get(key);
         if (!plan) {
             plan = planArea(area, settings);
@@ -635,7 +647,7 @@ export function adaptive3dToolpath(op: Adaptive3dOperation, g: JobGeometry, surf
         const above = li === 0 ? h.top : levels[li - 1];
         const feedZ = Math.min(h.retract, Math.max(h.feed, z));
         const liftZ = Math.min(h.retract, z + p.liftHeight);
-        let areas = combineRegions(levelRegions(safe, grid, z, tolerance, { jump: steps.jump }), [reach], 'intersection');
+        let areas = combineRegions(levelRegions(heights, grid, z + 1e-5, tolerance, refine), [reach], 'intersection');
         if (standing.length) {
             // A cell more than the radius: what stands is only known to about a cell.
             const clear = radius + Math.max(grid.cellX, grid.cellY) + tolerance;

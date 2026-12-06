@@ -80,9 +80,10 @@ export function pocket3dToolpath(op: Pocket3dOperation, g: JobGeometry, surface:
     const { radial, axial } = stockLeft(p.stockToLeave, p.radialStock, p.axialStock);
     const h = resolveHeights(op.heights, g);
     const { field, grid, surface: padded, steps } = fieldFor(surface, profile, radial, axial);
-    // Raised to the highest of each cell's neighbours, so no point between cell centres is let down too far.
-    const safe = growField(field, grid);
-    const tolerance = Math.max(p.tolerance, 0.0001);
+    // Against triangles the areas' outlines are found on the surface itself. A made-up grid alone is raised to the
+    // highest of each cell's neighbours, so no point between cell centres is let down too far.
+    const [heights, refine] = padded.triangles ? [field, steps] : [growField(field, grid), { jump: steps.jump }];
+    const tolerance = Math.max(p.tolerance, 0.000001);
     const R = profile.radius;
 
     let levels = depthLevels(h.top, h.bottom, true, p.maxStepdown, 0);
@@ -105,9 +106,10 @@ export function pocket3dToolpath(op: Pocket3dOperation, g: JobGeometry, surface:
 
     const w = pathWriter(op.linking);
     const ringCache: RingCache = [];
+    let skipped = 0;
     levels.forEach((z, li) => {
         const above = li === 0 ? h.top : levels[li - 1];
-        const areas = combineRegions(levelRegions(safe, grid, z, tolerance, { jump: steps.jump }), [reachStock], 'intersection');
+        const areas = combineRegions(levelRegions(heights, grid, z + 1e-5, padded.triangles ? tolerance / 2 : tolerance, refine), [reachStock], 'intersection');
         for (const area of areas) {
             // Open to the outside: some of the area lies beyond the stock, where the tool can come down in the air.
             let entry: P2 | null = null;
@@ -126,7 +128,9 @@ export function pocket3dToolpath(op: Pocket3dOperation, g: JobGeometry, surface:
             if (!loops.length) {
                 continue;
             }
-            cutAreaLoops(w, h, f, area, loops, z, () => {
+            const feedZ = Math.min(h.retract, Math.max(h.feed, z));
+            const start = Math.max(z, Math.min(feedZ, above + p.rampClearance));
+            skipped += cutAreaLoops(w, h, f, area, loops, z, () => {
                 if (open) {
                     // Straight down in the air beside the stock, then in at the level.
                     enterAt(w, h, f, [entry![0], entry![1], z]);
@@ -149,13 +153,11 @@ export function pocket3dToolpath(op: Pocket3dOperation, g: JobGeometry, surface:
                     }
                 }
                 const angle = Math.atan2(target[1] - helix.centre[1], target[0] - helix.centre[0]);
-                const feedZ = Math.min(h.retract, Math.max(h.feed, z));
-                const start = Math.max(z, Math.min(feedZ, above + p.rampClearance));
                 writeHelix(w, h, f, helix.centre, helix.radius, angle, !reverse, start, z, p.rampAngle, tolerance);
                 const at = w.at()!;
                 const end: P2 = [at[0], at[1]];
                 return segmentInside(end, target, [area]) ? end : null;
-            });
+            }, { from: start, angle: p.rampAngle, least: 0.1 * diameter });
         }
         const at = w.at();
         if (at && at[2] < h.retract) {
@@ -163,5 +165,6 @@ export function pocket3dToolpath(op: Pocket3dOperation, g: JobGeometry, surface:
         }
     });
     leave(w, h, f);
-    return w.done();
+    const path = w.done();
+    return skipped ? { ...path, warnings: [`${skipped} ${skipped === 1 ? 'pass is' : 'passes are'} left uncut: too narrow to ramp into with this tool`] } : path;
 }

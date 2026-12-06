@@ -115,7 +115,7 @@ export function pocketToolpath(op: PocketOperation, g: JobGeometry, picked: Oper
     if (!picked.regions.length) {
         throw new Error('Pick the floor of the pocket');
     }
-    const tolerance = Math.max(p.tolerance, 0.0001);
+    const tolerance = Math.max(p.tolerance, 0.000001);
     // Climb with a clockwise spindle runs counter-clockwise along the walls: as the offsets come out.
     const ccw = (p.direction === 'climb') === f.clockwise;
     const sense = (loop: P2[]) => ccw ? loop : [...loop].reverse();

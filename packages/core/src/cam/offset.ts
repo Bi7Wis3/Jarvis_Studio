@@ -9,7 +9,7 @@ export interface Region2 {
     holes: P2[][];
 }
 
-const SCALE = 1e5;
+const SCALE = 1e7;
 
 /** Signed area: positive for counter-clockwise loops. */
 export function loopArea(loop: P2[]): number {
@@ -168,7 +168,7 @@ const pathsOf = (regions: Region2[]): ClipperLib.Paths => regions.flatMap((r) =>
 
 /** Grows (delta > 0) or shrinks the regions, with round corners whose straight pieces stray at most `tolerance` inside the true arcs. */
 export function offsetRegions(regions: Region2[], delta: number, tolerance: number): Region2[] {
-    const co = new ClipperLib.ClipperOffset(2, Math.max(tolerance, 1e-5) * SCALE);
+    const co = new ClipperLib.ClipperOffset(2, Math.max(tolerance, 1e-6) * SCALE);
     co.AddPaths(pathsOf(regions), ClipperLib.JoinType.jtRound, ClipperLib.EndType.etClosedPolygon);
     const tree = new ClipperLib.PolyTree();
     co.Execute(tree, delta * SCALE);
@@ -177,7 +177,7 @@ export function offsetRegions(regions: Region2[], delta: number, tolerance: numb
 
 /** The regions minus the areas within `radius` of the loops (each loop taken as a closed line). */
 export function minusNearLoops(regions: Region2[], loops: P2[][], radius: number, tolerance: number): Region2[] {
-    const co = new ClipperLib.ClipperOffset(2, Math.max(tolerance, 1e-5) * SCALE);
+    const co = new ClipperLib.ClipperOffset(2, Math.max(tolerance, 1e-6) * SCALE);
     co.AddPaths(loops.filter((l) => l.length >= 2).map(toPath), ClipperLib.JoinType.jtRound, ClipperLib.EndType.etClosedLine);
     const bands: ClipperLib.Paths = [];
     co.Execute(bands, radius * SCALE);

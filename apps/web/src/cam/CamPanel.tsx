@@ -6,7 +6,7 @@ import {
     AXES, defaultTurning, DRILL_CYCLES, feedPerTooth, isTurnOperation, isTurnType, num, onSurface, OPERATION_KINDS, ownSettings, rpmForSurfaceSpeed, surfaceSpeed, unitScale,
     type MillOperation, type MillOperationType,
     type CamJob, type CamOperation, type ContourLead, type ContourOperation, type DrillOperation, type FaceOperation, type Height, type HeightName,
-    type AdaptiveOperation, type BoreOperation, type CircularOperation, type ChamferOperation, type SlotOperation, type ThreadOperation, type TraceOperation, type Machine, newMachine, type PocketOperation, type Side,
+    type AdaptiveOperation, type BoreOperation, type CircularOperation, type ChamferOperation, type SlotOperation, type ThreadOperation, type TraceOperation, type ProjectOperation, type Machine, newMachine, type PocketOperation, type Side,
 } from '@jarvis/core/cam';
 import { PickList, usePickBoxes } from '../PickList';
 import { edgePoints, faceRefs, itemsOf, type PickItem } from '../pickField';
@@ -286,7 +286,7 @@ const NOT_PICKED: Record<MillOperationType, Height['mode'][]> = {
     face: ['hole top', 'hole bottom', 'contour'], drill: ['contour'], contour2d: ['hole top', 'hole bottom'], pocket2d: ['hole top', 'hole bottom'],
     bore: ['contour'], circular: ['contour'], adaptive2d: ['hole top', 'hole bottom'],
     chamfer2d: ['hole top', 'hole bottom'], slot: ['hole top', 'hole bottom'], thread: ['contour'], trace: ['hole top', 'hole bottom'],
-    pocket3d: SURFACE_ONLY, parallel3d: SURFACE_ONLY, contour3d: SURFACE_ONLY, horizontal3d: SURFACE_ONLY, radial3d: SURFACE_ONLY, spiral3d: SURFACE_ONLY, scallop3d: SURFACE_ONLY, pencil3d: SURFACE_ONLY, ramp3d: SURFACE_ONLY, adaptive3d: SURFACE_ONLY, morphedSpiral3d: SURFACE_ONLY,
+    pocket3d: SURFACE_ONLY, parallel3d: SURFACE_ONLY, contour3d: SURFACE_ONLY, horizontal3d: SURFACE_ONLY, radial3d: SURFACE_ONLY, spiral3d: SURFACE_ONLY, scallop3d: SURFACE_ONLY, pencil3d: SURFACE_ONLY, ramp3d: SURFACE_ONLY, adaptive3d: SURFACE_ONLY, morphedSpiral3d: SURFACE_ONLY, project3d: ['hole top', 'hole bottom'],
 };
 const BARRED: Record<HeightName, Height['mode'][]> = {
     clearance: [], retract: ['retract'], feed: ['retract', 'feed'], top: ['retract', 'feed', 'top'], bottom: ['retract', 'feed', 'bottom'],
@@ -331,6 +331,10 @@ const WHAT: Record<MillOperationType, { tool: string; box: string; note: string 
     adaptive3d: { tool: 'Choose a flat or bull nose end mill.', box: '', note: 'Roughing: the stock around and above the part is cleared level by level with an even load on the tool, leaving the stock to leave on every surface. Places too small for the entry helix are left.' },
     morphedSpiral3d: { tool: 'Choose a ball end mill, or another milling tool.', box: '', note: 'Finishing: one spiral that starts as the part\'s outline and winds inwards along the surface. Where the outline splits around a boss or a hole, further spirals start.' },
     ramp3d: { tool: 'Choose a milling tool.', box: '', note: 'Finishing for steep walls: the tool ramps down along the wall without stopping, in place of stepping from level to level. Shallow areas and floors are left to Scallop, Parallel or Horizontal.' },
+    project3d: {
+        tool: 'Choose a ball end mill, or another milling tool.', box: 'Contours',
+        note: 'Click edges of the part. The tool follows them as seen from above, its tip riding on the part below: an axial offset below 0 cuts into the part by that much. Sketch lines cannot be picked yet.',
+    },
     pencil3d: { tool: 'Choose a ball end mill.', box: '', note: 'Finishing: one pass along the inside corners the tool cannot reach into, where two surfaces meet.' },
     spiral3d: { tool: 'Choose a ball end mill, or another milling tool.', box: '', note: 'Finishing: one spiral pass from a centre outwards, following the surface.' },
     bore: {
@@ -363,9 +367,9 @@ function HeightBoxes({ editing, fields, values, put }: { editing: Editing; field
 }
 
 /** The selection box of an operation: clicks on the part's faces go into it while this tab is open. */
-function GeometryPicks({ editing, op, set }: { editing: Editing; op: DrillOperation | ContourOperation | PocketOperation | BoreOperation | CircularOperation | AdaptiveOperation | ChamferOperation | SlotOperation | ThreadOperation | TraceOperation; set: (change: Partial<CamOperation>) => void }) {
+function GeometryPicks({ editing, op, set }: { editing: Editing; op: DrillOperation | ContourOperation | PocketOperation | BoreOperation | CircularOperation | AdaptiveOperation | ChamferOperation | SlotOperation | ThreadOperation | TraceOperation | ProjectOperation; set: (change: Partial<CamOperation>) => void }) {
     const part = useStudio((s) => s.history?.parts.find((p) => p.id === editing.job.part) ?? null);
-    const field = useMemo((): Field => ({ key: 'faces', label: WHAT[op.type].box, kind: 'pick', entities: op.type === 'drill' ? ['edge', 'face', 'vertex'] : op.type === 'trace' ? ['edge'] : ['edge', 'face'], multi: true }), [op.type]);
+    const field = useMemo((): Field => ({ key: 'faces', label: WHAT[op.type].box, kind: 'pick', entities: op.type === 'drill' ? ['edge', 'face', 'vertex'] : op.type === 'trace' || op.type === 'project3d' ? ['edge'] : ['edge', 'face'], multi: true }), [op.type]);
     const tool = useMemo(() => ({ id: `cam-${op.type}-geometry`, label: field.label, icon: '' }) as ToolDef, [op.type]);
     const ctx = useMemo((): Ctx => ({ part, project: null, edit: null }), [part]);
     const values = useMemo((): Values => ({
@@ -383,7 +387,7 @@ function GeometryPicks({ editing, op, set }: { editing: Editing; op: DrillOperat
             <div className="cam-model-box">
                 <PickList field={field} values={values} change={(_key, items) => put(items)} />
             </div>
-            {op.type !== 'drill' && op.type !== 'bore' && op.type !== 'circular' && op.type !== 'thread' && op.type !== 'trace' && (
+            {op.type !== 'drill' && op.type !== 'bore' && op.type !== 'circular' && op.type !== 'thread' && op.type !== 'trace' && op.type !== 'project3d' && (
                 <>
                     <button type="button" className="sk-small cam-library" disabled title="Not built yet">Reverse</button>
                     <fieldset disabled title="An edge or wall always brings the whole closed outline it belongs to">
@@ -507,18 +511,18 @@ function OperationForm({ editing }: { editing: Editing }) {
                     </Section>
                 </>
             )}
-            {tab === 'geometry' && onSurface(op) && <p className="tb-note">{WHAT[op.type].note} There is nothing to pick. The part is read on a grid, so walls come out up to about one grid cell proud; a machining boundary is not built yet.</p>}
+            {tab === 'geometry' && onSurface(op) && <p className="tb-note">{WHAT[op.type].note} There is nothing to pick. A machining boundary is not built yet.</p>}
             {tab === 'geometry' && op.type === 'face'
                 && <p className="tb-note">Facing covers the outline of the job's stock. Choosing stock contours and a tool orientation of the operation's own are not built yet.</p>}
             {tab === 'geometry' && 'geometry' in op && (
                 <>
-                    <Section title={holes ? 'Holes' : op.type === 'trace' ? 'Contours' : 'Model'}>
+                    <Section title={holes ? 'Holes' : op.type === 'trace' || op.type === 'project3d' ? 'Contours' : 'Model'}>
                         <GeometryPicks editing={editing} op={op} set={set} />
                         {op.type === 'drill' && (
                             <CheckField label="Select same diameter" value={op.drill.sameDiameter} onChange={(sameDiameter) => set({ drill: { ...op.drill, sameDiameter } })} />
                         )}
                     </Section>
-                    {!holes && <Section title="Stock contours" soon />}
+                    {!holes && op.type !== 'project3d' && <Section title="Stock contours" soon />}
                     {op.type === 'contour2d' && (() => {
                         const p = op.contour;
                         const put = (change: Partial<typeof p>) => set({ contour: { ...p, ...change } });
@@ -575,7 +579,7 @@ function OperationForm({ editing }: { editing: Editing }) {
             )}
             {tab === 'passes' && op.type === 'face' && <FacePasses op={op} set={set} />}
             {tab === 'passes' && op.type === 'drill' && <DrillCycle op={op} set={set} />}
-            {tab === 'passes' && onSurface(op) && (() => {
+            {tab === 'passes' && (onSurface(op) || op.type === 'project3d') && (() => {
                 const p = ownSettings(op) as Record<string, number | boolean | string>;
                 const key = OPERATION_KINDS[op.type].key;
                 const put = (change: Record<string, number | boolean | string>) => set({ [key]: { ...p, ...change } } as Partial<CamOperation>);
@@ -603,7 +607,12 @@ function OperationForm({ editing }: { editing: Editing }) {
                                 options={op.type === 'parallel3d' || op.type === 'radial3d' || op.type === 'scallop3d' ? [...directions, ['both', 'Both ways']] : directions} />}
                             {tick('linkFromInsideToOutside', 'From the inside outwards')}
                             {tick('multipleDepths', 'Multiple depths')}
-                            {(!has('multipleDepths') || p.multipleDepths) && number('maxStepdown', has('multipleDepths') ? 'Maximum roughing stepdown' : 'Maximum stepdown')}
+                            {number('axialOffset', 'Axial offset')}
+                            {tick('axialPasses', 'Axial offset passes')}
+                            {(has('axialPasses') ? p.axialPasses : !has('multipleDepths') || p.multipleDepths) && number('maxStepdown', has('multipleDepths') || has('axialPasses') ? 'Maximum roughing stepdown' : 'Maximum stepdown')}
+                            {has('stepdowns') && p.axialPasses && <NumberField label="Number of stepdowns" unit="" decimals={0} value={p.stepdowns as number} onChange={(v) => put({ stepdowns: Math.max(1, Math.round(v)) })} />}
+                            {has('orderByDepth') && p.axialPasses && tick('orderByDepth', 'Order by depth')}
+                            {tick('bothWays', 'Both ways')}
                             {tick('limitStepovers', 'Limit the number of stepovers')}
                             {has('numberOfStepovers') && p.limitStepovers && number('numberOfStepovers', 'Number of stepovers', '')}
                             {number('bitangencyAngle', 'Bitangency angle', 'deg')}
@@ -618,7 +627,7 @@ function OperationForm({ editing }: { editing: Editing }) {
                     </>
                 );
             })()}
-            {tab === 'linking' && onSurface(op) && (
+            {tab === 'linking' && (onSurface(op) || op.type === 'project3d') && (
                 <>
                     {rapids}
                     {op.type === 'adaptive3d' && (

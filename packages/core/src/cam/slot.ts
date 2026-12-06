@@ -227,7 +227,7 @@ export function slotToolpath(op: SlotOperation, g: JobGeometry, picked: Operatio
     if (!slots.length) {
         throw new Error('Pick the floors of the slots');
     }
-    const tolerance = Math.max(p.tolerance, 0.0001);
+    const tolerance = Math.max(p.tolerance, 0.000001);
     const slope = p.rampAngle >= 90 ? Infinity : Math.tan(p.rampAngle * Math.PI / 180);
 
     const plan = slots.map((region) => {

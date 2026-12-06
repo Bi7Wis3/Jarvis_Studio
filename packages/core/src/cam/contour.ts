@@ -173,7 +173,7 @@ export function contourToolpath(op: ContourOperation, g: JobGeometry, picked: Op
     }
     // The tool's centre stays up over the tab's width and its own diameter.
     const tabHalf = tabWidth / 2 + radius;
-    const tolerance = Math.max(p.tolerance, 0.0001);
+    const tolerance = Math.max(p.tolerance, 0.000001);
     // Material on the right of travel is climb milling with a clockwise spindle.
     const rightMaterial = (p.direction === 'climb') === f.clockwise;
     const w = pathWriter(op.linking);

@@ -345,6 +345,35 @@ export function UnitsPage({ draft, setDraft }: PageProps) {
     );
 }
 
+export function MachiningPage({ draft, setDraft }: PageProps) {
+    const m = draft.settings.machining;
+    const set = (patch: Partial<typeof m>) => setDraft(withCategory(draft, 'machining', { ...m, ...patch }));
+    return (
+        <>
+            <Section title="3D operations">
+                <NumberRow label="Tolerance of a new operation" unit="mm" min={0.000001} max={1} value={m.tolerance3d} onChange={(tolerance3d) => set({ tolerance3d })} />
+                <Note>
+                    How far a 3D toolpath may stray from the model. Operations already made keep their own tolerance, which is on their Passes tab.
+                    A smaller value gives more and shorter moves and takes longer to work out. Pocket Clearing and Adaptive Clearing
+                    leave stock for the others and start with a coarser tolerance of their own.
+                </Note>
+            </Section>
+            <Section title="Model">
+                <Choice
+                    label="Model followed to within"
+                    value={m.modelAccuracy}
+                    options={[['standard', '0.001 mm'], ['fine', '0.0001 mm']]}
+                    onChange={(modelAccuracy) => set({ modelAccuracy })}
+                />
+                <Note>
+                    Curved faces are machined from flat facets this close to the true surface, so no toolpath is truer than this. At 0.0001 mm
+                    an ordinary part takes minutes to prepare each time it changes.
+                </Note>
+            </Section>
+        </>
+    );
+}
+
 /** Shaded with edges and Shaded: the two styles Show model edges switches between. */
 const shadedPair = (style: DisplayStyle): boolean => style === 'shadedEdges' || style === 'shaded';
 

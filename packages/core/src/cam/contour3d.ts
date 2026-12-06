@@ -54,7 +54,7 @@ export function contour3dToolpath(op: Contour3dOperation, g: JobGeometry, surfac
     const h = resolveHeights(op.heights, g);
     const levels = depthLevels(h.top, h.bottom, true, p.maxStepdown, 0);
     const { field, grid, steps } = fieldFor(surface, profile, radial, axial);
-    const tolerance = Math.max(p.tolerance, 0.0001);
+    const tolerance = Math.max(p.tolerance, 0.000001);
     // The loops come with the part on their right: climb milling with a clockwise spindle.
     const reverse = (p.direction === 'climb') !== f.clockwise;
     // The grid's own edge bounds the areas too; loops lying wholly on it do not touch the part.

@@ -117,7 +117,7 @@ export function radialToolpath(op: RadialOperation, g: JobGeometry, surface: Sur
     const h = resolveHeights(op.heights, g);
     const levels = p.multipleDepths ? depthLevels(h.top, h.bottom, true, p.maxStepdown, 0) : [h.bottom];
     const { field, grid, floor } = fieldFor(surface, profile, radial, axial);
-    const tolerance = Math.max(p.tolerance, 0.0001);
+    const tolerance = Math.max(p.tolerance, 0.000001);
     const ctx: RunContext = { field, grid, floor, heights: h, feeds: f, linking: op.linking, step: runStep(grid), tolerance, machineOutside: p.machineOutside };
     const at = (r: number, a: number): P2 => [centre[0] + r * Math.cos(a), centre[1] + r * Math.sin(a)];
     // Climb with a clockwise spindle and spokes stepping counter-clockwise keeps the uncut side on the right going inwards.

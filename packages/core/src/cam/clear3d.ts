@@ -107,10 +107,13 @@ function sameArea(a: Region2, b: Region2, within: number): boolean {
 /**
  * Cuts the loops at height z, linking straight inside the area where it can, otherwise down again where the tool has
  * already cut (or at the loop's start). `first` brings the tool down into the area for the first loop and says where
- * it is; null plunges at the first loop's start.
+ * it is; null plunges at the first loop's start. With `ramp`, a loop that can only be reached from above is entered by
+ * running down along the loop itself from the height `from` at `angle` degrees, never by a straight plunge; a loop
+ * too short for that (less than `least` across, or more than 500 laps) is left out. Returns how many were left out.
  */
 export function cutAreaLoops(w: PathWriter, h: Record<HeightName, number>, f: Feeds, area: Region2, loops: AreaLoop[], z: number,
-    first: () => P2 | null): void {
+    first: () => P2 | null, ramp?: { from: number; angle: number; least: number }): number {
+    let skipped = 0;
     const left = [...loops];
     const cut: P2[][] = [];
     let down: P2 | null = first();
@@ -139,7 +142,14 @@ export function cutAreaLoops(w: PathWriter, h: Record<HeightName, number>, f: Fe
             if (from) {
                 enterAt(w, h, f, [from[0], from[1], z]);
             }
-            enterOrLink(w, h, f, start, !!from);
+            if (!from && ramp && ramp.from > z + 1e-9) {
+                if (!rampAlong(w, h, f, pts, ramp.from, z, ramp.angle, ramp.least)) {
+                    skipped++;
+                    continue;
+                }
+            } else {
+                enterOrLink(w, h, f, start, !!from);
+            }
         }
         for (const q of [...pts.slice(1), pts[0]]) {
             w.feed('cut', [q[0], q[1], z], f.cutting);
@@ -147,6 +157,38 @@ export function cutAreaLoops(w: PathWriter, h: Record<HeightName, number>, f: Fe
         cut.push(pts);
         down = pts[0];
     }
+    return skipped;
+}
+
+/** Down along the closed loop from `from` to z, ending at its first point; false when the loop is too short for it. */
+function rampAlong(w: PathWriter, h: Record<HeightName, number>, f: Feeds, pts: P2[], from: number, z: number, angle: number,
+    least: number): boolean {
+    const lengths = pts.map((q, i) => {
+        const n = pts[(i + 1) % pts.length];
+        return Math.hypot(n[0] - q[0], n[1] - q[1]);
+    });
+    const around = lengths.reduce((a, b) => a + b, 0);
+    const need = (from - z) / Math.tan(angle * Math.PI / 180);
+    const laps = Math.ceil(need / around - 1e-9);
+    const across = Math.max(...[0, 1].map((i) => Math.max(...pts.map((q) => q[i])) - Math.min(...pts.map((q) => q[i]))));
+    if (!(around > 0) || !(laps <= 500) || across < least) {
+        return false;
+    }
+    const total = laps * around;
+    enterAt(w, h, f, [pts[0][0], pts[0][1], from]);
+    let gone = 0;
+    for (let lap = 0; lap < laps; lap++) {
+        for (let i = 0; i < pts.length; i++) {
+            if (!(lengths[i] > 0)) {
+                continue;
+            }
+            gone += lengths[i];
+            const q = pts[(i + 1) % pts.length];
+            w.feed('plunge', [q[0], q[1], lap === laps - 1 && i === pts.length - 1 ? z : from - (from - z) * gone / total], f.plunge);
+        }
+    }
+    w.feed('plunge', [pts[0][0], pts[0][1], z], f.plunge);
+    return true;
 }
 
 function enterOrLink(w: PathWriter, h: Record<HeightName, number>, f: Feeds, p: Vec3, isDown: boolean): void {

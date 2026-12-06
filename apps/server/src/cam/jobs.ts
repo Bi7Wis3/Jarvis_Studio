@@ -1,5 +1,7 @@
 // CAM jobs of the open project: saved with it (so Undo covers them), their toolpaths and their NC output.
 
+import { DEFAULT_SETTINGS, type MachiningSettings } from '@jarvis/core/settings';
+import type { MeshQuality } from '../cad/meshQuality.js';
 import { randomUUID } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
@@ -7,7 +9,7 @@ import { DEFAULT_PRINT, effectivePart, type Part, type Project } from '@jarvis/c
 import {
     AXES, contourToolpath, defaultStock, defaultWcs, DRILL_CYCLES, drillToolpath, faceToolpath, HEIGHT_MODES, jobGeometry, newContourOperation,
     newAdaptiveOperation, adaptiveToolpath, newParallelOperation, parallelToolpath, newContour3dOperation, contour3dToolpath, newPocket3dOperation, pocket3dToolpath,
-    newHorizontalOperation, horizontalToolpath, newRadialOperation, radialToolpath, newSpiralOperation, spiralToolpath, newScallopOperation, scallopToolpath, newPencilOperation, pencilToolpath, newRampOperation, rampToolpath, newMorphedSpiralOperation, morphedSpiralToolpath, newAdaptive3dOperation, adaptive3dToolpath, surfaceFromMesh, type Surface3d, newChamferOperation, chamferToolpath, newSlotOperation, slotToolpath, newThreadOperation, threadToolpath, newTraceOperation, traceToolpath, newBoreOperation, newCircularOperation, boreToolpath, circularToolpath, newDrillOperation, newFaceOperation, newPocketOperation, OPERATION_KINDS, ownSettings, fitToMachine, machineWarnings, pocketToolpath, postGrbl, RAMP_TYPES, RAPID_MODES, TAB_SHAPES, TRANSITIONS, wcsProblem, withTool,
+    takesFinishTolerance, newHorizontalOperation, horizontalToolpath, newRadialOperation, radialToolpath, newSpiralOperation, spiralToolpath, newScallopOperation, scallopToolpath, newPencilOperation, pencilToolpath, newRampOperation, rampToolpath, newProjectOperation, projectToolpath, newMorphedSpiralOperation, morphedSpiralToolpath, newAdaptive3dOperation, adaptive3dToolpath, surfaceFromMesh, type Surface3d, newChamferOperation, chamferToolpath, newSlotOperation, slotToolpath, newThreadOperation, threadToolpath, newTraceOperation, traceToolpath, newBoreOperation, newCircularOperation, boreToolpath, circularToolpath, newDrillOperation, newFaceOperation, newPocketOperation, OPERATION_KINDS, ownSettings, fitToMachine, machineWarnings, pocketToolpath, postGrbl, RAMP_TYPES, RAPID_MODES, TAB_SHAPES, TRANSITIONS, wcsProblem, withTool,
     defaultTurning, isManualOperation, manualLines, newManualOperation, MANUAL_COMMANDS, type CuttingOperation, isTurning, isTurnOperation, isTurnType, newTurnOperation, operationMismatch, postLatheGrbl, profilingToolFor, turnJobMachine, turnJobProfile, turnJobStock,
     turnOperationPath, turnToolpath, TURN_INFEED_MODES, TURN_OPERATION_TYPES,
     type CamJob, type CamOperation, type CamTool, type JobGeometry, type MillOperation, type MillOperationType, type OperationGeometry, type OperationType, type Toolpath,
@@ -172,6 +174,8 @@ const operationSchema = z.discriminatedUnion('type', [
     z.object({ ...common, type: z.literal('scallop3d'), scallop: z.object({ tolerance: n.positive(), stepover: n.positive(), direction: dir3, linkFromInsideToOutside: z.boolean(),
         limitStepovers: z.boolean(), numberOfStepovers: n.int().min(1).max(10000), ...left }) }),
     z.object({ ...common, type: z.literal('ramp3d'), ramp: contour3d }),
+    z.object({ ...common, type: z.literal('project3d'), geometry, project: z.object({ tolerance: n.positive(), axialOffset: n, axialPasses: z.boolean(), maxStepdown: n.positive(),
+        stepdowns: n.int().min(1).max(1000), orderByDepth: z.boolean(), bothWays: z.boolean(), ...left }) }),
     z.object({ ...common, type: z.literal('morphedSpiral3d'), morphedSpiral: z.object({ tolerance: n.positive(), stepover: n.positive(), direction: dir2, linkFromInsideToOutside: z.boolean(), ...left }) }),
     z.object({ ...common, type: z.literal('adaptive3d'), adaptive3d: z.object({ tolerance: n.positive(), optimalLoad: n.positive(), minCuttingRadius: n.min(0), maxStepdown: n.positive(),
         direction: dir2, flatAreaDetection: z.boolean(), ...left, rampAngle: n.positive().lt(90), helixDiameter: n.positive(), rampClearance: n.min(0), liftHeight: n.min(0),
@@ -186,6 +190,7 @@ const FRESH: Record<MillOperationType, (id: string, name: string, tool: CamTool)
     chamfer2d: newChamferOperation, slot: newSlotOperation, thread: newThreadOperation, trace: newTraceOperation,
     parallel3d: newParallelOperation, contour3d: newContour3dOperation, pocket3d: newPocket3dOperation, horizontal3d: newHorizontalOperation,
     radial3d: newRadialOperation, spiral3d: newSpiralOperation, scallop3d: newScallopOperation, pencil3d: newPencilOperation, ramp3d: newRampOperation, morphedSpiral3d: newMorphedSpiralOperation, adaptive3d: newAdaptive3dOperation,
+    project3d: newProjectOperation,
 };
 /** The types whose geometry is the floor of a pocket. */
 const onFloors = (op: MillOperation): boolean => op.type === 'pocket2d' || op.type === 'adaptive2d' || op.type === 'slot';
@@ -250,10 +255,10 @@ async function modelPoints(project: Project, meshes: MeshService, job: CamJob): 
     return (await modelMesh(project, meshes, job)).positions;
 }
 
-async function modelMesh(project: Project, meshes: MeshService, job: CamJob): Promise<{ positions: ArrayLike<number>; indices: ArrayLike<number> }> {
+async function modelMesh(project: Project, meshes: MeshService, job: CamJob, quality: MeshQuality = 'machining'): Promise<{ positions: ArrayLike<number>; indices: ArrayLike<number> }> {
     const part = jobPart(project, job);
-    await meshes.ready(project, 'fine', [part.id]);
-    const mesh = meshes.meshFor(part, project, 'fine');
+    await meshes.ready(project, quality, [part.id]);
+    const mesh = meshes.meshFor(part, project, quality);
     if (!mesh) {
         throw new Error(`"${part.name}" could not be built, so it cannot be machined`);
     }
@@ -287,7 +292,7 @@ function pathOf(op: MillOperation, geometry: JobGeometry, picked: OperationGeome
         default:
     }
     if (!picked) {
-        throw new Error(op.type === 'drill' ? 'Pick the holes to drill' : onHoles(op) ? 'Pick the holes to mill' : onFloors(op) ? 'Pick the floors or outlines of the pockets' : 'Pick the outlines to cut');
+        throw new Error(op.type === 'drill' ? 'Pick the holes to drill' : op.type === 'project3d' ? 'Pick the edges to project' : op.type === 'trace' ? 'Pick the edges to trace' : onHoles(op) ? 'Pick the holes to mill' : onFloors(op) ? 'Pick the floors or outlines of the pockets' : 'Pick the outlines to cut');
     }
     // A pick that cannot be used stops the operation: cutting only some of what was picked would go unnoticed.
     if (picked.problems.length) {
@@ -308,6 +313,9 @@ function pathOf(op: MillOperation, geometry: JobGeometry, picked: OperationGeome
     if (op.type === 'trace') {
         return traceToolpath(op, geometry, picked);
     }
+    if (op.type === 'project3d') {
+        return projectToolpath(op, geometry, picked, surface());
+    }
     if (op.type === 'bore') {
         return boreToolpath(op, geometry, picked);
     }
@@ -318,7 +326,13 @@ function pathOf(op: MillOperation, geometry: JobGeometry, picked: OperationGeome
 }
 
 export class CamJobs {
-    constructor(private store: ProjectStore, private meshes: MeshService, private tools: ToolStore, private kernel: CadKernel, private machines: MachineStore) { }
+    constructor(private store: ProjectStore, private meshes: MeshService, private tools: ToolStore, private kernel: CadKernel, private machines: MachineStore,
+        private machining: () => MachiningSettings = () => DEFAULT_SETTINGS.machining) { }
+
+    /** The mesh toolpaths are worked out on (Options > Machining). */
+    private quality(): MeshQuality {
+        return this.machining().modelAccuracy === 'fine' ? 'machiningFine' : 'machining';
+    }
 
     list = (): CamJob[] => this.store.get().cam?.jobs ?? [];
 
@@ -436,6 +450,10 @@ export class CamJobs {
         const fresh = tool && tool.id !== old?.tool.id
             ? FRESH[type as MillOperationType](old?.id ?? (change.id ? String(change.id) : randomUUID()), old?.name ?? `${kind.label}${job.operations.length + 1}`, tool) : null;
         // A new operation starts within the job's machine; a change of tool on an old one too.
+        if (fresh && !old && takesFinishTolerance(fresh)) {
+            // A new 3D finishing operation starts with the tolerance from the options.
+            ownSettings(fresh).tolerance = this.machining().tolerance3d;
+        }
         const fitted = fresh ? fitToMachine(fresh, this.machines.find(job.machine)) : null;
         const base: MillOperation = old ? fitted ? withTool(old, fitted) : old : fitted!;
         const parsed = operationSchema.safeParse({
@@ -463,7 +481,7 @@ export class CamJobs {
     private turnContext(job: CamJob) {
         const project = this.store.get();
         const part = jobPart(project, job);
-        const mesh = this.meshes.meshFor(part, project, 'fine');
+        const mesh = this.meshes.meshFor(part, project, this.quality());
         if (!mesh) {
             throw new Error(`"${part.name}" is not built yet, so its outline cannot be read: try again in a moment`);
         }
@@ -475,7 +493,7 @@ export class CamJobs {
     async ready(jobId?: string): Promise<void> {
         const job = jobId ? this.list().find((j) => j.id === jobId || j.name === jobId) : this.list()[0];
         if (job) {
-            await this.meshes.ready(this.store.get(), 'fine', [jobPart(this.store.get(), job).id]);
+            await this.meshes.ready(this.store.get(), this.quality(), [jobPart(this.store.get(), job).id]);
         }
     }
 
@@ -555,7 +573,7 @@ export class CamJobs {
     async preview(input: unknown): Promise<{ geometry: JobGeometry; operations: OperationPath[]; warnings: string[]; turning?: { profile: TurnProfile; stock: TurnStock } }> {
         const job = checkedJob(input);
         const project = this.store.get();
-        const mesh = await modelMesh(project, this.meshes, job);
+        const mesh = await modelMesh(project, this.meshes, job, this.quality());
         const geometry = jobGeometry(job, mesh.positions);
         if (job.type === 'turning') {
             const { stock, profile, paths } = this.turnPaths(job, mesh, geometry);
@@ -589,7 +607,7 @@ export class CamJobs {
                 const points = op.type === 'drill' ? op.geometry.points ?? [] : [];
                 let picked = 'geometry' in op && op.geometry.faces.length + (op.geometry.edges?.length ?? 0) > 0
                     ? await this.kernel.camGeometry(effectivePart(part, project.parts), project.print ?? DEFAULT_PRINT, geometry.frame, op.geometry,
-                        { sameDiameter: op.type === 'drill' && op.drill.sameDiameter, pocket: onFloors(op), drill: onHoles(op), chains: op.type === 'trace', tolerance: op.type === 'drill' ? 0.01 : Math.max(own(op).tolerance as number, 0.0001) },
+                        { sameDiameter: op.type === 'drill' && op.drill.sameDiameter, pocket: onFloors(op), drill: onHoles(op), chains: op.type === 'trace' || op.type === 'project3d', tolerance: op.type === 'drill' ? 0.01 : Math.max(own(op).tolerance as number, 0.0001) },
                         combineContext(part, project.parts))
                     : null;
                 if (points.length) {
@@ -624,6 +642,9 @@ export class CamJobs {
             if (path && path.lowestZ < floor - 1e-6) {
                 warnings.push(`${op.name} cuts ${Number((floor - path.lowestZ).toFixed(4))} mm below the stock, into what the stock lies on`);
             }
+            for (const told of path?.warnings ?? []) {
+                warnings.push(`${op.name}: ${told}`);
+            }
         }
         return { geometry, operations, warnings };
     }
@@ -652,7 +673,7 @@ export class CamJobs {
         const name = (job.program || job.name).replace(/[^\w.-]+/g, '_') || 'program';
         if (job.type === 'turning') {
             const draft = checkedJob(job);
-            const mesh = await modelMesh(this.store.get(), this.meshes, draft);
+            const mesh = await modelMesh(this.store.get(), this.meshes, draft, this.quality());
             // The whole job's operations, so a profile groove still finds the profile before it.
             const { paths } = this.turnPaths(draft, mesh, jobGeometry(draft, mesh.positions));
             const ops = wanted.map((operation) => {
@@ -778,7 +799,8 @@ export function camJobTools(jobs: CamJobs): AnyTool[] {
                 + 'Milling types: face (default), drill, contour2d, pocket2d, bore (a hole made or opened out by helixes, with a tool smaller than it), '
                 + 'circular (the wall of an open hole milled in circles); both take holes as drill does, without points; adaptive2d (a pocket cleared with the '
                 + 'width of cut held near optimalLoad; geometry as pocket2d), chamfer2d (edges of outlines broken with a tapered tool; geometry as contour2d), '
-                + 'slot (a slot floor cut along its centre line), thread (holes, with a thread mill), trace (geometry.edges only: the tool tip follows them). '
+                + 'slot (a slot floor cut along its centre line), thread (holes, with a thread mill), trace (geometry.edges only: the tool tip follows them), '
+                + 'project3d (geometry.edges only: the edges seen along the tool, the tip riding on the part below them; settings under project). '
                 + '3D, on the whole part with no geometry: pocket3d (roughing level by level), parallel3d, contour3d (waterlines), horizontal3d (flat areas), radial3d, spiral3d, scallop3d (passes an even distance apart along the surface; settings under scallop), pencil3d (one pass along inside corners; under pencil), ramp3d (steep walls, ramping down along them; under ramp), adaptive3d (roughing level by level at a constant load, flat-ended tools; under adaptive3d), morphedSpiral3d (one spiral from the part\'s outline inwards; under morphedSpiral); '
                 + 'their settings go under pocket3d, parallel, contour3d, horizontal, radial, spiral. '
                 + 'drill, contour2d and pocket2d need geometry: {faces: [{at: [x,y,z], normal?: [x,y,z]}], edges: [[x,y,z]]}, points on faces and at the '
@@ -804,10 +826,10 @@ export function camJobTools(jobs: CamJobs): AnyTool[] {
                 + 'leadToCenter. trace: tolerance, axialOffset, axialPasses, maxStepdown, stepdowns, passExtension, bothWays, repeatFinishingPass.',
             schema: {
                 job: z.string().optional(), id: z.string().optional(), toolId: z.string().optional(), name: z.string().optional(),
-                type: z.enum(['face', 'drill', 'contour2d', 'pocket2d', 'bore', 'circular', 'adaptive2d', 'chamfer2d', 'slot', 'thread', 'trace', 'parallel3d', 'contour3d', 'pocket3d', 'horizontal3d', 'radial3d', 'spiral3d', 'scallop3d', 'pencil3d', 'ramp3d', 'adaptive3d', 'morphedSpiral3d',
+                type: z.enum(['face', 'drill', 'contour2d', 'pocket2d', 'bore', 'circular', 'adaptive2d', 'chamfer2d', 'slot', 'thread', 'trace', 'parallel3d', 'contour3d', 'pocket3d', 'horizontal3d', 'radial3d', 'spiral3d', 'scallop3d', 'pencil3d', 'ramp3d', 'adaptive3d', 'morphedSpiral3d', 'project3d',
                     ...TURN_OPERATION_TYPES, 'manualNc']).optional(),
                 suppressed: z.boolean().optional(), tool: some, feeds: some, heights: some, face: some, linking: some, turn: some, manual: some,
-                geometry: some, drill: some, contour: some, pocket: some, bore: some, circular: some, adaptive: some, chamfer: some, slot: some, thread: some, trace: some, parallel: some, contour3d: some, pocket3d: some, horizontal: some, radial: some, spiral: some, scallop: some, pencil: some, ramp: some, adaptive3d: some, morphedSpiral: some,
+                geometry: some, drill: some, contour: some, pocket: some, bore: some, circular: some, adaptive: some, chamfer: some, slot: some, thread: some, trace: some, parallel: some, contour3d: some, pocket3d: some, horizontal: some, radial: some, spiral: some, scallop: some, pencil: some, ramp: some, adaptive3d: some, morphedSpiral: some, project: some,
             },
             run: async ({ job, ...args }) => {
                 // A turning operation starts from the part's outline, so the part is built first.

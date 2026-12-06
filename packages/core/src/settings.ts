@@ -335,6 +335,18 @@ export interface FileSettings {
     favourites: string[];
 }
 
+/** How closely the model is followed when toolpaths are worked out (Options > Machining). */
+export type ModelAccuracy = 'standard' | 'fine';
+export const MODEL_ACCURACIES: ModelAccuracy[] = ['standard', 'fine'];
+/** The most the triangles a toolpath is worked out on may stray from the true surfaces, in mm. */
+export const MODEL_ACCURACY_MM: Record<ModelAccuracy, number> = { standard: 0.001, fine: 0.0001 };
+
+export interface MachiningSettings {
+    /** The tolerance a new 3D operation starts with, in mm. */
+    tolerance3d: number;
+    modelAccuracy: ModelAccuracy;
+}
+
 export const MAX_RECENT_FOLDERS = 10;
 export const MAX_FAVOURITE_FOLDERS = 40;
 
@@ -353,6 +365,7 @@ export interface StudioSettings {
     files: FileSettings;
     /** Speech input (Options > Speech): engine, model and device. */
     speech: SpeechSettings;
+    machining: MachiningSettings;
 }
 
 /** The settings as the server sends them to the web. */
@@ -361,8 +374,8 @@ export interface StudioSettingsView extends Omit<StudioSettings, 'ai'> {
 }
 
 /** The Options page's categories; Reset to defaults works on one of them. */
-export type SettingsCategory = 'general' | 'sketch' | 'defaults' | 'units' | 'display' | 'lighting' | 'ai' | 'toolbars' | 'files' | 'speech';
-export const SETTINGS_CATEGORIES: SettingsCategory[] = ['general', 'sketch', 'defaults', 'units', 'display', 'lighting', 'ai', 'toolbars', 'files', 'speech'];
+export type SettingsCategory = 'general' | 'sketch' | 'defaults' | 'units' | 'display' | 'lighting' | 'ai' | 'toolbars' | 'files' | 'speech' | 'machining';
+export const SETTINGS_CATEGORIES: SettingsCategory[] = ['general', 'sketch', 'defaults', 'units', 'display', 'lighting', 'ai', 'toolbars', 'files', 'speech', 'machining'];
 
 // ---- Lighting presets ----------------------------------------------------------------------------------------
 
@@ -514,6 +527,7 @@ export const DEFAULT_SETTINGS: StudioSettings = {
     toolbars: {},
     files: { lastFolder: '', recentFolders: [], favourites: [] },
     speech: { ...DEFAULT_SPEECH },
+    machining: { tolerance3d: 0.001, modelAccuracy: 'standard' },
 };
 
 export function defaultSettings(): StudioSettings {
@@ -837,6 +851,10 @@ export function normaliseSettings(raw: unknown, base: StudioSettings = DEFAULT_S
         toolbars: plainData(r.toolbars),
         files: r.files === undefined ? clone(d.files) : fileSettings(r.files),
         speech: normaliseSpeech(r.speech, d.speech),
+        machining: {
+            tolerance3d: num(obj(r.machining).tolerance3d, d.machining?.tolerance3d ?? 0.001, 0.000001, 1),
+            modelAccuracy: pick(obj(r.machining).modelAccuracy, MODEL_ACCURACIES, d.machining?.modelAccuracy ?? 'standard'),
+        },
     };
 }
 

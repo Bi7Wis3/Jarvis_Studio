@@ -19,6 +19,8 @@ export interface Toolpath {
     /** Minutes at the programmed feeds; rapids are not counted (their speed belongs to the machine). */
     cuttingMinutes: number;
     lowestZ: number;
+    /** What the strategy could not do as asked, in plain words. */
+    warnings?: string[];
 }
 
 /** The Z levels from the top down to the bottom, the last one the bottom itself. */
@@ -149,7 +151,7 @@ export function faceToolpath(op: FaceOperation, g: JobGeometry): Toolpath {
         throw new Error('The stock to leave puts the cut above the retract height');
     }
     const link = op.linking;
-    const tolerance = Math.max(p.tolerance, 0.0001);
+    const tolerance = Math.max(p.tolerance, 0.000001);
     /** Straight pieces of a quarter or half circle that stay within the tolerance. */
     const pieces = (r: number, angle: number) => Math.min(720, Math.max(1, Math.ceil(angle / (2 * Math.acos(Math.max(0, 1 - tolerance / r))))));
     const leadIn = link.leadIn ? link.leadRadius : 0;

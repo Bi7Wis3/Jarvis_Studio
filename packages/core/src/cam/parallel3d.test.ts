@@ -177,6 +177,8 @@ describe('3D parallel', { timeout: 300000 }, () => {
             x.parallel.axialStock = 0.5;
             x.parallel.radialStock = 0.3;
             x.parallel.stepover = 2;
+            // Thinning may move a pass by the tolerance, also beside the rounded edge of the stock left.
+            x.parallel.tolerance = 0.00001;
         }));
         let seen = 0;
         for (const { from, to } of feedPieces(left, ['cut'])) {

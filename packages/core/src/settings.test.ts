@@ -6,6 +6,13 @@ import {
 } from './settings';
 
 describe('normaliseSettings', () => {
+    it('keeps the machining tolerance down to a millionth of a millimetre and falls back on bad values', () => {
+        expect(DEFAULT_SETTINGS.machining).toEqual({ tolerance3d: 0.001, modelAccuracy: 'standard' });
+        expect(normaliseSettings({ machining: { tolerance3d: 0.000001, modelAccuracy: 'fine' } }).machining).toEqual({ tolerance3d: 0.000001, modelAccuracy: 'fine' });
+        expect(normaliseSettings({ machining: { tolerance3d: 0, modelAccuracy: 'best' } }).machining).toEqual({ tolerance3d: 0.000001, modelAccuracy: 'standard' });
+        expect(normaliseSettings({ machining: { tolerance3d: 'x' } }).machining.tolerance3d).toBe(0.001);
+    });
+
     it('fills everything missing with the defaults', () => {
         expect(normaliseSettings(undefined)).toEqual(DEFAULT_SETTINGS);
         expect(normaliseSettings({ display: { bloom: false } }).display).toEqual({ ...DEFAULT_SETTINGS.display, bloom: false });

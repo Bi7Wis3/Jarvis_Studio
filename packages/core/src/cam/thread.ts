@@ -76,7 +76,7 @@ export function threadToolpath(op: ThreadOperation, g: JobGeometry, picked: Oper
     if (!picked.holes.length) {
         throw new Error('Pick the holes to thread');
     }
-    const tolerance = Math.max(p.tolerance, 0.0001);
+    const tolerance = Math.max(p.tolerance, 0.000001);
     const { ccw, up } = threadSense(p.hand, p.direction, f.clockwise);
     const s = ccw ? 1 : -1;
 

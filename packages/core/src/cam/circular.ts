@@ -75,7 +75,7 @@ export function circularToolpath(op: CircularOperation, g: JobGeometry, picked: 
     if (!picked.holes.length) {
         throw new Error('Pick the holes to mill');
     }
-    const tolerance = Math.max(p.tolerance, 0.0001);
+    const tolerance = Math.max(p.tolerance, 0.000001);
     // Climb inside a hole with a clockwise spindle runs counter-clockwise seen from +Z.
     const s = (p.direction === 'climb') === f.clockwise ? 1 : -1;
 

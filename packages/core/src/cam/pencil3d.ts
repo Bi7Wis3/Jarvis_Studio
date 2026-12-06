@@ -159,7 +159,7 @@ export function pencilToolpath(op: PencilOperation, g: JobGeometry, surface: Sur
     const { radial, axial } = stockLeft(p.stockToLeave, p.radialStock, p.axialStock);
     const h = resolveHeights(op.heights, g);
     const { field, grid, floor, steps } = fieldFor(surface, profile, radial, axial);
-    const tolerance = Math.max(p.tolerance, 0.0001);
+    const tolerance = Math.max(p.tolerance, 0.000001);
     const ctx: RunContext = { field, grid, floor, heights: h, feeds: f, linking: op.linking, step: runStep(grid), tolerance, machineOutside: true };
     // The tip height exactly at a point: beside a wall, reading between cells would lift the tool up it.
     const exact = steps.exact!;

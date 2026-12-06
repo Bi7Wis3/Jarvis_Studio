@@ -1,10 +1,11 @@
 // The CAM jobs panel: what is selected or being edited, the toolpaths of it, and the actions of the CAM toolbar.
 
+import { optionsNow } from '../options';
 import { create } from 'zustand';
-import { isManualOperation, newManualOperation } from '@jarvis/core/cam';
+import { isManualOperation, newManualOperation, ownSettings, takesFinishTolerance } from '@jarvis/core/cam';
 import {
     defaultStock, defaultTurning, defaultWcs, fitToMachine, isTurning, isTurnType, newTurnOperation, operationMismatch, requireTurnOperationTool, turnJobMachine,
-    newParallelOperation, newContour3dOperation, newPocket3dOperation, newHorizontalOperation, newRadialOperation, newSpiralOperation, newScallopOperation, newPencilOperation, newRampOperation, newAdaptive3dOperation, newMorphedSpiralOperation, newAdaptiveOperation, newChamferOperation, newSlotOperation, newThreadOperation, newTraceOperation, newBoreOperation, newCircularOperation, newContourOperation, newDrillOperation, newFaceOperation, newPocketOperation, OPERATION_KINDS, withTool,
+    newParallelOperation, newContour3dOperation, newPocket3dOperation, newHorizontalOperation, newRadialOperation, newSpiralOperation, newScallopOperation, newPencilOperation, newRampOperation, newProjectOperation, newAdaptive3dOperation, newMorphedSpiralOperation, newAdaptiveOperation, newChamferOperation, newSlotOperation, newThreadOperation, newTraceOperation, newBoreOperation, newCircularOperation, newContourOperation, newDrillOperation, newFaceOperation, newPocketOperation, OPERATION_KINDS, withTool,
     type CamJob, type CamOperation, type CamTool, type JobGeometry, type JobType, type Machine, type MillOperation, type MillOperationType, type OperationType,
     type Toolpath, type TurnProfile, type TurnStock,
 } from '@jarvis/core/cam';
@@ -87,7 +88,7 @@ const FRESH: Record<MillOperationType, (id: string, name: string, tool: CamTool)
     bore: newBoreOperation, circular: newCircularOperation, adaptive2d: newAdaptiveOperation,
     chamfer2d: newChamferOperation, slot: newSlotOperation, thread: newThreadOperation, trace: newTraceOperation,
     parallel3d: newParallelOperation, contour3d: newContour3dOperation, pocket3d: newPocket3dOperation, horizontal3d: newHorizontalOperation,
-    radial3d: newRadialOperation, spiral3d: newSpiralOperation, scallop3d: newScallopOperation, pencil3d: newPencilOperation, ramp3d: newRampOperation, morphedSpiral3d: newMorphedSpiralOperation, adaptive3d: newAdaptive3dOperation,
+    radial3d: newRadialOperation, spiral3d: newSpiralOperation, scallop3d: newScallopOperation, pencil3d: newPencilOperation, ramp3d: newRampOperation, project3d: newProjectOperation, morphedSpiral3d: newMorphedSpiralOperation, adaptive3d: newAdaptive3dOperation,
 };
 
 export const newFace = (): void => newOperation('face');
@@ -166,7 +167,12 @@ export function chooseTool(): void {
         }
         // Within the job's machine, whatever the tool's library entry asks for.
         const machine = useJobs.getState().machines?.find((m) => m.id === e.job.machine) ?? null;
-        const fresh = fitToMachine(FRESH[type](e.operationId, e.operationName, tool), machine);
+        const made = FRESH[type](e.operationId, e.operationName, tool);
+        if (!e.operation && takesFinishTolerance(made)) {
+            // A new 3D finishing operation starts with the tolerance from the options.
+            ownSettings(made).tolerance = optionsNow().machining.tolerance3d;
+        }
+        const fresh = fitToMachine(made, machine);
         // Another tool brings its own feeds and sizes; heights, geometry and passes already set are kept.
         useJobs.setState({ editing: { ...e, operation: e.operation ? withTool(e.operation, fresh) : fresh } });
         return null;

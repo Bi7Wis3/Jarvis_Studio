@@ -161,7 +161,7 @@ export function boreToolpath(op: BoreOperation, g: JobGeometry, picked: Operatio
     if (!picked.holes.length) {
         throw new Error('Pick the holes to bore');
     }
-    const tolerance = Math.max(p.tolerance, 0.0001);
+    const tolerance = Math.max(p.tolerance, 0.000001);
     // Climb inside a hole with a clockwise spindle runs counter-clockwise seen from +Z.
     const s = (p.direction === 'climb') === f.clockwise ? 1 : -1;
 

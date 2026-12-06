@@ -331,7 +331,7 @@ export function adaptiveToolpath(op: AdaptiveOperation, g: JobGeometry, picked: 
     if (!picked.regions.length) {
         throw new Error('Pick the floor of the pocket');
     }
-    const tolerance = Math.max(p.tolerance, 0.0001);
+    const tolerance = Math.max(p.tolerance, 0.000001);
     const load = p.optimalLoad;
     const minRadius = p.minCuttingRadius;
     // The width of cut the bends are planned for, as a multiple of the load: below 2 to leave room for where a pass

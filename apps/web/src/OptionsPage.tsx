@@ -6,7 +6,7 @@ import { closeOptions, openOptions, saveOptions, useOptions } from './options';
 import { draftChanged, draftOf, draftPatch, resetPage, type Draft, type PageId } from './optionsDraft';
 import { DEFAULTS_TOOLS } from './optionsDefaults';
 import {
-    DefaultsListPage, DefaultsToolPage, DisplayPage, GeneralPage, GridPage, RelationsPage, SketchPage, ToolbarsPage, UnitsPage,
+    DefaultsListPage, DefaultsToolPage, DisplayPage, GeneralPage, MachiningPage, GridPage, RelationsPage, SketchPage, ToolbarsPage, UnitsPage,
     type PageProps,
 } from './optionsPages';
 import { LightingPage } from './optionsLighting';
@@ -31,6 +31,7 @@ export const OPTIONS_TREE: TreeNode[] = [
     { page: 'defaults', label: 'Defaults', children: DEFAULTS_TOOLS.map((t) => ({ page: `defaults:${t.id}` as PageId, label: t.label })) },
     { page: 'units', label: 'Units and precision' },
     { page: 'display', label: 'Display' },
+    { page: 'machining', label: 'Machining' },
     { page: 'lighting', label: 'Lighting' },
     { page: 'ai', label: 'AI assistant' },
     { page: 'speech', label: 'Speech' },
@@ -133,6 +134,7 @@ export function OptionsPanel({ initial }: { initial: PageId }) {
                         : page.startsWith('defaults:') ? <DefaultsToolPage key={page} {...props} tool={page.slice('defaults:'.length)} />
                             : page === 'units' ? <UnitsPage {...props} />
                                 : page === 'display' ? <DisplayPage {...props} />
+                                    : page === 'machining' ? <MachiningPage {...props} />
                                     : page === 'lighting' ? <LightingPage {...props} />
                                         : page === 'ai' ? <AiPage {...props} />
                                             : page === 'speech' ? <SpeechPage {...props} />

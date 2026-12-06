@@ -10,7 +10,7 @@ export interface PostResult {
 }
 
 const word = (v: number): string => {
-    const s = v.toFixed(4).replace(/\.?0+$/, '');
+    const s = v.toFixed(6).replace(/\.?0+$/, '');
     return s === '-0' ? '0' : s;
 };
 

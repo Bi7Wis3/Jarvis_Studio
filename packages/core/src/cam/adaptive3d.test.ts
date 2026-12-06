@@ -305,6 +305,33 @@ describe('3D adaptive clearing', { timeout: 300000 }, () => {
         expect(result.plungeHits).toBe(0);
     });
 
+    it('takes the walls to the stock to leave, within a thousandth of a millimetre', () => {
+        const [x0, y0, x1, y1] = [-8.1234, -5.4321, 6.5678, 7.2468];
+        const boss = prismShape([{ x0: -20, y0: -20, x1: 20, y1: 20, top: 0 }, { x0, y0, x1, y1, top: 6 }], -5);
+        const o = op(flatMill(6), (x) => {
+            x.adaptive3d.stockToLeave = false;
+            x.adaptive3d.tolerance = 0.001;
+            x.adaptive3d.maxStepdown = 3;
+        });
+        let nearest = Infinity;
+        const path = plan(boss, o);
+        path.moves.forEach((m, i) => {
+            if (!i) {
+                return;
+            }
+            const a = path.moves[i - 1].to;
+            const n = Math.max(1, Math.ceil(Math.hypot(m.to[0] - a[0], m.to[1] - a[1], m.to[2] - a[2]) / 0.02));
+            for (let k = 0; k <= n; k++) {
+                const [x, y, z] = [0, 1, 2].map((c) => a[c] + (m.to[c] - a[c]) * k / n);
+                if (z < 5.999) {
+                    nearest = Math.min(nearest, Math.hypot(Math.max(x0 - x, 0, x - x1), Math.max(y0 - y, 0, y - y1)));
+                }
+            }
+        });
+        expect(nearest).toBeGreaterThan(3 - 0.001);
+        expect(nearest).toBeLessThan(3 + 0.002);
+    });
+
     it('refuses bad input in plain words', () => {
         const { g, s } = setup(boxOnPlate);
         const run = (o: Adaptive3dOperation) => () => adaptive3dToolpath(o, g, s);

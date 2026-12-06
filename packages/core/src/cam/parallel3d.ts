@@ -68,7 +68,7 @@ export function parallelToolpath(op: ParallelOperation, g: JobGeometry, surface:
     const h = resolveHeights(op.heights, g);
     const levels = p.multipleDepths ? depthLevels(h.top, h.bottom, true, p.maxStepdown, 0) : [h.bottom];
     const { field, grid, floor } = fieldFor(surface, profile, radial, axial);
-    const tolerance = Math.max(p.tolerance, 0.0001);
+    const tolerance = Math.max(p.tolerance, 0.000001);
     const ctx: RunContext = { field, grid, floor, heights: h, feeds: f, linking: op.linking, step: runStep(grid), tolerance, machineOutside: p.machineOutside };
 
     // u runs along the passes, v across them; the passes cover the model's box grown by the tool.

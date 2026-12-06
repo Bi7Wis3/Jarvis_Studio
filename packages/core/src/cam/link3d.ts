@@ -6,6 +6,7 @@ import { newFaceOperation, unitScale, type Feeds, type HeightName, type Heights,
 import { arcPieces, type PathWriter } from './moves';
 import { insideRegion, loopMiddle, offsetRegions, regionLoops, segmentInside, toLoops, type Region2 } from './offset';
 import { cellSize, toolProfile, type Grid, type ToolProfile } from './simulate';
+import { exactDrop } from './dropExact';
 import { densify, dropField, hasModel, padSurface, pointDrop, safeDropAt, steepJump, thinPoints, toolEnd, type StepRefine, type Surface3d } from './surface3d';
 import { isTurning, num, type CamTool } from './tools';
 
@@ -59,12 +60,50 @@ export const round4 = (v: number): number => Number(v.toFixed(4));
  * The field of a tool over the surface, on a grid grown so the tool can go round the whole part, and how to place
  * level outlines exactly where the field jumps.
  */
+/** The exact tip height behind a field made from triangles, for the points between its cell centres. */
+const EXACT = new WeakMap<object, (x: number, y: number) => number>();
+/** The sharpest the tip height behind a field can turn: the radius of the tool's end. */
+const ROUND = new WeakMap<object, number>();
+
+export const endRound = (profile: ToolProfile): number => profile.kind === 'bull' && profile.corner > 0 ? profile.corner : profile.radius;
+
 export function fieldFor(surface: Surface3d, profile: ToolProfile, radial: number, axial: number): { field: Float32Array; grid: Grid; floor: number; surface: Surface3d; steps: StepRefine } {
     if (!hasModel(surface)) {
         throw new Error('There is no model to machine');
     }
     const padded = padSurface(surface, profile.radius + radial + 3 * cellSize(surface.grid));
     const end = toolEnd(profile, radial);
+    const triangles = padded.triangles;
+    if (triangles) {
+        // Against the triangles themselves: the grid's own values are exact at the cell centres, and the level
+        // outlines are placed between them by halving, down to a millionth of a millimetre.
+        const exact = exactDrop(triangles, profile, { radial, axial, floor: padded.floor });
+        const g = padded.grid;
+        const field = new Float32Array(g.nx * g.ny);
+        for (let j = 0; j < g.ny; j++) {
+            const y = g.y0 + (j + 0.5) * g.cellY;
+            for (let i = 0; i < g.nx; i++) {
+                field[j * g.nx + i] = exact(g.x0 + (i + 0.5) * g.cellX, y);
+            }
+        }
+        EXACT.set(field, exact);
+        ROUND.set(field, endRound(profile));
+        // A wall stands in the same place at every level, so the halving asks for the same points level after level.
+        const asked = new Map<string, number>();
+        const again = (x: number, y: number): number => {
+            const key = `${Math.round(x * 1e7)},${Math.round(y * 1e7)}`;
+            let z = asked.get(key);
+            if (z === undefined) {
+                if (asked.size > 4e6) {
+                    asked.clear();
+                }
+                z = exact(x, y);
+                asked.set(key, z);
+            }
+            return z;
+        };
+        return { field, grid: g, floor: padded.floor, surface: padded, steps: { jump: 0, exact: again, within: 1e-6 } };
+    }
     return {
         field: dropField(padded, end, axial), grid: padded.grid, floor: padded.floor, surface: padded,
         steps: { jump: steepJump(padded.grid), exact: pointDrop(padded, end, axial) },
@@ -96,8 +135,10 @@ export interface Run {
 export const runStep = (g: Grid): number => Math.min(g.cellX, g.cellY) / 2;
 
 /** The tip height for cutting at a point (see safeDropAt). */
-export const tipAt = (ctx: Pick<RunContext, 'field' | 'grid'>, x: number, y: number): number =>
-    safeDropAt(ctx.field, ctx.grid, x, y, steepJump(ctx.grid));
+export const tipAt = (ctx: Pick<RunContext, 'field' | 'grid'>, x: number, y: number): number => {
+    const exact = EXACT.get(ctx.field);
+    return exact ? exact(x, y) : safeDropAt(ctx.field, ctx.grid, x, y, steepJump(ctx.grid));
+};
 
 /**
  * A dense XY polyline dropped onto the field at a level: the tip at the field, never below the level or the bottom
@@ -113,6 +154,13 @@ export function runsAlong(ctx: RunContext, xy: P2[], level: number): Run[] {
         off[i] = !ctx.machineOutside && d <= ctx.floor + 1e-6 ? 1 : 0;
         z[i] = Math.max(d, level, bottom);
     }
+    // Against triangles, more points go in wherever the true height is off the straight line between two samples.
+    const exact = EXACT.get(ctx.field);
+    const onPart = (a: Vec3, b: Vec3) => (t: number): Vec3 => {
+        const x = a[0] + (b[0] - a[0]) * t;
+        const y = a[1] + (b[1] - a[1]) * t;
+        return [x, y, Math.max(exact!(x, y), level, bottom)];
+    };
     const runs: Run[] = [];
     let i = 0;
     while (i < n) {
@@ -126,14 +174,58 @@ export function runsAlong(ctx: RunContext, xy: P2[], level: number): Run[] {
         }
         const pts: Vec3[] = [];
         for (let k = i; k <= j; k++) {
-            pts.push([xy[k][0], xy[k][1], z[k]]);
+            const q: Vec3 = [xy[k][0], xy[k][1], z[k]];
+            if (exact && k > i) {
+                const last = pts[pts.length - 1];
+                follow(onPart(last, q), last, q, ctx.tolerance / 4, ROUND.get(ctx.field)!, pts);
+            }
+            pts.push(q);
         }
         if (pts.length >= 2) {
-            runs.push({ pts: thinPoints(pts, ctx.tolerance), level });
+            runs.push({ pts: thinPoints(pts, ctx.tolerance * (exact ? THIN : 1)), level });
         }
         i = j + 1;
     }
     return runs;
+}
+
+/** With the samples refined to a quarter of the tolerance, thinning may take this share of it. */
+export const THIN = 0.7;
+
+/**
+ * Puts into `into` the points a path needs between a and b so that straight pieces stay within `fine` of it in height.
+ * `at(t)` is the path's point a share t of the way, X and Y running straight. A wall is closed in on to a few
+ * millionths of a millimetre.
+ *
+ * A piece can also step over a corner on one side of its middle only. The tip heights are the tool's end laid over the
+ * part, so nothing in them turns more sharply than `round`: a piece of length L cannot hide more than L² / (8 round).
+ * Only longer pieces have their quarters looked at too.
+ */
+export function follow(at: (t: number) => Vec3, a: Vec3, b: Vec3, fine: number, round: number, into: Vec3[]): void {
+    const piece = (t0: number, p0: Vec3, t1: number, p1: Vec3, middle: Vec3 | null, depth: number): void => {
+        if (depth >= 18) {
+            return;
+        }
+        const tm = (t0 + t1) / 2;
+        const mid = middle ?? at(tm);
+        const off = (p: Vec3, share: number) => Math.abs(p[2] - p0[2] - (p1[2] - p0[2]) * share) > fine;
+        let first: Vec3 | null = null;
+        let second: Vec3 | null = null;
+        if (!off(mid, 0.5)) {
+            if ((p1[0] - p0[0]) ** 2 + (p1[1] - p0[1]) ** 2 <= 8 * round * fine) {
+                return;
+            }
+            first = at((t0 + tm) / 2);
+            second = at((tm + t1) / 2);
+            if (!off(first, 0.25) && !off(second, 0.75)) {
+                return;
+            }
+        }
+        piece(t0, p0, tm, mid, first, depth + 1);
+        into.push(mid);
+        piece(tm, mid, t1, p1, second, depth + 1);
+    };
+    piece(0, a, 1, b, null, 0);
 }
 
 /** Down to p from above: from clearance height for the first move, otherwise up to the retract height and across. */
@@ -172,22 +264,29 @@ export function leave(w: PathWriter, h: Record<HeightName, number>, f: Feeds): v
 function linkWay(ctx: RunContext, a: Vec3, b: Vec3, level: number): { pts: Vec3[]; down: boolean } {
     const xy = densify([a[0], a[1]], [b[0], b[1]], ctx.step);
     const bottom = ctx.heights.bottom;
-    const pts: Vec3[] = [];
+    const exact = EXACT.get(ctx.field);
     let leaves = false;
-    let top = Math.max(a[2], b[2]);
-    for (const [x, y] of xy) {
+    const on = (x: number, y: number): Vec3 => {
         const d = tipAt(ctx, x, y);
         leaves ||= !ctx.machineOutside && d <= ctx.floor + 1e-6;
-        const z = Math.max(d, level, bottom);
-        top = Math.max(top, z);
-        pts.push([x, y, z]);
+        return [x, y, Math.max(d, level, bottom)];
+    };
+    const samples = xy.map(([x, y]) => on(x, y));
+    samples[0] = a;
+    samples[samples.length - 1] = b;
+    const pts: Vec3[] = [a];
+    for (let i = 1; i < samples.length; i++) {
+        const [p, q] = [samples[i - 1], samples[i]];
+        if (exact) {
+            follow((t) => on(p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t), p, q, ctx.tolerance / 4, ROUND.get(ctx.field)!, pts);
+        }
+        pts.push(q);
     }
     if (leaves) {
+        const top = pts.reduce((z, p) => Math.max(z, p[2]), Math.max(a[2], b[2]));
         return { pts: [a, [a[0], a[1], top], [b[0], b[1], top], b], down: true };
     }
-    pts[0] = a;
-    pts[pts.length - 1] = b;
-    return { pts: thinPoints(pts, ctx.tolerance), down: false };
+    return { pts: thinPoints(pts, ctx.tolerance * (exact ? THIN : 1)), down: false };
 }
 
 /**
@@ -217,11 +316,19 @@ export function writeRuns(w: PathWriter, ctx: RunContext, runs: Run[]): void {
 
 /** Whether the straight move a to b stays at or above the field (and the bottom height) all the way. */
 export function clearAbove(field: Float32Array, g: Grid, a: Vec3, b: Vec3, bottom: number): boolean {
-    const n = Math.max(1, Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / runStep(g)));
+    // Steeper down than 45 degrees is a plunge into what stands there: not at the cutting feed.
+    if (a[2] - b[2] > Math.hypot(b[0] - a[0], b[1] - a[1]) + 1e-9) {
+        return false;
+    }
+    const exact = EXACT.get(field);
+    // Against triangles there is no cell margin, so the line is looked at four times as closely.
+    const n = Math.max(1, Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / runStep(g) * (exact ? 4 : 1)));
     for (let i = 0; i <= n; i++) {
         const t = i / n;
         const z = a[2] + (b[2] - a[2]) * t;
-        if (z < bottom - 1e-9 || z < safeDropAt(field, g, a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, steepJump(g)) - 1e-6) {
+        const x = a[0] + (b[0] - a[0]) * t;
+        const y = a[1] + (b[1] - a[1]) * t;
+        if (z < bottom - 1e-9 || z < (exact ? exact(x, y) : safeDropAt(field, g, x, y, steepJump(g))) - 1e-6) {
             return false;
         }
     }

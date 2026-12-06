@@ -3,7 +3,7 @@
 
 import type { P2 } from './geometry';
 import { resolveHeights, type JobGeometry, type OperationBase, type Vec3 } from './job';
-import { checkFeeds, clearAbove, enterAt, fieldFor, leave, millingTool, new3dBase, round4, runStep, stockLeft } from './link3d';
+import { THIN, checkFeeds, clearAbove, endRound, enterAt, fieldFor, follow, leave, millingTool, new3dBase, round4, runStep, stockLeft } from './link3d';
 import { pathWriter } from './moves';
 import { loopLength, regionLoops, startNearest, toLoops, toSegment } from './offset';
 import { densify, levelRegions, thinPoints, type Surface3d } from './surface3d';
@@ -107,24 +107,27 @@ export function rampToolpath(op: RampOperation, g: JobGeometry, surface: Surface
     };
     // The outlines are good to about a cell sideways, and a straight piece between their points may graze a wall by that
     // much, where reading the height right there would lift the tool to the wall's top.
-    const aside = 0.75 * Math.min(grid.cellX, grid.cellY);
+    // (Outlines placed against the triangles are good to half the tolerance, and little of it is then given in height.)
+    const aside = steps.within ? 0.75 * Math.max(p.tolerance, 0.000001) : 0.75 * Math.min(grid.cellX, grid.cellY);
+    const d = aside * Math.SQRT1_2;
     const ride = (x: number, y: number, wanted: number): number => {
         let need = exact(x, y);
-        for (const [dx, dy] of [[aside, 0], [-aside, 0], [0, aside], [0, -aside]]) {
-            if (need <= wanted + tolerance) {
+        const slack = steps.within ? tolerance / 8 : tolerance;
+        for (const [dx, dy] of [[aside, 0], [-aside, 0], [0, aside], [0, -aside], [d, d], [-d, d], [d, -d], [-d, -d]]) {
+            if (need <= wanted + slack) {
                 break;
             }
             need = Math.min(need, exact(x + dx, y + dy));
         }
-        return Math.max(wanted, need <= wanted + tolerance ? wanted : need, h.bottom);
+        return Math.max(wanted, need <= wanted + slack ? wanted : need, h.bottom);
     };
-    const tolerance = Math.max(p.tolerance, 0.0001);
+    const tolerance = Math.max(p.tolerance, 0.000001);
     const reverse = (p.direction === 'climb') !== f.clockwise;
     // As contour: the grid's own edge bounds the areas too, and loops lying wholly on it do not touch the part.
     const [bx0, by0] = [grid.x0 + grid.cellX / 2, grid.y0 + grid.cellY / 2];
     const [bx1, by1] = [grid.x0 + (grid.nx - 0.5) * grid.cellX, grid.y0 + (grid.ny - 0.5) * grid.cellY];
     const onEdge = (q: P2) => Math.min(Math.abs(q[0] - bx0), Math.abs(q[0] - bx1), Math.abs(q[1] - by0), Math.abs(q[1] - by1)) < 1e-4;
-    const byLevel: Loop[][] = levels.map((z) => levelRegions(field, grid, z, tolerance, { jump: steps.jump, exact })
+    const byLevel: Loop[][] = levels.map((z) => levelRegions(field, grid, z, steps.within ? tolerance / 2 : tolerance, { ...steps, exact })
         .flatMap(regionLoops)
         .filter((l) => !l.every(onEdge) && loopLength(l) > 4 * tolerance)
         .map((l) => ({ pts: reverse ? [...l].reverse() : l, used: false })));
@@ -149,9 +152,11 @@ export function rampToolpath(op: RampOperation, g: JobGeometry, surface: Surface
         const total = loopLength(from);
         const beside = to && nearWithin(to, reach);
         let run = 0;
+        const share: number[] = [];
         const pts = xy.map((q, i): Vec3 => {
             run += i ? Math.hypot(q[0] - xy[i - 1][0], q[1] - xy[i - 1][1]) : 0;
             const u = total > 0 ? Math.min(1, run / total) : 1;
+            share[i] = u;
             let [x, y] = q;
             const near = beside && beside(q);
             if (near) {
@@ -160,7 +165,24 @@ export function rampToolpath(op: RampOperation, g: JobGeometry, surface: Surface
             }
             return [x, y, ride(x, y, z0 + (z1 - z0) * u)];
         });
-        return thinPoints(pts, tolerance);
+        return along(pts, (i, t) => z0 + (z1 - z0) * (share[i - 1] + (share[i] - share[i - 1]) * t));
+    };
+    /** The points of a ramp piece, filled in where the part rises or falls away between samples, then thinned. */
+    const along = (pts: Vec3[], wanted: (i: number, t: number) => number): Vec3[] => {
+        if (!steps.within) {
+            return thinPoints(pts, tolerance);
+        }
+        const out: Vec3[] = [pts[0]];
+        for (let i = 1; i < pts.length; i++) {
+            const [a, b] = [pts[i - 1], pts[i]];
+            follow((t) => {
+                const x = a[0] + (b[0] - a[0]) * t;
+                const y = a[1] + (b[1] - a[1]) * t;
+                return [x, y, ride(x, y, wanted(i, t))];
+            }, a, b, tolerance / 4, endRound(profile), out);
+            out.push(b);
+        }
+        return thinPoints(out, tolerance * THIN);
     };
 
     const w = pathWriter(op.linking);
@@ -170,10 +192,9 @@ export function rampToolpath(op: RampOperation, g: JobGeometry, surface: Surface
     const across = (to: Vec3) => {
         const at = w.at()!;
         const xy = densify([at[0], at[1]], [to[0], to[1]], runStep(grid));
-        cut(thinPoints(xy.map(([x, y], i): Vec3 => {
-            const t = i / (xy.length - 1);
-            return [x, y, ride(x, y, at[2] + (to[2] - at[2]) * t)];
-        }), tolerance).slice(1));
+        const wanted = (share: number) => at[2] + (to[2] - at[2]) * share;
+        const pts = xy.map(([x, y], i): Vec3 => [x, y, ride(x, y, wanted(i / (xy.length - 1)))]);
+        cut(along(pts, (i, t) => wanted((i - 1 + t) / (xy.length - 1))).slice(1));
     };
     const goTo = (start: Vec3) => {
         const at = w.at();

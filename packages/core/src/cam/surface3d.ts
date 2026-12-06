@@ -8,6 +8,7 @@ import type { Box, Frame, Vec3 } from './job';
 import { oriented, type Region2 } from './offset';
 import { DEFAULT_RESOLUTION, MAX_CELLS, modelHeights, profileHeight, stockGrid, toolProfile, type Grid, type ToolProfile } from './simulate';
 import type { CamTool } from './tools';
+import { triangleIndex, type TriangleIndex } from './dropExact';
 
 export interface Surface3d {
     grid: Grid;
@@ -15,13 +16,21 @@ export interface Surface3d {
     model: Float32Array;
     /** The height used where there is no part: the stock's bottom. */
     floor: number;
+    /**
+     * The part's triangles themselves. With them the tool is placed against the triangles (dropExact.ts) and the grid
+     * only says where to look; without them (tests on made-up grids) the grid is all there is.
+     */
+    triangles?: TriangleIndex;
 }
 
 /** The part's top surface over the stock box, from its triangles (see modelHeights for the layout of the numbers). */
 export function surfaceFromMesh(positions: ArrayLike<number>, indices: ArrayLike<number> | undefined | null, frame: Frame, stockBox: Box,
     resolution = DEFAULT_RESOLUTION, maxCells = MAX_CELLS): Surface3d {
     const grid = stockGrid(stockBox, resolution, maxCells);
-    return { grid, model: coverWalls(modelHeights(positions, indices, frame, grid), grid), floor: Math.min(stockBox.min[2], stockBox.max[2]) };
+    return {
+        grid, model: coverWalls(modelHeights(positions, indices, frame, grid), grid), floor: Math.min(stockBox.min[2], stockBox.max[2]),
+        triangles: triangleIndex(positions, indices, frame),
+    };
 }
 
 /**
@@ -74,7 +83,7 @@ export function padSurface(s: Surface3d, margin: number): Surface3d {
     for (let j = 0; j < g.ny; j++) {
         model.set(s.model.subarray(j * g.nx, (j + 1) * g.nx), (j + ey) * nx + ex);
     }
-    return { grid: { x0: g.x0 - ex * g.cellX, y0: g.y0 - ey * g.cellY, cellX: g.cellX, cellY: g.cellY, nx, ny }, model, floor: s.floor };
+    return { grid: { x0: g.x0 - ex * g.cellX, y0: g.y0 - ey * g.cellY, cellX: g.cellX, cellY: g.cellY, nx, ny }, model, floor: s.floor, triangles: s.triangles };
 }
 
 /** Whether any cell holds part of the model. */
@@ -616,7 +625,7 @@ export function dropAlong(field: ArrayLike<number>, g: Grid, a: P2, b: P2, step:
 
 // ---- Areas at a level ----
 
-const SCALE = 1e5;
+const SCALE = 1e7;
 const toPath = (loop: P2[]): ClipperLib.Path => loop.map(([x, y]) => ({ X: Math.round(x * SCALE), Y: Math.round(y * SCALE) }));
 const fromPath = (path: ClipperLib.Path): P2[] => path.map((p) => [p.X / SCALE, p.Y / SCALE] as P2);
 
@@ -686,11 +695,90 @@ function thinLoop(loop: P2[], tolerance: number): P2[] {
     return [...a, ...b.slice(1, -1)].map((p) => [p[0], p[1]] as P2);
 }
 
+/**
+ * An outline whose points are right, made right between them too: wherever the true edge of the area (tip height at
+ * most z) is farther than `e` from the middle of a piece, a point is put on the edge there, and so on for the two
+ * halves. This is what brings back the round of a corner and the point of a sharp one, which pieces from cell to cell
+ * cut off.
+ */
+function trueOutline(loop: P2[], z: number, e: number, exact: (x: number, y: number) => number, within: number): P2[] {
+    const n = loop.length;
+    const allowed = (x: number, y: number): boolean => exact(x, y) <= z;
+    // Which side of the way round the area lies on: read off the first piece that tells.
+    let side = 1;
+    for (let k = 0; k < Math.min(n, 24); k++) {
+        const i = Math.floor(k * n / Math.min(n, 24));
+        const a = loop[i];
+        const b = loop[(i + 1) % n];
+        const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
+        if (len < 1e-9) {
+            continue;
+        }
+        const [nx, ny] = [-(b[1] - a[1]) / len, (b[0] - a[0]) / len];
+        const [mx, my] = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+        const left = allowed(mx + e * nx, my + e * ny);
+        if (left !== allowed(mx - e * nx, my - e * ny)) {
+            side = left ? 1 : -1;
+            break;
+        }
+    }
+    const out: P2[] = [];
+    const between = (a: P2, b: P2, depth: number): void => {
+        const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
+        if (depth >= 7 || len < 4 * e) {
+            return;
+        }
+        // Unit normal towards the area.
+        const [nx, ny] = [-side * (b[1] - a[1]) / len, side * (b[0] - a[0]) / len];
+        const [mx, my] = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+        const at = (d: number): boolean => allowed(mx + d * nx, my + d * ny);
+        const inside = at(e);
+        if (inside && !at(-e)) {
+            return;
+        }
+        // The edge is farther off: towards the area when even e inside is not in it, away from it otherwise.
+        const dir = inside ? -1 : 1;
+        let near = e;
+        let far = 0;
+        for (const d of [len / 8, len / 4, len / 2, len]) {
+            if (d > near && at(dir * d) !== inside) {
+                far = d;
+                break;
+            }
+            near = Math.max(near, d);
+        }
+        if (!far) {
+            return;
+        }
+        while (far - near > within) {
+            const mid = (near + far) / 2;
+            if (at(dir * mid) === inside) {
+                near = mid;
+            } else {
+                far = mid;
+            }
+        }
+        // The point on the side that is in the area.
+        const d = dir * (inside ? near : far);
+        const p: P2 = [mx + d * nx, my + d * ny];
+        between(a, p, depth + 1);
+        out.push(p);
+        between(p, b, depth + 1);
+    };
+    for (let i = 0; i < n; i++) {
+        out.push(loop[i]);
+        between(loop[i], loop[(i + 1) % n], 0);
+    }
+    return out;
+}
+
 /** How levelRegions places crossings where the field jumps by more than `jump` between two cell centres. */
 export interface StepRefine {
     jump: number;
     /** The exact tip height at a point: the crossing is found along the edge by halving. Without it, at the inside centre. */
     exact?: (x: number, y: number) => number;
+    /** With `exact`: halve until the crossing is known this closely (mm); six halvings without it. */
+    within?: number;
 }
 
 /**
@@ -721,7 +809,9 @@ export function levelRegions(field: ArrayLike<number>, g: Grid, z: number, toler
             t = 0;
             if (steps.exact) {
                 let hi = 1;
-                for (let k = 0; k < 6; k++) {
+                const span = Math.hypot(px(oi) - px(si), py(oj) - py(sj));
+                const halvings = steps.within && steps.within > 0 ? Math.min(40, Math.max(6, Math.ceil(Math.log2(span / steps.within)))) : 6;
+                for (let k = 0; k < halvings; k++) {
                     const mid = (t + hi) / 2;
                     if (steps.exact(px(si) + (px(oi) - px(si)) * mid, py(sj) + (py(oj) - py(sj)) * mid) <= z) {
                         t = mid;
@@ -794,7 +884,9 @@ export function levelRegions(field: ArrayLike<number>, g: Grid, z: number, toler
             loop.pop();
         }
         if (loop.length >= 3) {
-            const thin = thinLoop(loop, tolerance);
+            // Placed against the triangles: half the tolerance for the outline's own points, half for thinning them.
+            const fine = steps?.exact && steps.within;
+            const thin = fine ? thinLoop(trueOutline(loop, z, tolerance / 2, steps.exact!, steps.within!), tolerance / 2) : thinLoop(loop, tolerance);
             if (thin.length >= 3) {
                 loops.push(thin);
             }

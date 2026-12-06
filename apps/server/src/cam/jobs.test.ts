@@ -1,3 +1,4 @@
+import type { MachiningSettings } from '@jarvis/core/settings';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -44,10 +45,38 @@ function setup() {
     } as unknown as CadKernel;
     const machines = new MachineStore(join(dir, `${Math.random()}-machines.json`));
     machines.save({ id: 'm1', name: 'Small', maker: '', kind: 'milling', travel: [30, 0, 0], maxRpm: 0, maxFeed: 0, post: 'grbl' });
-    return new CamJobs(store, meshes, tools, kernel, machines);
+    return new CamJobs(store, meshes, tools, kernel, machines, () => machining);
 }
 
+/** Options > Machining, as the tests set it. */
+let machining: MachiningSettings = { tolerance3d: 0.001, modelAccuracy: 'standard' };
+
 describe('CAM jobs', () => {
+    it('starts a new 3D operation with the tolerance from the options, and leaves it alone afterwards', () => {
+        const jobs = setup();
+        machining = { tolerance3d: 0.0005, modelAccuracy: 'standard' };
+        const { job, operation } = jobs.saveOperation(undefined, { toolId: 't1', type: 'parallel3d' });
+        expect((operation as unknown as { parallel: { tolerance: number } }).parallel.tolerance).toBe(0.0005);
+        machining = { tolerance3d: 0.001, modelAccuracy: 'standard' };
+        const again = jobs.saveOperation(job.id, { id: operation.id, name: 'Finish' }).operation;
+        expect((again as unknown as { parallel: { tolerance: number } }).parallel.tolerance).toBe(0.0005);
+        // Roughing and 2D operations keep their own starting tolerance.
+        const rough = jobs.saveOperation(job.id, { toolId: 't1', type: 'pocket3d' }).operation;
+        expect((rough as unknown as { pocket3d: { tolerance: number } }).pocket3d.tolerance).toBe(0.02);
+        const face = jobs.saveOperation(job.id, { toolId: 't1' }).operation;
+        expect((face as unknown as { face: { tolerance: number } }).face.tolerance).toBe(0.01);
+    });
+
+    it('adds a project operation with the options tolerance, saved with its settings, and asks for edges', async () => {
+        const jobs = setup();
+        const { job, operation } = jobs.saveOperation(undefined, { type: 'project3d', toolId: 't1' });
+        expect(operation).toMatchObject({ type: 'project3d', name: 'Project1', geometry: { faces: [] }, project: { tolerance: 0.001, axialOffset: 0, bothWays: true } });
+        expect((await jobs.preview(job)).operations[0].error).toBe('Pick the edges to project');
+        const cut = jobs.saveOperation(job.id, { id: operation.id, project: { axialOffset: -0.2, axialPasses: true, stepdowns: 2 } });
+        expect(cut.operation).toMatchObject({ project: { axialOffset: -0.2, axialPasses: true, stepdowns: 2, tolerance: 0.001 } });
+        expect(() => jobs.saveOperation(job.id, { id: operation.id, project: { stepdowns: 0 } })).toThrow();
+    });
+
     it('makes a job with the first operation and posts it', async () => {
         const jobs = setup();
         const { job, operation } = jobs.saveOperation(undefined, { toolId: 't1' });

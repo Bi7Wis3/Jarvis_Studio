@@ -157,12 +157,31 @@ job, the machine's own rapid rate (1500 mm/min is assumed).
 **3D milling (first version, 2026-12-05).** Pocket Clearing (roughing), Parallel, Contour, Horizontal, Radial and
 Spiral work on the whole part with nothing picked. The server reads the part's mesh onto a grid of heights seen
 from the tool (at most 400 x 400 cells over the stock) and works out, per cell, how low the tool's tip may go
-(drop-cutter, exact for the tool's end shape on that grid). Walls come out up to about one cell proud, never
-gouged; the roughing adds one more cell.
-- Walls: the part is read at cell centres only, so every wall (a cell beside one more than two cells higher, or
-  beside the part's edge) is taken to reach the next cell centre. Without that the finishing strategies cut up to a
-  cell into walls (measured 0.27 mm on the owner's part, 2026-12-05). A step lower than two cells is not covered and
-  may be cut into sideways by up to one cell.
+(drop-cutter). Since 2026-12-06 that grid only says where to look: the tool is placed against the part's triangles
+themselves (`dropExact.ts`, closed form for flat, ball, bull-nose and pointed ends).
+- Accuracy: the grid's values are worked out on the triangles at the cell centres; level outlines (Contour, Ramp,
+  Horizontal, Pocket Clearing, Pencil) have every crossing found by halving to 0.000001 mm and are then made true
+  between their points too, so round and sharp corners are as the model has them, to the operation's tolerance; the
+  points of passes that follow the surface (Parallel, Radial, Spiral, Scallop, Morphed Spiral) are read off the
+  triangles, with points added wherever the surface strays from a straight piece by more than a quarter of the
+  tolerance. Measured on the owner's part at tolerance 0.001 mm: Contour beside a round wall of radius 64 keeps the
+  tool centre at 66.9988 to 67.0002 mm (true 67), where the grid alone gave 66.73 and later 67.14.
+- What limits it: (1) the triangles: CAM has the part meshed for itself to 0.001 mm (Options > Machining; 0.0001 mm
+  can be chosen and takes minutes per part), so no toolpath is truer than that; (2) the operation's tolerance, which
+  is how far thinning and straight moves may stray; a new finishing operation starts with the tolerance from Options
+  > Machining (0.001 mm), roughing with its own coarser one (at 0.001 mm Pocket Clearing makes four times the moves, 597,000 on the
+  owner's part, and Adaptive Clearing takes more than four minutes to plan);
+  (3) Ramp moves between two level outlines and accepts a point up to 1.5 tolerances from where the tool is free;
+  (4) Pocket Clearing and Adaptive Clearing take their areas from the triangles too, so they stop at the stock to
+  leave and not a cell short of it; (5) polygon work is done on a grid of
+  0.0000001 mm (0.00001 mm in the two adaptive strategies, where the finer grid doubled the planning time); (6) the
+  simulation still shows the stock on its own grid of heights, so its picture is not this accurate.
+- Links: a stay-down move between passes follows the surface with the same refinement as a pass; one that would feed
+  down steeper than 45 degrees retracts and comes down again instead. Pocket Clearing never plunges straight into
+  stock: where its helix does not fit, or the helix's end cannot reach the first pass, it runs down along the pass
+  itself at the ramp angle (a pass needing more than 500 laps for that, or less than a tenth of the tool's diameter across, is left out and the job's warnings say how many).
+- Tolerances may be set down to 0.000001 mm in every operation, and NC output is written with six decimals.
+- Without triangles (tests on made-up grids) the old rule holds: every wall is taken to reach the next cell centre.
 - Pocket Clearing: tolerance, maximum stepover, maximum stepdown, direction, flat area detection, stock to leave
   (on from the start), ramping angle, ramp clearance height, helical ramp diameter. Level by level from the stock
   top; areas open to the outside are entered from beside the stock, closed ones by a helix.
@@ -186,10 +205,16 @@ gouged; the roughing adds one more cell.
   down along the wall; each chain is entered by a plunge. Shallow areas and floors are not finished.
 - Pencil: tolerance, bitangency angle, shortest pass kept. One pass along inside corners; no number of stepovers,
   overthickness or direction, and it does not run down upright corners between two walls.
+- Project (2026-12-06): picked edges of the part are followed as the tool sees them from above, the tip riding on the
+  part below (placed against the triangles like every other strategy). Tolerance, axial offset (below 0 cuts into
+  the part by that much), axial offset passes with maximum roughing stepdown, number of stepdowns and order by depth,
+  both ways (open lines back and forth; our tick in place of the Direction list), stock to leave. Stretches that do
+  not lie over the part are left out, and an edge along the tool cannot be projected. Not built: picking sketches
+  (the reference picks a sketch; only edges of the part can be picked here), Reverse, chaining tolerance, up/down
+  milling, fragment length and extension, fillets, leads (each pass is entered by a plunge).
 - Ours: "Also machine beside the part" (off: passes stop at the part's edge), "Centre on the part".
 - Not built in any of them: machining boundary, rest machining, slope limits, shallow areas, cusp height, smoothing,
-  feed optimisation, leads, holder checks. Adaptive Clearing, Scallop, Pencil, Morphed Spiral, Ramp, Project, Morph
-  and Flow are not built.
+  feed optimisation, leads, holder checks. Morph and Flow are not built.
 - Toolpaths are kept by the server until an operation's settings, picks, the stock or the part change, since the
   roughing of a large part takes about a minute to work out.
 
