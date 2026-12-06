@@ -82,6 +82,18 @@ describe('CAM jobs', () => {
         expect(() => jobs.saveOperation(job.id, { id: operation.id, project: { upDownMilling: 'sideways' } })).toThrow();
     });
 
+    it('adds a flow operation with the options tolerance, saved with its settings, and asks for faces', async () => {
+        const jobs = setup();
+        const { job, operation } = jobs.saveOperation(undefined, { type: 'flow3d', toolId: 't1' });
+        expect(operation).toMatchObject({ type: 'flow3d', name: 'Flow1', geometry: { faces: [] }, flow: { tolerance: 0.001, isoDirection: 'u', numberOfStepovers: 5, bothWays: true, upDownMilling: 'any', fragmentExtension: 0 } });
+        expect((await jobs.preview(job)).operations[0].error).toBe('Pick the faces to follow');
+        const changed = jobs.saveOperation(job.id, { id: operation.id, flow: { isoDirection: 'v', numberOfStepovers: 12, leadInRadius: 1 } });
+        expect(changed.operation).toMatchObject({ flow: { isoDirection: 'v', numberOfStepovers: 12, leadInRadius: 1, tolerance: 0.001 } });
+        expect(() => jobs.saveOperation(job.id, { id: operation.id, flow: { isoDirection: 'w' } })).toThrow();
+        expect(() => jobs.saveOperation(job.id, { id: operation.id, flow: { numberOfStepovers: 0 } })).toThrow();
+        expect(() => jobs.saveOperation(job.id, { id: operation.id, flow: { numberOfStepovers: 2.5 } })).toThrow();
+    });
+
     it('traces a whole sketch chosen without edges, read off the saved sketch without the kernel', async () => {
         const jobs = setup();
         const sketch = {

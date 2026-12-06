@@ -23,6 +23,7 @@ export const OPERATION_KINDS: Record<OperationType, { key: string; label: string
     ramp3d: { key: 'ramp', label: 'Ramp', sized: ['maxStepdown', 'filletRadius'] },
     project3d: { key: 'project', label: 'Project', sized: ['maxStepdown', 'filletRadius'] },
     morph3d: { key: 'morph', label: 'Morph', sized: ['stepover', 'maxStepdown', 'filletRadius'] },
+    flow3d: { key: 'flow', label: 'Flow', sized: [] },
     morphedSpiral3d: { key: 'morphedSpiral', label: 'Morphed Spiral', sized: ['stepover'] },
     adaptive3d: { key: 'adaptive3d', label: 'Adaptive Clearing', sized: ['optimalLoad', 'minCuttingRadius', 'maxStepdown', 'radialStock', 'axialStock', 'helixDiameter', 'noEngagementFeed'] },
     bore: { key: 'bore', label: 'Bore', sized: ['pitch', 'stepover'] },
@@ -47,11 +48,14 @@ export const onSurface = (op: CamOperation): boolean => SURFACE_TYPES.includes(o
 /** The 3D strategies that follow picked edges on the part's surface. */
 export const onLines = (op: CamOperation): boolean => op.type === 'project3d' || op.type === 'morph3d';
 
+/** The 3D strategies that follow picked faces of the part along their own directions. */
+export const onFaces = (op: CamOperation): boolean => op.type === 'flow3d';
+
 /** The strategies that can round the part's inside corners to a fillet radius (ball end mills). */
 export const FILLET_TYPES: readonly CamOperation['type'][] = ['project3d', 'morph3d', 'parallel3d', 'radial3d', 'scallop3d', 'contour3d', 'ramp3d'];
 
 /** The strategies whose passes take the shared pass options: up or down milling, fragments and lead arcs. */
-export const SHAPED_TYPES: readonly CamOperation['type'][] = ['project3d', 'morph3d', 'parallel3d', 'radial3d', 'scallop3d', 'pencil3d'];
+export const SHAPED_TYPES: readonly CamOperation['type'][] = ['project3d', 'morph3d', 'flow3d', 'parallel3d', 'radial3d', 'scallop3d', 'pencil3d'];
 export const hasPassOptions = (op: CamOperation): boolean => SHAPED_TYPES.includes(op.type);
 
 /** An operation's own settings (its face, drill, contour or pocket part). */
@@ -59,7 +63,7 @@ export const hasPassOptions = (op: CamOperation): boolean => SHAPED_TYPES.includ
 export const ROUGHING_TYPES: readonly CamOperation['type'][] = ['pocket3d', 'adaptive3d'];
 
 /** Whether a new operation of this kind starts with the 3D tolerance from the options (Options > Machining). */
-export const takesFinishTolerance = (op: CamOperation): boolean => (onSurface(op) || onLines(op)) && !ROUGHING_TYPES.includes(op.type);
+export const takesFinishTolerance = (op: CamOperation): boolean => (onSurface(op) || onLines(op) || onFaces(op)) && !ROUGHING_TYPES.includes(op.type);
 
 export const ownSettings = (op: CamOperation): Record<string, unknown> => (op as unknown as Loose)[OPERATION_KINDS[op.type].key];
 

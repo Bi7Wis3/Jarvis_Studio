@@ -14,7 +14,7 @@ const later = (label: string): MenuEntry => ({ label, onSelect: () => { }, disab
 const BUILT: Record<string, OperationType> = {
     'cam-2d Face': 'face', 'cam-drilling Drill': 'drill', 'cam-2d 2D Contour': 'contour2d', 'cam-2d 2D Pocket': 'pocket2d',
     'cam-3d Pocket Clearing': 'pocket3d', 'cam-3d Parallel': 'parallel3d', 'cam-3d Contour': 'contour3d', 'cam-3d Horizontal': 'horizontal3d',
-    'cam-3d Radial': 'radial3d', 'cam-3d Spiral': 'spiral3d', 'cam-3d Scallop': 'scallop3d', 'cam-3d Pencil': 'pencil3d', 'cam-3d Ramp': 'ramp3d', 'cam-3d Project': 'project3d', 'cam-3d Morph': 'morph3d', 'cam-3d Morphed Spiral': 'morphedSpiral3d', 'cam-3d Adaptive Clearing': 'adaptive3d',
+    'cam-3d Radial': 'radial3d', 'cam-3d Spiral': 'spiral3d', 'cam-3d Scallop': 'scallop3d', 'cam-3d Pencil': 'pencil3d', 'cam-3d Ramp': 'ramp3d', 'cam-3d Project': 'project3d', 'cam-3d Morph': 'morph3d', 'cam-3d Flow': 'flow3d', 'cam-3d Morphed Spiral': 'morphedSpiral3d', 'cam-3d Adaptive Clearing': 'adaptive3d',
     'cam-2d 2D Adaptive Clearing': 'adaptive2d', 'cam-2d 2D Chamfer': 'chamfer2d', 'cam-2d Slot': 'slot', 'cam-2d Thread': 'thread', 'cam-2d Trace': 'trace', 'cam-2d Bore': 'bore', 'cam-2d Circular': 'circular',
     'cam-turning Turning Profile': 'turnProfile', 'cam-turning Turning Profile Groove': 'turnProfileGroove', 'cam-turning Turning Face': 'turnFace',
     'cam-turning Turning Single Groove': 'turnGroove', 'cam-turning Turning Chamfer': 'turnChamfer', 'cam-turning Turning Part': 'turnPart',

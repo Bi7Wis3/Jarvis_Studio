@@ -4,9 +4,9 @@
 
 import { getOC, localGC, type Edge, type Face, type Shape3D } from 'replicad';
 import type { Vec3 } from '@jarvis/core';
-import type { Frame, HoleGeometry, OperationGeometry, OperationPicks, P2, PlanarRegion } from '@jarvis/core/cam';
+import type { FlowFace, Frame, HoleGeometry, OperationGeometry, OperationPicks, P2, PlanarRegion } from '@jarvis/core/cam';
 import { resolveEdges, resolveFaces } from './refs.js';
-import { arcSteps, joinPieces, sampleCurve } from '../cam/chains.js';
+import { arcSteps, joinPieces, offSegment, sampleCurve } from '../cam/chains.js';
 
 export interface CamGeometryOptions {
     /** Also every other hole along the tool of the same diameter as a picked one. */
@@ -25,6 +25,8 @@ export interface CamGeometryOptions {
     drill?: boolean;
     /** True for tracing: picked edges come back as runs of points (chains), nothing else is read. */
     chains?: boolean;
+    /** True for flow: picked faces come back as grids over their parameters with their edges (flowFaces), nothing else is read. */
+    flow?: boolean;
 }
 
 type Pnt = { X(): number; Y(): number; Z(): number };
@@ -304,6 +306,85 @@ function flatAcross(face: Face, f: Frame): { z: number; up: boolean } | null {
     return parallel(normal, f.z) ? { z: machine(f, point)[2], up: dot(normal, f.z) > 0 } : null;
 }
 
+// ---- Faces for flow ------------------------------------------------------------------------------------------
+
+/** Most pieces of a flow grid along one direction. */
+const FLOW_PIECES = 400;
+
+/**
+ * A face for flow passes: its surface on an even grid over its whole parameter range, in machining coordinates, with
+ * enough pieces along each direction that the straight piece between neighbours stays within the tolerance (checked
+ * on 17 lines across, halved until within, at most FLOW_PIECES), and its edges in the same parameters.
+ */
+function flowFace(face: Face, f: Frame, tolerance: number): FlowFace {
+    const oc = getOC();
+    const [r, gc] = localGC();
+    try {
+        const surface = r(new oc.BRepAdaptor_Surface(face.wrapped, true));
+        const { uMin, uMax, vMin, vMax } = face.UVBounds;
+        const point = (u: number, v: number): Vec3 => {
+            const p = surface.Value(uMin + u * (uMax - uMin), vMin + v * (vMax - vMin));
+            const out = xyz(p);
+            p.delete();
+            return out;
+        };
+        const across = Array.from({ length: 17 }, (_, k) => k / 16);
+        const pieces = (along: 'u' | 'v'): number => {
+            const at = (t: number, c: number) => along === 'u' ? point(t, c) : point(c, t);
+            const strays = (n: number) => across.some((c) => {
+                let a = at(0, c);
+                for (let i = 0; i < n; i++) {
+                    const b = at((i + 1) / n, c);
+                    if ([0.25, 0.5, 0.75].some((k) => offSegment(at((i + k) / n, c), a, b) > tolerance)) {
+                        return true;
+                    }
+                    a = b;
+                }
+                return false;
+            });
+            let n = 8;
+            while (n < FLOW_PIECES && strays(n)) {
+                n = Math.min(2 * n, FLOW_PIECES);
+            }
+            return n;
+        };
+        const nu = pieces('u');
+        const nv = pieces('v');
+        const model = Array.from({ length: nu + 1 }, (_, i) => Array.from({ length: nv + 1 }, (_v, j) => point(i / nu, j / nv)));
+        // The edges are sampled in the parameters scaled to about millimetres (the face's longest line each way).
+        let su = 0;
+        let sv = 0;
+        for (let j = 0; j <= nv; j++) {
+            su = Math.max(su, model.reduce((sum, row, i) => i ? sum + len(sub(row[j], model[i - 1][j])) : 0, 0));
+        }
+        for (const row of model) {
+            sv = Math.max(sv, row.reduce((sum, q, j) => j ? sum + len(sub(q, row[j - 1])) : 0, 0));
+        }
+        su = Math.max(su, 1e-9);
+        sv = Math.max(sv, 1e-9);
+        const boundary: P2[][] = [];
+        // Every edge as the face holds it: a seam twice (once for each side of the range), a pole's degenerate edge too.
+        const ex = new oc.TopExp_Explorer(face.wrapped, oc.TopAbs_ShapeEnum.TopAbs_EDGE, oc.TopAbs_ShapeEnum.TopAbs_SHAPE);
+        try {
+            for (; ex.More(); ex.Next()) {
+                const curve = r(new oc.BRepAdaptor_Curve2d(r(oc.TopoDS.Edge(ex.Current())), face.wrapped));
+                const at = (t: number): Vec3 => {
+                    const q = curve.Value(t);
+                    const out: Vec3 = [(q.X() - uMin) / (uMax - uMin || 1) * su, (q.Y() - vMin) / (vMax - vMin || 1) * sv, 0];
+                    q.delete();
+                    return out;
+                };
+                boundary.push(sampleCurve(at, curve.FirstParameter(), curve.LastParameter(), tolerance).map((q): P2 => [q[0] / su, q[1] / sv]));
+            }
+        } finally {
+            ex.delete();
+        }
+        return { points: model.map((row) => row.map((q) => machine(f, q))), boundary };
+    } finally {
+        gc();
+    }
+}
+
 // ---- The picks ----------------------------------------------------------------------------------------------
 
 /**
@@ -337,6 +418,30 @@ export function camGeometry(shape: Shape3D, frame: Frame, picks: OperationPicks,
         });
         // Edges that meet end to end become one run.
         out.chains = joinPieces(pieces);
+        return out;
+    }
+    if (options.flow) {
+        if (picks.edges?.length) {
+            out.problems.push('Flow follows faces: take the edges out of the selection');
+        }
+        out.flowFaces = [];
+        picks.faces.forEach((pick, i) => {
+            let face: Face | undefined;
+            try {
+                face = resolveFaces(shape, [{ at: pick.at, ...(pick.normal ? { normal: pick.normal } : {}) }])[0];
+            } catch {
+                face = undefined;
+            }
+            if (!face) {
+                out.problems.push(`Face ${i + 1} was not found on the model (it may have changed)`);
+                return;
+            }
+            try {
+                out.flowFaces!.push(flowFace(face, frame, tolerance));
+            } catch (e) {
+                out.problems.push(`Face ${i + 1} could not be read (${e instanceof Error ? e.message : String(e)})`);
+            }
+        });
         return out;
     }
     const all = shape.faces;

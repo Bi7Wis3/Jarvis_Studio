@@ -36,11 +36,25 @@ export interface Chain {
     closed: boolean;
 }
 
+/** A picked face for passes along its own directions (flow), read off its surface. */
+export interface FlowFace {
+    /**
+     * points[i][j]: the face's surface at u = i / (points.length - 1) and v = j / (points[i].length - 1) of its
+     * parameter range, close enough together that straight pieces between neighbours stay within the tolerance.
+     * The grid covers the whole range, also where the face is trimmed away.
+     */
+    points: [number, number, number][][];
+    /** The face's edges in the same parameters (u, v, each 0..1), each as a polyline; together they close around the face. */
+    boundary: P2[][];
+}
+
 export interface OperationGeometry {
     regions: PlanarRegion[];
     holes: HoleGeometry[];
     /** Picked edges as runs of points, for operations that follow a line (trace). */
     chains?: Chain[];
+    /** Picked faces for flow passes. */
+    flowFaces?: FlowFace[];
     /** Picks that could not be used, each with the reason. */
     problems: string[];
 }

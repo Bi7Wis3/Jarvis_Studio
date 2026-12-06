@@ -221,7 +221,18 @@ themselves (`dropExact.ts`, closed form for flat, ball, bull-nose and pointed en
   stepovers, pass extension, axial offset passes (always depth by depth), both ways, stock to leave. Whole sketches
   of the part can be ticked as lines too, as for Trace. Not built: number of offset stepovers and contour offset
   (what they do is not known from the screens).
-- Pass options (2026-12-06; Project, Morph, Parallel, Radial, Scallop, Pencil; `passes3d.ts`). Up/down milling: Don't
+- Flow (2026-12-06; `flow3d.ts`, the kernel side in `camGeometry.ts`): picked faces only (picked edges are refused).
+  The passes are lines of constant V (Along U) or constant U (Along V) of each face's own parameters, the number of
+  stepovers + 1 of them spread evenly in the parameter from one edge of the face's range to the other; the tool rides
+  on the whole part below them as in Morph (3-axis only). The kernel evaluates the face's surface on an even grid over
+  its parameter range, halving until straight pieces stay within the tolerance (at most 400 pieces each way), and
+  samples the face's edges in the same parameters; a pass is cut only where it lies inside those edges, so a hole in
+  the face or a trimmed patch is left out. A face standing along the tool (a line from above) is refused. Tolerance,
+  isometric direction, number of stepovers, both ways (our tick in place of the Direction list), tangential fragment
+  extension distance (the shared fragment extension), stock to leave, the pass options below and the vertical lead
+  radii. No fillets (the reference has none). Not built: Flow mode, Cutting mode, Pass direction, Flip, tangent
+  propagation, Propagate along Z, chaining tolerance, Use multi-axis and its tilts, smoothing, feed optimisation.
+- Pass options (2026-12-06; Project, Morph, Flow, Parallel, Radial, Scallop, Pencil; `passes3d.ts`). Up/down milling: Don't
   care, Up milling or Down milling; a pass is split where its slope turns and each piece is cut the chosen way; slopes
   within the up/down shallow angle are cut as they come (our reading of the option names; the help digest has no
   text for them). Minimum fragment length: pieces of a pass shorter than this are left out. Fragment extension
@@ -243,7 +254,7 @@ themselves (`dropExact.ts`, closed form for flat, ball, bull-nose and pointed en
   search, and under 1 in 100 ends up higher).
 - Ours: "Also machine beside the part" (off: passes stop at the part's edge), "Centre on the part".
 - Not built in any of them: machining boundary, rest machining, slope limits, shallow areas, cusp height, smoothing,
-  feed optimisation, leads, holder checks. Flow is not built.
+  feed optimisation, leads, holder checks. Multi-axis Flow is not built (3D Flow is 3-axis only).
 - Toolpaths are kept by the server until an operation's settings, picks, the stock or the part change, since the
   roughing of a large part takes about a minute to work out.
 
