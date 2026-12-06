@@ -13,16 +13,16 @@ export const OPERATION_KINDS: Record<OperationType, { key: string; label: string
     thread: { key: 'thread', label: 'Thread', sized: ['leadRadius'] },
     trace: { key: 'trace', label: 'Trace', sized: [] },
     pocket3d: { key: 'pocket3d', label: 'Pocket Clearing', sized: ['stepover', 'maxStepdown', 'radialStock', 'axialStock', 'helixDiameter'] },
-    parallel3d: { key: 'parallel', label: 'Parallel', sized: ['stepover', 'maxStepdown'] },
-    contour3d: { key: 'contour3d', label: 'Contour', sized: ['maxStepdown'] },
+    parallel3d: { key: 'parallel', label: 'Parallel', sized: ['stepover', 'maxStepdown', 'filletRadius'] },
+    contour3d: { key: 'contour3d', label: 'Contour', sized: ['maxStepdown', 'filletRadius'] },
     horizontal3d: { key: 'horizontal', label: 'Horizontal', sized: ['stepover'] },
-    radial3d: { key: 'radial', label: 'Radial', sized: ['maxStepdown'] },
+    radial3d: { key: 'radial', label: 'Radial', sized: ['maxStepdown', 'filletRadius'] },
     spiral3d: { key: 'spiral', label: 'Spiral', sized: ['stepover', 'maxStepdown'] },
-    scallop3d: { key: 'scallop', label: 'Scallop', sized: ['stepover'] },
+    scallop3d: { key: 'scallop', label: 'Scallop', sized: ['stepover', 'filletRadius'] },
     pencil3d: { key: 'pencil', label: 'Pencil', sized: [] },
-    ramp3d: { key: 'ramp', label: 'Ramp', sized: ['maxStepdown'] },
-    project3d: { key: 'project', label: 'Project', sized: ['maxStepdown'] },
-    morph3d: { key: 'morph', label: 'Morph', sized: ['stepover', 'maxStepdown'] },
+    ramp3d: { key: 'ramp', label: 'Ramp', sized: ['maxStepdown', 'filletRadius'] },
+    project3d: { key: 'project', label: 'Project', sized: ['maxStepdown', 'filletRadius'] },
+    morph3d: { key: 'morph', label: 'Morph', sized: ['stepover', 'maxStepdown', 'filletRadius'] },
     morphedSpiral3d: { key: 'morphedSpiral', label: 'Morphed Spiral', sized: ['stepover'] },
     adaptive3d: { key: 'adaptive3d', label: 'Adaptive Clearing', sized: ['optimalLoad', 'minCuttingRadius', 'maxStepdown', 'radialStock', 'axialStock', 'helixDiameter', 'noEngagementFeed'] },
     bore: { key: 'bore', label: 'Bore', sized: ['pitch', 'stepover'] },
@@ -46,6 +46,13 @@ export const onSurface = (op: CamOperation): boolean => SURFACE_TYPES.includes(o
 
 /** The 3D strategies that follow picked edges on the part's surface. */
 export const onLines = (op: CamOperation): boolean => op.type === 'project3d' || op.type === 'morph3d';
+
+/** The strategies that can round the part's inside corners to a fillet radius (ball end mills). */
+export const FILLET_TYPES: readonly CamOperation['type'][] = ['project3d', 'morph3d', 'parallel3d', 'radial3d', 'scallop3d', 'contour3d', 'ramp3d'];
+
+/** The strategies whose passes take the shared pass options: up or down milling, fragments and lead arcs. */
+export const SHAPED_TYPES: readonly CamOperation['type'][] = ['project3d', 'morph3d', 'parallel3d', 'radial3d', 'scallop3d', 'pencil3d'];
+export const hasPassOptions = (op: CamOperation): boolean => SHAPED_TYPES.includes(op.type);
 
 /** An operation's own settings (its face, drill, contour or pocket part). */
 /** The 3D strategies that rough, leaving stock for the others: their tolerance is their own, not the options'. */

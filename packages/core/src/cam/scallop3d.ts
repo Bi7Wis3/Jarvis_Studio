@@ -4,15 +4,17 @@
 
 import type { P2 } from './geometry';
 import { resolveHeights, type JobGeometry, type OperationBase } from './job';
-import { checkFeeds, fieldFor, millingTool, new3dBase, round4, runsAlong, runStep, stockLeft, writeRuns, type Run, type RunContext } from './link3d';
+import { checkFeeds, fieldFor, millingTool, new3dBase, round4, runsAlong, runStep, stockLeft, writeRuns, type Run, type RunContext, shapeRuns } from './link3d';
+import { newPassShaping, type PassShaping } from './passes3d';
 import { pathWriter } from './moves';
 import { loopLength, regionLoops, startNearest } from './offset';
 import type { Grid } from './simulate';
 import { densify, levelRegions, type Surface3d } from './surface3d';
+import { filletRadius, newFillets, type FilletParams } from './fillet3d';
 import type { Toolpath } from './toolpath';
 import type { CamTool } from './tools';
 
-export interface ScallopParams {
+export interface ScallopParams extends PassShaping, FilletParams {
     /** How far the straight pieces may stray from the surface. */
     tolerance: number;
     /** Distance between passes, along the surface. */
@@ -45,6 +47,8 @@ export function newScallopOperation(id: string, name: string, tool: CamTool): Sc
             linkFromInsideToOutside: false,
             limitStepovers: false,
             numberOfStepovers: 1,
+            ...newPassShaping(),
+            ...newFillets(diameter),
             stockToLeave: false,
             radialStock: 0,
             axialStock: 0,
@@ -213,7 +217,7 @@ export function scallopToolpath(op: ScallopOperation, g: JobGeometry, surface: S
     checkFeeds(f);
     const { radial, axial } = stockLeft(p.stockToLeave, p.radialStock, p.axialStock);
     const h = resolveHeights(op.heights, g);
-    const { field, grid, floor } = fieldFor(surface, profile, radial, axial);
+    const { field, grid, floor } = fieldFor(surface, profile, radial, axial, filletRadius(p));
     const tolerance = Math.max(p.tolerance, 0.000001);
     const ctx: RunContext = { field, grid, floor, heights: h, feeds: f, linking: op.linking, step: runStep(grid), tolerance, machineOutside: true };
 
@@ -316,6 +320,7 @@ export function scallopToolpath(op: ScallopOperation, g: JobGeometry, surface: S
         }
     });
     const w = pathWriter(op.linking);
-    writeRuns(w, ctx, runs);
+    const shaped = shapeRuns(ctx, runs, p);
+    writeRuns(w, shaped.ctx, shaped.runs);
     return w.done();
 }

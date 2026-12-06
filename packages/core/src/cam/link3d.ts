@@ -2,11 +2,13 @@
 // field, and the moves that link them.
 
 import type { P2 } from './geometry';
+import { checkPassShaping, leadArc, leadOutArc, newPassShaping, shapePasses, type PassShaping } from './passes3d';
 import { newFaceOperation, unitScale, type Feeds, type HeightName, type Heights, type Linking, type OperationBase, type Vec3 } from './job';
 import { arcPieces, type PathWriter } from './moves';
 import { insideRegion, loopMiddle, offsetRegions, regionLoops, segmentInside, toLoops, type Region2 } from './offset';
 import { cellSize, toolProfile, type Grid, type ToolProfile } from './simulate';
 import { exactDrop } from './dropExact';
+import { filletedDrop } from './fillet3d';
 import { densify, dropField, hasModel, padSurface, pointDrop, safeDropAt, steepJump, thinPoints, toolEnd, type StepRefine, type Surface3d } from './surface3d';
 import { isTurning, num, type CamTool } from './tools';
 
@@ -67,7 +69,7 @@ const ROUND = new WeakMap<object, number>();
 
 export const endRound = (profile: ToolProfile): number => profile.kind === 'bull' && profile.corner > 0 ? profile.corner : profile.radius;
 
-export function fieldFor(surface: Surface3d, profile: ToolProfile, radial: number, axial: number): { field: Float32Array; grid: Grid; floor: number; surface: Surface3d; steps: StepRefine } {
+export function fieldFor(surface: Surface3d, profile: ToolProfile, radial: number, axial: number, fillet = 0): { field: Float32Array; grid: Grid; floor: number; surface: Surface3d; steps: StepRefine } {
     if (!hasModel(surface)) {
         throw new Error('There is no model to machine');
     }
@@ -77,13 +79,29 @@ export function fieldFor(surface: Surface3d, profile: ToolProfile, radial: numbe
     if (triangles) {
         // Against the triangles themselves: the grid's own values are exact at the cell centres, and the level
         // outlines are placed between them by halving, down to a millionth of a millimetre.
-        const exact = exactDrop(triangles, profile, { radial, axial, floor: padded.floor });
+        const plain = exactDrop(triangles, profile, { radial, axial, floor: padded.floor });
+        const rounded = fillet > 0 ? filletedDrop(triangles, profile, { radial, axial, floor: padded.floor }, fillet) : null;
+        const exact = rounded ? rounded.at : plain;
         const g = padded.grid;
         const field = new Float32Array(g.nx * g.ny);
         for (let j = 0; j < g.ny; j++) {
             const y = g.y0 + (j + 0.5) * g.cellY;
             for (let i = 0; i < g.nx; i++) {
-                field[j * g.nx + i] = exact(g.x0 + (i + 0.5) * g.cellX, y);
+                field[j * g.nx + i] = plain(g.x0 + (i + 0.5) * g.cellX, y);
+            }
+        }
+        if (rounded) {
+            // Inside corners rounded to the fillet radius: the slope at each cell is read off its neighbours first,
+            // which settles most cells with one more look at the part.
+            const flat = Float32Array.from(field);
+            for (let j = 0; j < g.ny; j++) {
+                const y = g.y0 + (j + 0.5) * g.cellY;
+                for (let i = 0; i < g.nx; i++) {
+                    const k = j * g.nx + i;
+                    const sx = (flat[j * g.nx + Math.min(g.nx - 1, i + 1)] - flat[j * g.nx + Math.max(0, i - 1)]) / (2 * g.cellX);
+                    const sy = (flat[Math.min(g.ny - 1, j + 1) * g.nx + i] - flat[Math.max(0, j - 1) * g.nx + i]) / (2 * g.cellY);
+                    field[k] = rounded.from(g.x0 + (i + 0.5) * g.cellX, y, flat[k], sx, sy);
+                }
             }
         }
         EXACT.set(field, exact);
@@ -124,6 +142,8 @@ export interface RunContext {
     tolerance: number;
     /** Also cut where the tool is clear of the part (at the bottom height). */
     machineOutside: boolean;
+    /** Radii of the upright arcs onto and off a pass that is not reached by a link (0 or none: straight down and up). */
+    leads?: { in: number; out: number };
 }
 
 export interface Run {
@@ -302,11 +322,31 @@ function linkWay(ctx: RunContext, a: Vec3, b: Vec3, level: number): { pts: Vec3[
 }
 
 /**
+ * The runs with a strategy's pass options applied (short pieces left out, ends carried on, up or down milling), and
+ * the context with its lead arcs. Settings saved before these options existed count as new ones.
+ */
+export function shapeRuns(ctx: RunContext, runs: Run[], settings: Partial<PassShaping>): { ctx: RunContext; runs: Run[] } {
+    const p = { ...newPassShaping(), ...settings };
+    checkPassShaping(p);
+    return {
+        ctx: { ...ctx, leads: { in: p.leadInRadius, out: p.leadOutRadius } },
+        runs: runs.flatMap((run) => shapePasses([run.pts], p, ctx.step, (x, y) => Math.max(tipAt(ctx, x, y), run.level, ctx.heights.bottom))
+            .map((pts) => ({ pts, level: run.level }))),
+    };
+}
+
+/**
  * Cuts the runs in order. Between runs of the same level the tool stays down, following the surface, when the way is
  * no longer than the stay-down distance (and keep-down is on); otherwise it retracts and plunges at the next run.
  */
 export function writeRuns(w: PathWriter, ctx: RunContext, runs: Run[]): void {
     const { heights: h, feeds: f, linking: link } = ctx;
+    const tip = (x: number, y: number) => tipAt(ctx, x, y);
+    const off = (run: Run) => {
+        if (ctx.leads && ctx.leads.out > 0) {
+            leadOutArc(run.pts, ctx.leads.out, ctx.tolerance, h.retract, tip).forEach((p) => w.feed('lead', p, f.leadOut));
+        }
+    };
     let prev: Run | null = null;
     for (const run of runs) {
         const start = run.pts[0];
@@ -318,10 +358,18 @@ export function writeRuns(w: PathWriter, ctx: RunContext, runs: Run[]): void {
             linked = true;
         }
         if (!linked) {
-            enterAt(w, h, f, start);
+            if (prev) {
+                off(prev);
+            }
+            const arc = ctx.leads && ctx.leads.in > 0 ? leadArc(run.pts, ctx.leads.in, ctx.tolerance, h.retract, tip) : [];
+            enterAt(w, h, f, arc[0] ?? start);
+            [...arc.slice(1), ...(arc.length ? [start] : [])].forEach((p) => w.feed('lead', p, f.leadIn));
         }
         run.pts.slice(1).forEach((p) => w.feed('cut', p, f.cutting));
         prev = run;
+    }
+    if (prev) {
+        off(prev);
     }
     leave(w, h, f);
 }

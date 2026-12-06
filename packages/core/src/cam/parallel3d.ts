@@ -2,14 +2,16 @@
 
 import type { P2 } from './geometry';
 import { resolveHeights, type JobGeometry, type OperationBase } from './job';
-import { checkFeeds, fieldFor, millingTool, new3dBase, round4, runsAlong, runStep, stockLeft, writeRuns, type Run, type RunContext } from './link3d';
+import { checkFeeds, fieldFor, millingTool, new3dBase, round4, runsAlong, runStep, stockLeft, writeRuns, type Run, type RunContext, shapeRuns } from './link3d';
+import { newPassShaping, type PassShaping } from './passes3d';
 import { pathWriter } from './moves';
 import type { Surface3d } from './surface3d';
 import { densify } from './surface3d';
+import { filletRadius, newFillets, type FilletParams } from './fillet3d';
 import { depthLevels, type Toolpath } from './toolpath';
 import type { CamTool } from './tools';
 
-export interface ParallelParams {
+export interface ParallelParams extends PassShaping, FilletParams {
     /** How far the straight pieces may stray from the surface. */
     tolerance: number;
     /** Distance between passes. */
@@ -45,6 +47,8 @@ export function newParallelOperation(id: string, name: string, tool: CamTool): P
             direction: 'both',
             multipleDepths: false,
             maxStepdown: round4(Math.max(0.1, diameter / 4)),
+            ...newPassShaping(),
+            ...newFillets(diameter),
             stockToLeave: false,
             radialStock: 0,
             axialStock: 0,
@@ -67,7 +71,7 @@ export function parallelToolpath(op: ParallelOperation, g: JobGeometry, surface:
     const { radial, axial } = stockLeft(p.stockToLeave, p.radialStock, p.axialStock);
     const h = resolveHeights(op.heights, g);
     const levels = p.multipleDepths ? depthLevels(h.top, h.bottom, true, p.maxStepdown, 0) : [h.bottom];
-    const { field, grid, floor } = fieldFor(surface, profile, radial, axial);
+    const { field, grid, floor } = fieldFor(surface, profile, radial, axial, filletRadius(p));
     const tolerance = Math.max(p.tolerance, 0.000001);
     const ctx: RunContext = { field, grid, floor, heights: h, feeds: f, linking: op.linking, step: runStep(grid), tolerance, machineOutside: p.machineOutside };
 
@@ -112,6 +116,7 @@ export function parallelToolpath(op: ParallelOperation, g: JobGeometry, surface:
         }
     }
     const w = pathWriter(op.linking);
-    writeRuns(w, ctx, runs);
+    const shaped = shapeRuns(ctx, runs, p);
+    writeRuns(w, shaped.ctx, shaped.runs);
     return w.done();
 }

@@ -9,7 +9,7 @@ import { DEFAULT_PRINT, effectivePart, type Part, type Project } from '@jarvis/c
 import {
     AXES, contourToolpath, defaultStock, defaultWcs, DRILL_CYCLES, drillToolpath, faceToolpath, HEIGHT_MODES, jobGeometry, newContourOperation,
     newAdaptiveOperation, adaptiveToolpath, newParallelOperation, parallelToolpath, newContour3dOperation, contour3dToolpath, newPocket3dOperation, pocket3dToolpath,
-    takesFinishTolerance, newHorizontalOperation, horizontalToolpath, newRadialOperation, radialToolpath, newSpiralOperation, spiralToolpath, newScallopOperation, scallopToolpath, newPencilOperation, pencilToolpath, newRampOperation, rampToolpath, newProjectOperation, projectToolpath, newMorphOperation, morphToolpath, onLines, newMorphedSpiralOperation, morphedSpiralToolpath, newAdaptive3dOperation, adaptive3dToolpath, surfaceFromMesh, type Surface3d, newChamferOperation, chamferToolpath, newSlotOperation, slotToolpath, newThreadOperation, threadToolpath, newTraceOperation, traceToolpath, newBoreOperation, newCircularOperation, boreToolpath, circularToolpath, newDrillOperation, newFaceOperation, newPocketOperation, OPERATION_KINDS, ownSettings, fitToMachine, machineWarnings, pocketToolpath, postGrbl, RAMP_TYPES, RAPID_MODES, TAB_SHAPES, TRANSITIONS, wcsProblem, withTool,
+    takesFinishTolerance, newHorizontalOperation, horizontalToolpath, newRadialOperation, radialToolpath, newSpiralOperation, spiralToolpath, newScallopOperation, scallopToolpath, newPencilOperation, pencilToolpath, newRampOperation, rampToolpath, newProjectOperation, projectToolpath, newMorphOperation, morphToolpath, onLines, UP_DOWN, newMorphedSpiralOperation, morphedSpiralToolpath, newAdaptive3dOperation, adaptive3dToolpath, surfaceFromMesh, type Surface3d, newChamferOperation, chamferToolpath, newSlotOperation, slotToolpath, newThreadOperation, threadToolpath, newTraceOperation, traceToolpath, newBoreOperation, newCircularOperation, boreToolpath, circularToolpath, newDrillOperation, newFaceOperation, newPocketOperation, OPERATION_KINDS, ownSettings, fitToMachine, machineWarnings, pocketToolpath, postGrbl, RAMP_TYPES, RAPID_MODES, TAB_SHAPES, TRANSITIONS, wcsProblem, withTool,
     defaultTurning, isManualOperation, manualLines, newManualOperation, MANUAL_COMMANDS, type CuttingOperation, isTurning, isTurnOperation, isTurnType, newTurnOperation, operationMismatch, postLatheGrbl, profilingToolFor, turnJobMachine, turnJobProfile, turnJobStock,
     turnOperationPath, turnToolpath, TURN_INFEED_MODES, TURN_OPERATION_TYPES,
     type CamJob, type CamOperation, type CamTool, type JobGeometry, type MillOperation, type MillOperationType, type OperationGeometry, type OperationType, type Toolpath,
@@ -87,12 +87,18 @@ const dir3 = z.enum(['climb', 'conventional', 'both']);
 const left = { stockToLeave: z.boolean(), radialStock: n.min(0), axialStock: n.min(0) };
 const centre = { innerRadius: n.min(0), outerRadius: n.min(0), useModelCenter: z.boolean(), centerX: n, centerY: n, linkFromInsideToOutside: z.boolean(),
     multipleDepths: z.boolean(), maxStepdown: n.positive(), machineOutside: z.boolean() };
-const parallel = z.object({ tolerance: n.positive(), stepover: n.positive(), passAngle: n, direction: dir3, multipleDepths: z.boolean(), maxStepdown: n.positive(), ...left, machineOutside: z.boolean() });
-const contour3d = z.object({ tolerance: n.positive(), maxStepdown: n.positive(), direction: dir2, ...left });
+// Operations saved before fillets existed have none.
+const rounded = { fillets: z.boolean().default(false), filletRadius: n.positive().default(1) };
+const shaping = {
+    upDownMilling: z.enum(UP_DOWN).default('any'), upDownShallowAngle: n.min(0).lt(90).default(0), minimumFragmentLength: n.min(0).default(0),
+    fragmentExtension: n.min(0).default(0), leadInRadius: n.min(0).default(0), leadOutRadius: n.min(0).default(0),
+};
+const parallel = z.object({ tolerance: n.positive(), stepover: n.positive(), passAngle: n, direction: dir3, multipleDepths: z.boolean(), maxStepdown: n.positive(), ...shaping, ...rounded, ...left, machineOutside: z.boolean() });
+const contour3d = z.object({ tolerance: n.positive(), maxStepdown: n.positive(), direction: dir2, ...rounded, ...left });
 const pocket3d = z.object({ tolerance: n.positive(), stepover: n.positive(), maxStepdown: n.positive(), direction: dir2, flatAreaDetection: z.boolean(), ...left,
     rampAngle: n.positive().max(90), helixDiameter: n.positive(), rampClearance: n.min(0) });
 const horizontal = z.object({ tolerance: n.positive(), stepover: n.positive(), direction: dir2, ...left });
-const radial = z.object({ tolerance: n.positive(), angularStep: n.positive(), angleFrom: n, angleTo: n, direction: dir3, ...left, ...centre });
+const radial = z.object({ tolerance: n.positive(), angularStep: n.positive(), angleFrom: n, angleTo: n, direction: dir3, ...shaping, ...rounded, ...left, ...centre });
 const spiral = z.object({ tolerance: n.positive(), stepover: n.positive(), clockwise: z.boolean(), ...left, ...centre });
 const common = {
     id: z.string().min(1), name: z.string(), suppressed: z.boolean(), tool: toolSchema, feeds,
@@ -172,18 +178,18 @@ const operationSchema = z.discriminatedUnion('type', [
     z.object({ ...common, type: z.literal('radial3d'), radial }),
     z.object({ ...common, type: z.literal('spiral3d'), spiral }),
     z.object({ ...common, type: z.literal('scallop3d'), scallop: z.object({ tolerance: n.positive(), stepover: n.positive(), direction: dir3, linkFromInsideToOutside: z.boolean(),
-        limitStepovers: z.boolean(), numberOfStepovers: n.int().min(1).max(10000), ...left }) }),
+        limitStepovers: z.boolean(), numberOfStepovers: n.int().min(1).max(10000), ...shaping, ...rounded, ...left }) }),
     z.object({ ...common, type: z.literal('ramp3d'), ramp: contour3d }),
     z.object({ ...common, type: z.literal('project3d'), geometry, project: z.object({ tolerance: n.positive(), axialOffset: n, axialPasses: z.boolean(), maxStepdown: n.positive(),
-        stepdowns: n.int().min(1).max(1000), orderByDepth: z.boolean(), bothWays: z.boolean(), ...left }) }),
+        stepdowns: n.int().min(1).max(1000), orderByDepth: z.boolean(), bothWays: z.boolean(), ...shaping, ...rounded, ...left }) }),
     z.object({ ...common, type: z.literal('morph3d'), geometry, morph: z.object({ tolerance: n.positive(), useStepover: z.boolean(), stepover: n.positive(),
         numberOfStepovers: n.int().min(1).max(20000), passExtension: n.min(0), axialPasses: z.boolean(), maxStepdown: n.positive(), stepdowns: n.int().min(1).max(100),
-        bothWays: z.boolean(), ...left }) }),
+        bothWays: z.boolean(), ...shaping, ...rounded, ...left }) }),
     z.object({ ...common, type: z.literal('morphedSpiral3d'), morphedSpiral: z.object({ tolerance: n.positive(), stepover: n.positive(), direction: dir2, linkFromInsideToOutside: z.boolean(), ...left }) }),
     z.object({ ...common, type: z.literal('adaptive3d'), adaptive3d: z.object({ tolerance: n.positive(), optimalLoad: n.positive(), minCuttingRadius: n.min(0), maxStepdown: n.positive(),
         direction: dir2, flatAreaDetection: z.boolean(), ...left, rampAngle: n.positive().lt(90), helixDiameter: n.positive(), rampClearance: n.min(0), liftHeight: n.min(0),
         noEngagementFeed: n.positive() }) }),
-    z.object({ ...common, type: z.literal('pencil3d'), pencil: z.object({ tolerance: n.positive(), bitangencyAngle: n.positive().lt(90), minimumLength: n.min(0), ...left }) }),
+    z.object({ ...common, type: z.literal('pencil3d'), pencil: z.object({ tolerance: n.positive(), bitangencyAngle: n.positive().lt(90), minimumLength: n.min(0), ...shaping, ...left }) }),
     z.object({ ...common, type: z.literal('circular'), geometry, circular }),
 ]);
 

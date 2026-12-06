@@ -208,17 +208,32 @@ themselves (`dropExact.ts`, closed form for flat, ball, bull-nose and pointed en
 - Project (2026-12-06): picked edges of the part are followed as the tool sees them from above, the tip riding on the
   part below (placed against the triangles like every other strategy). Tolerance, axial offset (below 0 cuts into
   the part by that much), axial offset passes with maximum roughing stepdown, number of stepdowns and order by depth,
-  both ways (open lines back and forth; our tick in place of the Direction list), stock to leave. Stretches that do
-  not lie over the part are left out, and an edge along the tool cannot be projected. Not built: picking sketches
-  (the reference picks a sketch; only edges of the part can be picked here), Reverse, chaining tolerance, up/down
-  milling, fragment length and extension, fillets, leads (each pass is entered by a plunge).
+  both ways (open lines back and forth; our tick in place of the Direction list), stock to leave, and the pass
+  options and fillets below. Stretches that do not lie over the part are left out, and an edge along the tool cannot
+  be projected. Not built: picking sketches (the reference picks a sketch; only edges of the part can be picked
+  here), Reverse, chaining tolerance.
 - Morph (2026-12-06): the picked edges must make two lines, both open or both closed; passes are spread between them,
   each point of a pass lying between the points the same share of the way along the two lines (the reference's
   "Simple" morph mode), the tool riding on the part. The second line is turned to run with the first. Tolerance, use
   stepover with maximum stepover (the widest place between the lines sets the number of passes) or a number of
   stepovers, pass extension, axial offset passes (always depth by depth), both ways, stock to leave. Not built:
-  picking sketches, number of offset stepovers and contour offset (what they do is not known from the screens),
-  up/down milling, fragments, fillets, leads.
+  picking sketches, number of offset stepovers and contour offset (what they do is not known from the screens).
+- Pass options (2026-12-06; Project, Morph, Parallel, Radial, Scallop, Pencil; `passes3d.ts`). Up/down milling: Don't
+  care, Up milling or Down milling; a pass is split where its slope turns and each piece is cut the chosen way; slopes
+  within the up/down shallow angle are cut as they come (our reading of the option names; the help digest has no
+  text for them). Minimum fragment length: pieces of a pass shorter than this are left out. Fragment extension
+  distance: open pieces are carried on straight along their own direction at both ends, never below the part.
+  Vertical lead-in and lead-out radius (Linking tab): an upright arc onto and off each pass that is not reached by a
+  stay-down link, at the lead-in and lead-out feedrates; the arc is checked against the part, its radius halved
+  (twice at most) where it would cut in or start above the retract height, and left out where that does not help.
+- Fillets (2026-12-06; Project, Morph, Parallel, Radial, Scallop, Contour, Ramp; `fillet3d.ts`): one fillet radius.
+  The tool is placed as if every inside corner of the part sharper than the radius were rounded to it, so it never
+  turns sharper there and leaves the stock of the corner. Ball end mills only (the form shows the section for a ball
+  end mill; another tool with fillets on is refused). Worked out on the triangles: the tool's centre may be wherever
+  it lies within (fillet radius - tool radius) of a place where a ball of the fillet radius touches nothing; where
+  the corner is not sharper than the fillet the height is the plain one exactly, and it is never lower. A radius no
+  larger than the tool's changes nothing. The foot of the part's outside walls is not rounded (the stock's bottom is
+  not a face). Planning takes noticeably longer with fillets on.
 - Ours: "Also machine beside the part" (off: passes stop at the part's edge), "Centre on the part".
 - Not built in any of them: machining boundary, rest machining, slope limits, shallow areas, cusp height, smoothing,
   feed optimisation, leads, holder checks. Flow is not built.

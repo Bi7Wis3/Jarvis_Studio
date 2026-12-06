@@ -105,6 +105,6 @@ describe('3D morph', { timeout: 300000 }, () => {
             x.morph.useStepover = false;
             x.morph.numberOfStepovers = 0;
         }), g, two, s)).toThrow('number of stepovers');
-        expect(() => morphToolpath(op(ballMill(6)), g, picked(line(40, 40, 50, 40), line(40, 45, 50, 45)), s)).toThrow('do not lie over the part');
+        expect(() => morphToolpath(op(ballMill(6)), g, picked(line(40, 40, 50, 40), line(40, 45, 50, 45)), s)).toThrow('No pass is left');
     });
 });

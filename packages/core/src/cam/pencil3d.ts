@@ -3,14 +3,15 @@
 
 import type { P2 } from './geometry';
 import { resolveHeights, type JobGeometry, type OperationBase, type Vec3 } from './job';
-import { checkFeeds, fieldFor, millingTool, new3dBase, refineAlong, runStep, stockLeft, THIN, writeRuns, type Run, type RunContext } from './link3d';
+import { checkFeeds, fieldFor, millingTool, new3dBase, refineAlong, runStep, stockLeft, THIN, writeRuns, type Run, type RunContext, shapeRuns } from './link3d';
+import { newPassShaping, type PassShaping } from './passes3d';
 import { pathWriter } from './moves';
 import type { Grid } from './simulate';
 import { densify, thinPoints, type Surface3d } from './surface3d';
 import type { Toolpath } from './toolpath';
 import type { CamTool } from './tools';
 
-export interface PencilParams {
+export interface PencilParams extends PassShaping {
     /** How far the straight pieces may stray from the surface. */
     tolerance: number;
     /** The least turn of the surface, in degrees, that counts as a corner. */
@@ -32,7 +33,7 @@ export function newPencilOperation(id: string, name: string, tool: CamTool): Pen
     return {
         ...base,
         type: 'pencil3d',
-        pencil: { tolerance: 0.02, bitangencyAngle: 20, minimumLength: 1, stockToLeave: false, radialStock: 0, axialStock: 0 },
+        pencil: { tolerance: 0.02, bitangencyAngle: 20, minimumLength: 1, ...newPassShaping(), stockToLeave: false, radialStock: 0, axialStock: 0 },
     };
 }
 
@@ -243,6 +244,7 @@ export function pencilToolpath(op: PencilOperation, g: JobGeometry, surface: Sur
         at = pts[pts.length - 1];
     }
     const w = pathWriter(op.linking);
-    writeRuns(w, ctx, runs);
+    const shaped = shapeRuns(ctx, runs, p);
+    writeRuns(w, shaped.ctx, shaped.runs);
     return w.done();
 }

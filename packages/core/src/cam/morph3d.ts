@@ -2,13 +2,15 @@
 
 import type { Chain, OperationGeometry, P2 } from './geometry';
 import { resolveHeights, type JobGeometry, type OperationBase, type OperationPicks } from './job';
-import { checkFeeds, fieldFor, millingTool, new3dBase, round4, runsAlong, runStep, stockLeft, writeRuns, type Run, type RunContext } from './link3d';
+import { checkFeeds, fieldFor, millingTool, new3dBase, round4, runsAlong, runStep, stockLeft, tipAt, writeRuns, type Run, type RunContext } from './link3d';
+import { checkPassShaping, newPassShaping, shapePasses, type PassShaping } from './passes3d';
 import { pathWriter } from './moves';
 import { densify, type Surface3d } from './surface3d';
+import { filletRadius, newFillets, type FilletParams } from './fillet3d';
 import type { Toolpath } from './toolpath';
 import type { CamTool } from './tools';
 
-export interface MorphParams {
+export interface MorphParams extends PassShaping, FilletParams {
     /** How far the straight pieces may stray from the surface. */
     tolerance: number;
     /** The number of passes follows from the widest place between the two lines; otherwise it is given. */
@@ -50,6 +52,8 @@ export function newMorphOperation(id: string, name: string, tool: CamTool): Morp
             maxStepdown: round4(Math.max(0.1, diameter / 4)),
             stepdowns: 1,
             bothWays: true,
+            ...newPassShaping(),
+            ...newFillets(diameter),
             stockToLeave: false,
             radialStock: 0,
             axialStock: 0,
@@ -151,7 +155,8 @@ export function morphPasses(first: Chain, second: Chain, p: Pick<MorphParams, 'u
 
 export function morphToolpath(op: MorphOperation, g: JobGeometry, picked: OperationGeometry, surface: Surface3d): Toolpath {
     const { profile } = millingTool(op.tool, 'Morph');
-    const p = op.morph;
+    // An operation saved before the pass options existed has none: as new.
+    const p = { ...newPassShaping(), ...op.morph };
     const f = op.feeds;
     checkFeeds(f);
     if (p.useStepover ? !(p.stepover > 0) : !Number.isInteger(p.numberOfStepovers) || p.numberOfStepovers < 1 || p.numberOfStepovers > 20000) {
@@ -168,6 +173,7 @@ export function morphToolpath(op: MorphOperation, g: JobGeometry, picked: Operat
             throw new Error('The maximum stepdown must be more than 0');
         }
     }
+    checkPassShaping(p);
     const { radial, axial } = stockLeft(p.stockToLeave, p.radialStock, p.axialStock);
     const chains = (picked.chains ?? []).filter((c) => flat(c).length >= 2);
     if (chains.length !== 2) {
@@ -185,13 +191,15 @@ export function morphToolpath(op: MorphOperation, g: JobGeometry, picked: Operat
     let any = false;
     for (let level = count - 1; level >= 0; level--) {
         // Each depth has the tool on the part with that much more left on it.
-        const { field, grid, floor } = fieldFor(surface, profile, radial, axial + level * (p.axialPasses ? p.maxStepdown : 0));
-        const ctx: RunContext = { field, grid, floor, heights: h, feeds: f, linking: op.linking, step: runStep(grid), tolerance, machineOutside: false };
+        const { field, grid, floor } = fieldFor(surface, profile, radial, axial + level * (p.axialPasses ? p.maxStepdown : 0), filletRadius(p));
+        const ctx: RunContext = { field, grid, floor, heights: h, feeds: f, linking: op.linking, step: runStep(grid), tolerance, machineOutside: false, leads: { in: p.leadInRadius, out: p.leadOutRadius } };
         passes ??= morphPasses(chains[0], chains[1], p, ctx.step);
         const runs: Run[] = [];
         passes.forEach((pass, k) => {
-            const backwards = !chains[0].closed && p.bothWays && k % 2 === 1;
-            runs.push(...runsAlong(ctx, backwards ? [...pass].reverse() : pass, h.bottom).filter((r) => r.pts.length >= 2));
+            // Up or down milling sets the way each piece runs; otherwise open passes may go back and forth.
+            const backwards = p.upDownMilling === 'any' && !chains[0].closed && p.bothWays && k % 2 === 1;
+            const lines = runsAlong(ctx, backwards ? [...pass].reverse() : pass, h.bottom).map((r) => r.pts);
+            runs.push(...shapePasses(lines, p, ctx.step, (x, y) => tipAt(ctx, x, y)).map((pts) => ({ pts, level: h.bottom })));
         });
         if (runs.length) {
             any = true;
@@ -199,7 +207,7 @@ export function morphToolpath(op: MorphOperation, g: JobGeometry, picked: Operat
         }
     }
     if (!any) {
-        throw new Error('The passes between the two lines do not lie over the part as the tool sees it');
+        throw new Error('No pass is left: none lies over the part as the tool sees it, or every piece is shorter than the minimum fragment length');
     }
     return w.done();
 }

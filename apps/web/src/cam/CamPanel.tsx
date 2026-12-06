@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import type { Part } from '@jarvis/core';
 import {
-    AXES, defaultTurning, DRILL_CYCLES, feedPerTooth, isTurnOperation, isTurnType, num, onLines, onSurface, OPERATION_KINDS, ownSettings, rpmForSurfaceSpeed, surfaceSpeed, unitScale,
+    AXES, defaultTurning, DRILL_CYCLES, feedPerTooth, isTurnOperation, isTurnType, num, FILLET_TYPES, hasPassOptions, newPassShaping, onLines, onSurface, OPERATION_KINDS, ownSettings, rpmForSurfaceSpeed, surfaceSpeed, unitScale,
     type MillOperation, type MillOperationType,
     type CamJob, type CamOperation, type ContourLead, type ContourOperation, type DrillOperation, type FaceOperation, type Height, type HeightName,
     type AdaptiveOperation, type BoreOperation, type CircularOperation, type ChamferOperation, type SlotOperation, type ThreadOperation, type TraceOperation, type ProjectOperation, type MorphOperation, type Machine, newMachine, type PocketOperation, type Side,
@@ -584,7 +584,8 @@ function OperationForm({ editing }: { editing: Editing }) {
             {tab === 'passes' && op.type === 'face' && <FacePasses op={op} set={set} />}
             {tab === 'passes' && op.type === 'drill' && <DrillCycle op={op} set={set} />}
             {tab === 'passes' && (onSurface(op) || onLines(op)) && (() => {
-                const p = ownSettings(op) as Record<string, number | boolean | string>;
+                // An operation saved before the pass options existed shows them as new.
+                const p = { ...(hasPassOptions(op) ? newPassShaping() : {}), ...ownSettings(op) } as Record<string, number | boolean | string>;
                 const key = OPERATION_KINDS[op.type].key;
                 const put = (change: Record<string, number | boolean | string>) => set({ [key]: { ...p, ...change } } as Partial<CamOperation>);
                 const has = (name: string) => name in p;
@@ -619,7 +620,12 @@ function OperationForm({ editing }: { editing: Editing }) {
                             {(has('axialPasses') ? p.axialPasses : !has('multipleDepths') || p.multipleDepths) && number('maxStepdown', has('multipleDepths') || has('axialPasses') ? 'Maximum roughing stepdown' : 'Maximum stepdown')}
                             {has('stepdowns') && p.axialPasses && <NumberField label="Number of stepdowns" unit="" decimals={0} value={p.stepdowns as number} onChange={(v) => put({ stepdowns: Math.max(1, Math.round(v)) })} />}
                             {has('orderByDepth') && p.axialPasses && tick('orderByDepth', 'Order by depth')}
-                            {tick('bothWays', 'Both ways')}
+                            {has('upDownMilling') && <SelectField label="Up/down milling" value={p.upDownMilling as string} onChange={(v) => put({ upDownMilling: v })}
+                                options={[['any', 'Don\'t care'], ['up', 'Up milling'], ['down', 'Down milling']]} />}
+                            {has('upDownMilling') && p.upDownMilling !== 'any' && number('upDownShallowAngle', 'Up/down shallow angle', 'deg')}
+                            {(!has('upDownMilling') || p.upDownMilling === 'any') && tick('bothWays', 'Both ways')}
+                            {number('minimumFragmentLength', 'Minimum fragment length')}
+                            {number('fragmentExtension', 'Fragment extension distance')}
                             {tick('limitStepovers', 'Limit the number of stepovers')}
                             {has('numberOfStepovers') && p.limitStepovers && number('numberOfStepovers', 'Number of stepovers', '')}
                             {number('bitangencyAngle', 'Bitangency angle', 'deg')}
@@ -627,6 +633,12 @@ function OperationForm({ editing }: { editing: Editing }) {
                             {tick('flatAreaDetection', 'Flat area detection')}
                             {tick('machineOutside', 'Also machine beside the part')}
                         </Section>
+                        {FILLET_TYPES.includes(op.type) && op.tool.type === 'ball end mill' && (
+                            <Section title="Fillets" tick={!!p.fillets} onTick={(fillets) => put({ fillets, filletRadius: (p.filletRadius as number) > 0 ? p.filletRadius : Number((0.55 * num(op.tool.body, 'diameter') * unitScale(op.tool)).toFixed(4)) })}>
+                                {mm('Fillet radius', (p.filletRadius as number) ?? 0, (filletRadius) => put({ filletRadius }))}
+                                <p className="tb-note">Inside corners of the part sharper than this are cut as if rounded to it, so the tool never turns sharper there and leaves the rest. A radius no larger than the tool's changes nothing. Ball end mills only; planning takes longer.</p>
+                            </Section>
+                        )}
                         <Section title="Stock to leave" tick={p.stockToLeave as boolean} onTick={(stockToLeave) => put({ stockToLeave })}>
                             {number('radialStock', 'Radial (wall) stock to leave')}
                             {number('axialStock', 'Axial (floor) stock to leave')}
@@ -637,6 +649,17 @@ function OperationForm({ editing }: { editing: Editing }) {
             {tab === 'linking' && (onSurface(op) || onLines(op)) && (
                 <>
                     {rapids}
+                    {hasPassOptions(op) && (() => {
+                        const p = ownSettings(op) as Record<string, number>;
+                        const put = (change: Record<string, number>) => set({ [OPERATION_KINDS[op.type].key]: { ...p, ...change } } as Partial<CamOperation>);
+                        return (
+                            <Section title="Leads & transitions">
+                                {mm('Vertical lead-in radius', p.leadInRadius ?? 0, (leadInRadius) => put({ leadInRadius }))}
+                                {mm('Vertical lead-out radius', p.leadOutRadius ?? 0, (leadOutRadius) => put({ leadOutRadius }))}
+                                <p className="tb-note">An upright arc onto and off each pass, at the lead-in and lead-out feedrates. Where the arc would cut into the part its radius is halved, and left out where that does not help. 0: straight down and up.</p>
+                            </Section>
+                        );
+                    })()}
                     {op.type === 'adaptive3d' && (
                         <>
                             <Section title="Leads & transitions">

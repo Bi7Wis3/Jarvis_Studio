@@ -75,6 +75,11 @@ describe('CAM jobs', () => {
         const cut = jobs.saveOperation(job.id, { id: operation.id, project: { axialOffset: -0.2, axialPasses: true, stepdowns: 2 } });
         expect(cut.operation).toMatchObject({ project: { axialOffset: -0.2, axialPasses: true, stepdowns: 2, tolerance: 0.001 } });
         expect(() => jobs.saveOperation(job.id, { id: operation.id, project: { stepdowns: 0 } })).toThrow();
+        // The pass options and fillets start off and are kept when set.
+        expect(operation).toMatchObject({ project: { upDownMilling: 'any', minimumFragmentLength: 0, fragmentExtension: 0, leadInRadius: 0, leadOutRadius: 0, fillets: false } });
+        const shaped = jobs.saveOperation(job.id, { id: operation.id, project: { upDownMilling: 'up', upDownShallowAngle: 10, leadInRadius: 1, fillets: true, filletRadius: 4 } });
+        expect(shaped.operation).toMatchObject({ project: { upDownMilling: 'up', upDownShallowAngle: 10, leadInRadius: 1, fillets: true, filletRadius: 4 } });
+        expect(() => jobs.saveOperation(job.id, { id: operation.id, project: { upDownMilling: 'sideways' } })).toThrow();
     });
 
     it('makes a job with the first operation and posts it', async () => {

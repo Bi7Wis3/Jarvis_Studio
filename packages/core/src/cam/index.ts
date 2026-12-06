@@ -30,6 +30,8 @@ export * from './spiral3d';
 export * from './scallop3d';
 export * from './pencil3d';
 export * from './ramp3d';
+export * from './fillet3d';
+export * from './passes3d';
 export * from './project3d';
 export * from './morph3d';
 export { newMorphedSpiralOperation, morphedSpiralToolpath, type MorphedSpiralOperation, type MorphedSpiralParams } from './morphedSpiral3d';

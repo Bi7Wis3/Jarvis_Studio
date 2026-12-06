@@ -7,10 +7,11 @@ import { THIN, checkFeeds, clearAbove, endRound, enterAt, fieldFor, follow, leav
 import { pathWriter } from './moves';
 import { loopLength, regionLoops, startNearest, toLoops, toSegment } from './offset';
 import { densify, levelRegions, thinPoints, type Surface3d } from './surface3d';
+import { filletRadius, newFillets, type FilletParams } from './fillet3d';
 import { depthLevels, type Toolpath } from './toolpath';
 import type { CamTool } from './tools';
 
-export interface RampParams {
+export interface RampParams extends FilletParams {
     /** How far the straight pieces may stray from the true outline. */
     tolerance: number;
     /** The most the tool comes down in one turn. */
@@ -35,6 +36,7 @@ export function newRampOperation(id: string, name: string, tool: CamTool): RampO
             tolerance: 0.02,
             maxStepdown: round4(Math.max(0.05, diameter / 12)),
             direction: 'climb',
+            ...newFillets(diameter),
             stockToLeave: false,
             radialStock: 0,
             axialStock: 0,
@@ -93,7 +95,7 @@ export function rampToolpath(op: RampOperation, g: JobGeometry, surface: Surface
     const { radial, axial } = stockLeft(p.stockToLeave, p.radialStock, p.axialStock);
     const h = resolveHeights(op.heights, g);
     const levels = depthLevels(h.top, h.bottom, true, p.maxStepdown, 0);
-    const { field, grid, steps } = fieldFor(surface, profile, radial, axial);
+    const { field, grid, steps } = fieldFor(surface, profile, radial, axial, filletRadius(p));
     // A wall's foot is in the same place at every level, so the same points are asked for over and over.
     const known = new Map<string, number>();
     const exact = (x: number, y: number): number => {

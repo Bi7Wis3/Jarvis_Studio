@@ -7,10 +7,11 @@ import { checkFeeds, clearAbove, enterAt, fieldFor, leave, millingTool, new3dBas
 import { pathWriter } from './moves';
 import { loopLength, regionLoops, startNearest, toLoops } from './offset';
 import { levelRegions, type Surface3d } from './surface3d';
+import { filletRadius, newFillets, type FilletParams } from './fillet3d';
 import { depthLevels, type Toolpath } from './toolpath';
 import type { CamTool } from './tools';
 
-export interface Contour3dParams {
+export interface Contour3dParams extends FilletParams {
     /** How far the straight pieces may stray from the true outline. */
     tolerance: number;
     /** Height between levels. */
@@ -35,6 +36,7 @@ export function newContour3dOperation(id: string, name: string, tool: CamTool): 
             tolerance: 0.02,
             maxStepdown: round4(Math.max(0.1, diameter / 4)),
             direction: 'climb',
+            ...newFillets(diameter),
             stockToLeave: false,
             radialStock: 0,
             axialStock: 0,
@@ -53,7 +55,7 @@ export function contour3dToolpath(op: Contour3dOperation, g: JobGeometry, surfac
     const { radial, axial } = stockLeft(p.stockToLeave, p.radialStock, p.axialStock);
     const h = resolveHeights(op.heights, g);
     const levels = depthLevels(h.top, h.bottom, true, p.maxStepdown, 0);
-    const { field, grid, steps } = fieldFor(surface, profile, radial, axial);
+    const { field, grid, steps } = fieldFor(surface, profile, radial, axial, filletRadius(p));
     const tolerance = Math.max(p.tolerance, 0.000001);
     // The loops come with the part on their right: climb milling with a clockwise spindle.
     const reverse = (p.direction === 'climb') !== f.clockwise;
