@@ -3,7 +3,7 @@
 
 import type { P2 } from './geometry';
 import { resolveHeights, type JobGeometry, type OperationBase, type Vec3 } from './job';
-import { checkFeeds, fieldFor, millingTool, new3dBase, runStep, stockLeft, writeRuns, type Run, type RunContext } from './link3d';
+import { checkFeeds, fieldFor, millingTool, new3dBase, refineAlong, runStep, stockLeft, THIN, writeRuns, type Run, type RunContext } from './link3d';
 import { pathWriter } from './moves';
 import type { Grid } from './simulate';
 import { densify, thinPoints, type Surface3d } from './surface3d';
@@ -186,7 +186,13 @@ export function pencilToolpath(op: PencilOperation, g: JobGeometry, surface: Sur
         let length = 0;
         const keep = () => {
             if (pts.length >= 2 && length >= p.minimumLength) {
-                lines.push(thinPoints(pts, tolerance));
+                // The tip heights between the samples, so a piece cannot cut across a dip.
+                const fine: Vec3[] = [pts[0]];
+                for (let i = 1; i < pts.length; i++) {
+                    refineAlong(ctx, pts[i - 1], pts[i], fine);
+                    fine.push(pts[i]);
+                }
+                lines.push(thinPoints(fine, tolerance * THIN));
             }
             pts = [];
             length = 0;

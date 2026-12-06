@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'vitest';
+import { exactDrop, triangleIndex } from './dropExact';
 import { MODEST_FEED, type JobGeometry } from './job';
 import { newPencilOperation, pencilToolpath, type PencilOperation } from './pencil3d';
 import {
-    ballMill, bigPart, bullMill, clearanceEnds, domeShape, feedPieces, flatMill, jobFor, prismShape, surfaceOf, worstGouge, type Shape,
+    ballMill, bigPart, boxMesh, bullMill, clearanceEnds, domeShape, feedPieces, flatMill, jobFor, prismShape, surfaceOf, wedgeMesh, worstGouge, type Shape,
 } from './shapes3d.fixtures';
+import { toolProfile } from './simulate';
 import { surfaceFromMesh, type Surface3d } from './surface3d';
 import type { Toolpath } from './toolpath';
 import { newTool, type CamTool } from './tools';
@@ -87,6 +89,35 @@ describe('3D pencil', { timeout: 300000 }, () => {
                 const g = worstGouge(plan(shape, o), tool, shape, slack, 0.08, o.pencil.tolerance);
                 expect(g.depth, `${tool.type} at ${g.at}`).toBeLessThan(1e-3);
             }
+        }
+    });
+
+    it('keeps to a fine tolerance along the feet of slanting walls and a slope', () => {
+        // Boxes and a wedge turned 23.7 degrees, so no wall lies along the grid; the reference is the exact drop on the triangles.
+        const turn = (m: number[]) => m.map((v, i) => i % 3 === 0 ? v * Math.cos(0.4136) - m[i + 1] * Math.sin(0.4136) : i % 3 === 1 ? m[i - 1] * Math.sin(0.4136) + v * Math.cos(0.4136) : v);
+        const mesh = [...flatPlate.mesh, ...turn([...boxMesh(-11, -6, -5, -2, 8, 5.4321), ...wedgeMesh(1, 11, -9, 3, -5, 0, 6.789)])];
+        const min = [0, 1, 2].map((k) => Math.min(...mesh.filter((_v, i) => i % 3 === k)));
+        const max = [0, 1, 2].map((k) => Math.max(...mesh.filter((_v, i) => i % 3 === k)));
+        const shape = { mesh, model: { min, max } } as unknown as Shape;
+        const g = jobFor(shape, 2, 1);
+        const s = surfaceOf(shape, g, RES);
+        const index = triangleIndex(mesh, null, g.frame);
+        for (const tool of [flatMill(6), ballMill(6), bullMill(6, 1)]) {
+            const o = op(tool, (x) => {
+                x.pencil.tolerance = 0.001;
+            });
+            const path = pencilToolpath(o, g, s);
+            const drop = exactDrop(index, toolProfile(tool), { floor: -Infinity });
+            let worst = 0;
+            for (const { from, to } of feedPieces(path)) {
+                const n = Math.max(1, Math.ceil(Math.hypot(to[0] - from[0], to[1] - from[1]) / 0.02));
+                for (let i = 0; i <= n; i++) {
+                    const t = i / n;
+                    worst = Math.max(worst, drop(from[0] + (to[0] - from[0]) * t, from[1] + (to[1] - from[1]) * t) - (from[2] + (to[2] - from[2]) * t));
+                }
+            }
+            // Straight down, on a slope: more than the distance across it.
+            expect(worst, tool.type).toBeLessThan(0.003);
         }
     });
 

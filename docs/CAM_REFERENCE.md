@@ -212,9 +212,16 @@ themselves (`dropExact.ts`, closed form for flat, ball, bull-nose and pointed en
   not lie over the part are left out, and an edge along the tool cannot be projected. Not built: picking sketches
   (the reference picks a sketch; only edges of the part can be picked here), Reverse, chaining tolerance, up/down
   milling, fragment length and extension, fillets, leads (each pass is entered by a plunge).
+- Morph (2026-12-06): the picked edges must make two lines, both open or both closed; passes are spread between them,
+  each point of a pass lying between the points the same share of the way along the two lines (the reference's
+  "Simple" morph mode), the tool riding on the part. The second line is turned to run with the first. Tolerance, use
+  stepover with maximum stepover (the widest place between the lines sets the number of passes) or a number of
+  stepovers, pass extension, axial offset passes (always depth by depth), both ways, stock to leave. Not built:
+  picking sketches, number of offset stepovers and contour offset (what they do is not known from the screens),
+  up/down milling, fragments, fillets, leads.
 - Ours: "Also machine beside the part" (off: passes stop at the part's edge), "Centre on the part".
 - Not built in any of them: machining boundary, rest machining, slope limits, shallow areas, cusp height, smoothing,
-  feed optimisation, leads, holder checks. Morph and Flow are not built.
+  feed optimisation, leads, holder checks. Flow is not built.
 - Toolpaths are kept by the server until an operation's settings, picks, the stock or the part change, since the
   roughing of a large part takes about a minute to work out.
 

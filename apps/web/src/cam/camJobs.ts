@@ -5,7 +5,7 @@ import { create } from 'zustand';
 import { isManualOperation, newManualOperation, ownSettings, takesFinishTolerance } from '@jarvis/core/cam';
 import {
     defaultStock, defaultTurning, defaultWcs, fitToMachine, isTurning, isTurnType, newTurnOperation, operationMismatch, requireTurnOperationTool, turnJobMachine,
-    newParallelOperation, newContour3dOperation, newPocket3dOperation, newHorizontalOperation, newRadialOperation, newSpiralOperation, newScallopOperation, newPencilOperation, newRampOperation, newProjectOperation, newAdaptive3dOperation, newMorphedSpiralOperation, newAdaptiveOperation, newChamferOperation, newSlotOperation, newThreadOperation, newTraceOperation, newBoreOperation, newCircularOperation, newContourOperation, newDrillOperation, newFaceOperation, newPocketOperation, OPERATION_KINDS, withTool,
+    newParallelOperation, newContour3dOperation, newPocket3dOperation, newHorizontalOperation, newRadialOperation, newSpiralOperation, newScallopOperation, newPencilOperation, newRampOperation, newProjectOperation, newMorphOperation, newAdaptive3dOperation, newMorphedSpiralOperation, newAdaptiveOperation, newChamferOperation, newSlotOperation, newThreadOperation, newTraceOperation, newBoreOperation, newCircularOperation, newContourOperation, newDrillOperation, newFaceOperation, newPocketOperation, OPERATION_KINDS, withTool,
     type CamJob, type CamOperation, type CamTool, type JobGeometry, type JobType, type Machine, type MillOperation, type MillOperationType, type OperationType,
     type Toolpath, type TurnProfile, type TurnStock,
 } from '@jarvis/core/cam';
@@ -88,7 +88,7 @@ const FRESH: Record<MillOperationType, (id: string, name: string, tool: CamTool)
     bore: newBoreOperation, circular: newCircularOperation, adaptive2d: newAdaptiveOperation,
     chamfer2d: newChamferOperation, slot: newSlotOperation, thread: newThreadOperation, trace: newTraceOperation,
     parallel3d: newParallelOperation, contour3d: newContour3dOperation, pocket3d: newPocket3dOperation, horizontal3d: newHorizontalOperation,
-    radial3d: newRadialOperation, spiral3d: newSpiralOperation, scallop3d: newScallopOperation, pencil3d: newPencilOperation, ramp3d: newRampOperation, project3d: newProjectOperation, morphedSpiral3d: newMorphedSpiralOperation, adaptive3d: newAdaptive3dOperation,
+    radial3d: newRadialOperation, spiral3d: newSpiralOperation, scallop3d: newScallopOperation, pencil3d: newPencilOperation, ramp3d: newRampOperation, project3d: newProjectOperation, morph3d: newMorphOperation, morphedSpiral3d: newMorphedSpiralOperation, adaptive3d: newAdaptive3dOperation,
 };
 
 export const newFace = (): void => newOperation('face');

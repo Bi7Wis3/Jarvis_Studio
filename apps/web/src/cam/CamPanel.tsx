@@ -3,10 +3,10 @@
 import { useEffect, useMemo, useState } from 'react';
 import type { Part } from '@jarvis/core';
 import {
-    AXES, defaultTurning, DRILL_CYCLES, feedPerTooth, isTurnOperation, isTurnType, num, onSurface, OPERATION_KINDS, ownSettings, rpmForSurfaceSpeed, surfaceSpeed, unitScale,
+    AXES, defaultTurning, DRILL_CYCLES, feedPerTooth, isTurnOperation, isTurnType, num, onLines, onSurface, OPERATION_KINDS, ownSettings, rpmForSurfaceSpeed, surfaceSpeed, unitScale,
     type MillOperation, type MillOperationType,
     type CamJob, type CamOperation, type ContourLead, type ContourOperation, type DrillOperation, type FaceOperation, type Height, type HeightName,
-    type AdaptiveOperation, type BoreOperation, type CircularOperation, type ChamferOperation, type SlotOperation, type ThreadOperation, type TraceOperation, type ProjectOperation, type Machine, newMachine, type PocketOperation, type Side,
+    type AdaptiveOperation, type BoreOperation, type CircularOperation, type ChamferOperation, type SlotOperation, type ThreadOperation, type TraceOperation, type ProjectOperation, type MorphOperation, type Machine, newMachine, type PocketOperation, type Side,
 } from '@jarvis/core/cam';
 import { PickList, usePickBoxes } from '../PickList';
 import { edgePoints, faceRefs, itemsOf, type PickItem } from '../pickField';
@@ -286,7 +286,7 @@ const NOT_PICKED: Record<MillOperationType, Height['mode'][]> = {
     face: ['hole top', 'hole bottom', 'contour'], drill: ['contour'], contour2d: ['hole top', 'hole bottom'], pocket2d: ['hole top', 'hole bottom'],
     bore: ['contour'], circular: ['contour'], adaptive2d: ['hole top', 'hole bottom'],
     chamfer2d: ['hole top', 'hole bottom'], slot: ['hole top', 'hole bottom'], thread: ['contour'], trace: ['hole top', 'hole bottom'],
-    pocket3d: SURFACE_ONLY, parallel3d: SURFACE_ONLY, contour3d: SURFACE_ONLY, horizontal3d: SURFACE_ONLY, radial3d: SURFACE_ONLY, spiral3d: SURFACE_ONLY, scallop3d: SURFACE_ONLY, pencil3d: SURFACE_ONLY, ramp3d: SURFACE_ONLY, adaptive3d: SURFACE_ONLY, morphedSpiral3d: SURFACE_ONLY, project3d: ['hole top', 'hole bottom'],
+    pocket3d: SURFACE_ONLY, parallel3d: SURFACE_ONLY, contour3d: SURFACE_ONLY, horizontal3d: SURFACE_ONLY, radial3d: SURFACE_ONLY, spiral3d: SURFACE_ONLY, scallop3d: SURFACE_ONLY, pencil3d: SURFACE_ONLY, ramp3d: SURFACE_ONLY, adaptive3d: SURFACE_ONLY, morphedSpiral3d: SURFACE_ONLY, project3d: ['hole top', 'hole bottom'], morph3d: ['hole top', 'hole bottom'],
 };
 const BARRED: Record<HeightName, Height['mode'][]> = {
     clearance: [], retract: ['retract'], feed: ['retract', 'feed'], top: ['retract', 'feed', 'top'], bottom: ['retract', 'feed', 'bottom'],
@@ -335,6 +335,10 @@ const WHAT: Record<MillOperationType, { tool: string; box: string; note: string 
         tool: 'Choose a ball end mill, or another milling tool.', box: 'Contours',
         note: 'Click edges of the part. The tool follows them as seen from above, its tip riding on the part below: an axial offset below 0 cuts into the part by that much. Sketch lines cannot be picked yet.',
     },
+    morph3d: {
+        tool: 'Choose a ball end mill, or another milling tool.', box: 'Contours',
+        note: 'Click edges of the part that make two lines, both open or both closed. The passes are spread between the two, each a blend of them, with the tool riding on the part. Sketch lines cannot be picked yet.',
+    },
     pencil3d: { tool: 'Choose a ball end mill.', box: '', note: 'Finishing: one pass along the inside corners the tool cannot reach into, where two surfaces meet.' },
     spiral3d: { tool: 'Choose a ball end mill, or another milling tool.', box: '', note: 'Finishing: one spiral pass from a centre outwards, following the surface.' },
     bore: {
@@ -367,9 +371,9 @@ function HeightBoxes({ editing, fields, values, put }: { editing: Editing; field
 }
 
 /** The selection box of an operation: clicks on the part's faces go into it while this tab is open. */
-function GeometryPicks({ editing, op, set }: { editing: Editing; op: DrillOperation | ContourOperation | PocketOperation | BoreOperation | CircularOperation | AdaptiveOperation | ChamferOperation | SlotOperation | ThreadOperation | TraceOperation | ProjectOperation; set: (change: Partial<CamOperation>) => void }) {
+function GeometryPicks({ editing, op, set }: { editing: Editing; op: DrillOperation | ContourOperation | PocketOperation | BoreOperation | CircularOperation | AdaptiveOperation | ChamferOperation | SlotOperation | ThreadOperation | TraceOperation | ProjectOperation | MorphOperation; set: (change: Partial<CamOperation>) => void }) {
     const part = useStudio((s) => s.history?.parts.find((p) => p.id === editing.job.part) ?? null);
-    const field = useMemo((): Field => ({ key: 'faces', label: WHAT[op.type].box, kind: 'pick', entities: op.type === 'drill' ? ['edge', 'face', 'vertex'] : op.type === 'trace' || op.type === 'project3d' ? ['edge'] : ['edge', 'face'], multi: true }), [op.type]);
+    const field = useMemo((): Field => ({ key: 'faces', label: WHAT[op.type].box, kind: 'pick', entities: op.type === 'drill' ? ['edge', 'face', 'vertex'] : op.type === 'trace' || onLines(op) ? ['edge'] : ['edge', 'face'], multi: true }), [op.type]);
     const tool = useMemo(() => ({ id: `cam-${op.type}-geometry`, label: field.label, icon: '' }) as ToolDef, [op.type]);
     const ctx = useMemo((): Ctx => ({ part, project: null, edit: null }), [part]);
     const values = useMemo((): Values => ({
@@ -387,7 +391,7 @@ function GeometryPicks({ editing, op, set }: { editing: Editing; op: DrillOperat
             <div className="cam-model-box">
                 <PickList field={field} values={values} change={(_key, items) => put(items)} />
             </div>
-            {op.type !== 'drill' && op.type !== 'bore' && op.type !== 'circular' && op.type !== 'thread' && op.type !== 'trace' && op.type !== 'project3d' && (
+            {op.type !== 'drill' && op.type !== 'bore' && op.type !== 'circular' && op.type !== 'thread' && op.type !== 'trace' && !onLines(op) && (
                 <>
                     <button type="button" className="sk-small cam-library" disabled title="Not built yet">Reverse</button>
                     <fieldset disabled title="An edge or wall always brings the whole closed outline it belongs to">
@@ -516,13 +520,13 @@ function OperationForm({ editing }: { editing: Editing }) {
                 && <p className="tb-note">Facing covers the outline of the job's stock. Choosing stock contours and a tool orientation of the operation's own are not built yet.</p>}
             {tab === 'geometry' && 'geometry' in op && (
                 <>
-                    <Section title={holes ? 'Holes' : op.type === 'trace' || op.type === 'project3d' ? 'Contours' : 'Model'}>
+                    <Section title={holes ? 'Holes' : op.type === 'trace' || onLines(op) ? 'Contours' : 'Model'}>
                         <GeometryPicks editing={editing} op={op} set={set} />
                         {op.type === 'drill' && (
                             <CheckField label="Select same diameter" value={op.drill.sameDiameter} onChange={(sameDiameter) => set({ drill: { ...op.drill, sameDiameter } })} />
                         )}
                     </Section>
-                    {!holes && op.type !== 'project3d' && <Section title="Stock contours" soon />}
+                    {!holes && !onLines(op) && <Section title="Stock contours" soon />}
                     {op.type === 'contour2d' && (() => {
                         const p = op.contour;
                         const put = (change: Partial<typeof p>) => set({ contour: { ...p, ...change } });
@@ -579,7 +583,7 @@ function OperationForm({ editing }: { editing: Editing }) {
             )}
             {tab === 'passes' && op.type === 'face' && <FacePasses op={op} set={set} />}
             {tab === 'passes' && op.type === 'drill' && <DrillCycle op={op} set={set} />}
-            {tab === 'passes' && (onSurface(op) || op.type === 'project3d') && (() => {
+            {tab === 'passes' && (onSurface(op) || onLines(op)) && (() => {
                 const p = ownSettings(op) as Record<string, number | boolean | string>;
                 const key = OPERATION_KINDS[op.type].key;
                 const put = (change: Record<string, number | boolean | string>) => set({ [key]: { ...p, ...change } } as Partial<CamOperation>);
@@ -592,7 +596,10 @@ function OperationForm({ editing }: { editing: Editing }) {
                             {number('tolerance', 'Tolerance')}
                             {number('optimalLoad', 'Optimal load')}
                             {number('minCuttingRadius', 'Minimum cutting radius')}
-                            {number('stepover', op.type === 'pocket3d' || op.type === 'horizontal3d' ? 'Maximum stepover' : 'Stepover')}
+                            {tick('useStepover', 'Use stepover')}
+                            {(!has('useStepover') || p.useStepover) && number('stepover', op.type === 'pocket3d' || op.type === 'horizontal3d' || op.type === 'morph3d' ? 'Maximum stepover' : 'Stepover')}
+                            {has('useStepover') && !p.useStepover && <NumberField label="Number of stepovers" unit="" decimals={0} value={p.numberOfStepovers as number} onChange={(v) => put({ numberOfStepovers: Math.max(1, Math.round(v)) })} />}
+                            {number('passExtension', 'Pass extension')}
                             {number('passAngle', 'Pass direction', 'deg')}
                             {number('angularStep', 'Angular step', 'deg')}
                             {number('angleFrom', 'Angle from', 'deg')}
@@ -627,7 +634,7 @@ function OperationForm({ editing }: { editing: Editing }) {
                     </>
                 );
             })()}
-            {tab === 'linking' && (onSurface(op) || op.type === 'project3d') && (
+            {tab === 'linking' && (onSurface(op) || onLines(op)) && (
                 <>
                     {rapids}
                     {op.type === 'adaptive3d' && (

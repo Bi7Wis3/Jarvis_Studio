@@ -9,7 +9,7 @@ import { DEFAULT_PRINT, effectivePart, type Part, type Project } from '@jarvis/c
 import {
     AXES, contourToolpath, defaultStock, defaultWcs, DRILL_CYCLES, drillToolpath, faceToolpath, HEIGHT_MODES, jobGeometry, newContourOperation,
     newAdaptiveOperation, adaptiveToolpath, newParallelOperation, parallelToolpath, newContour3dOperation, contour3dToolpath, newPocket3dOperation, pocket3dToolpath,
-    takesFinishTolerance, newHorizontalOperation, horizontalToolpath, newRadialOperation, radialToolpath, newSpiralOperation, spiralToolpath, newScallopOperation, scallopToolpath, newPencilOperation, pencilToolpath, newRampOperation, rampToolpath, newProjectOperation, projectToolpath, newMorphedSpiralOperation, morphedSpiralToolpath, newAdaptive3dOperation, adaptive3dToolpath, surfaceFromMesh, type Surface3d, newChamferOperation, chamferToolpath, newSlotOperation, slotToolpath, newThreadOperation, threadToolpath, newTraceOperation, traceToolpath, newBoreOperation, newCircularOperation, boreToolpath, circularToolpath, newDrillOperation, newFaceOperation, newPocketOperation, OPERATION_KINDS, ownSettings, fitToMachine, machineWarnings, pocketToolpath, postGrbl, RAMP_TYPES, RAPID_MODES, TAB_SHAPES, TRANSITIONS, wcsProblem, withTool,
+    takesFinishTolerance, newHorizontalOperation, horizontalToolpath, newRadialOperation, radialToolpath, newSpiralOperation, spiralToolpath, newScallopOperation, scallopToolpath, newPencilOperation, pencilToolpath, newRampOperation, rampToolpath, newProjectOperation, projectToolpath, newMorphOperation, morphToolpath, onLines, newMorphedSpiralOperation, morphedSpiralToolpath, newAdaptive3dOperation, adaptive3dToolpath, surfaceFromMesh, type Surface3d, newChamferOperation, chamferToolpath, newSlotOperation, slotToolpath, newThreadOperation, threadToolpath, newTraceOperation, traceToolpath, newBoreOperation, newCircularOperation, boreToolpath, circularToolpath, newDrillOperation, newFaceOperation, newPocketOperation, OPERATION_KINDS, ownSettings, fitToMachine, machineWarnings, pocketToolpath, postGrbl, RAMP_TYPES, RAPID_MODES, TAB_SHAPES, TRANSITIONS, wcsProblem, withTool,
     defaultTurning, isManualOperation, manualLines, newManualOperation, MANUAL_COMMANDS, type CuttingOperation, isTurning, isTurnOperation, isTurnType, newTurnOperation, operationMismatch, postLatheGrbl, profilingToolFor, turnJobMachine, turnJobProfile, turnJobStock,
     turnOperationPath, turnToolpath, TURN_INFEED_MODES, TURN_OPERATION_TYPES,
     type CamJob, type CamOperation, type CamTool, type JobGeometry, type MillOperation, type MillOperationType, type OperationGeometry, type OperationType, type Toolpath,
@@ -176,6 +176,9 @@ const operationSchema = z.discriminatedUnion('type', [
     z.object({ ...common, type: z.literal('ramp3d'), ramp: contour3d }),
     z.object({ ...common, type: z.literal('project3d'), geometry, project: z.object({ tolerance: n.positive(), axialOffset: n, axialPasses: z.boolean(), maxStepdown: n.positive(),
         stepdowns: n.int().min(1).max(1000), orderByDepth: z.boolean(), bothWays: z.boolean(), ...left }) }),
+    z.object({ ...common, type: z.literal('morph3d'), geometry, morph: z.object({ tolerance: n.positive(), useStepover: z.boolean(), stepover: n.positive(),
+        numberOfStepovers: n.int().min(1).max(20000), passExtension: n.min(0), axialPasses: z.boolean(), maxStepdown: n.positive(), stepdowns: n.int().min(1).max(100),
+        bothWays: z.boolean(), ...left }) }),
     z.object({ ...common, type: z.literal('morphedSpiral3d'), morphedSpiral: z.object({ tolerance: n.positive(), stepover: n.positive(), direction: dir2, linkFromInsideToOutside: z.boolean(), ...left }) }),
     z.object({ ...common, type: z.literal('adaptive3d'), adaptive3d: z.object({ tolerance: n.positive(), optimalLoad: n.positive(), minCuttingRadius: n.min(0), maxStepdown: n.positive(),
         direction: dir2, flatAreaDetection: z.boolean(), ...left, rampAngle: n.positive().lt(90), helixDiameter: n.positive(), rampClearance: n.min(0), liftHeight: n.min(0),
@@ -190,7 +193,7 @@ const FRESH: Record<MillOperationType, (id: string, name: string, tool: CamTool)
     chamfer2d: newChamferOperation, slot: newSlotOperation, thread: newThreadOperation, trace: newTraceOperation,
     parallel3d: newParallelOperation, contour3d: newContour3dOperation, pocket3d: newPocket3dOperation, horizontal3d: newHorizontalOperation,
     radial3d: newRadialOperation, spiral3d: newSpiralOperation, scallop3d: newScallopOperation, pencil3d: newPencilOperation, ramp3d: newRampOperation, morphedSpiral3d: newMorphedSpiralOperation, adaptive3d: newAdaptive3dOperation,
-    project3d: newProjectOperation,
+    project3d: newProjectOperation, morph3d: newMorphOperation,
 };
 /** The types whose geometry is the floor of a pocket. */
 const onFloors = (op: MillOperation): boolean => op.type === 'pocket2d' || op.type === 'adaptive2d' || op.type === 'slot';
@@ -292,7 +295,7 @@ function pathOf(op: MillOperation, geometry: JobGeometry, picked: OperationGeome
         default:
     }
     if (!picked) {
-        throw new Error(op.type === 'drill' ? 'Pick the holes to drill' : op.type === 'project3d' ? 'Pick the edges to project' : op.type === 'trace' ? 'Pick the edges to trace' : onHoles(op) ? 'Pick the holes to mill' : onFloors(op) ? 'Pick the floors or outlines of the pockets' : 'Pick the outlines to cut');
+        throw new Error(op.type === 'drill' ? 'Pick the holes to drill' : op.type === 'project3d' ? 'Pick the edges to project' : op.type === 'morph3d' ? 'Pick the edges of two lines for the passes to be spread between' : op.type === 'trace' ? 'Pick the edges to trace' : onHoles(op) ? 'Pick the holes to mill' : onFloors(op) ? 'Pick the floors or outlines of the pockets' : 'Pick the outlines to cut');
     }
     // A pick that cannot be used stops the operation: cutting only some of what was picked would go unnoticed.
     if (picked.problems.length) {
@@ -315,6 +318,9 @@ function pathOf(op: MillOperation, geometry: JobGeometry, picked: OperationGeome
     }
     if (op.type === 'project3d') {
         return projectToolpath(op, geometry, picked, surface());
+    }
+    if (op.type === 'morph3d') {
+        return morphToolpath(op, geometry, picked, surface());
     }
     if (op.type === 'bore') {
         return boreToolpath(op, geometry, picked);
@@ -607,7 +613,7 @@ export class CamJobs {
                 const points = op.type === 'drill' ? op.geometry.points ?? [] : [];
                 let picked = 'geometry' in op && op.geometry.faces.length + (op.geometry.edges?.length ?? 0) > 0
                     ? await this.kernel.camGeometry(effectivePart(part, project.parts), project.print ?? DEFAULT_PRINT, geometry.frame, op.geometry,
-                        { sameDiameter: op.type === 'drill' && op.drill.sameDiameter, pocket: onFloors(op), drill: onHoles(op), chains: op.type === 'trace' || op.type === 'project3d', tolerance: op.type === 'drill' ? 0.01 : Math.max(own(op).tolerance as number, 0.0001) },
+                        { sameDiameter: op.type === 'drill' && op.drill.sameDiameter, pocket: onFloors(op), drill: onHoles(op), chains: op.type === 'trace' || onLines(op), tolerance: op.type === 'drill' ? 0.01 : Math.max(own(op).tolerance as number, 0.0001) },
                         combineContext(part, project.parts))
                     : null;
                 if (points.length) {
@@ -800,7 +806,8 @@ export function camJobTools(jobs: CamJobs): AnyTool[] {
                 + 'circular (the wall of an open hole milled in circles); both take holes as drill does, without points; adaptive2d (a pocket cleared with the '
                 + 'width of cut held near optimalLoad; geometry as pocket2d), chamfer2d (edges of outlines broken with a tapered tool; geometry as contour2d), '
                 + 'slot (a slot floor cut along its centre line), thread (holes, with a thread mill), trace (geometry.edges only: the tool tip follows them), '
-                + 'project3d (geometry.edges only: the edges seen along the tool, the tip riding on the part below them; settings under project). '
+                + 'project3d (geometry.edges only: the edges seen along the tool, the tip riding on the part below them; settings under project), '
+                + 'morph3d (geometry.edges only, making two lines: passes spread between the two, each a blend of them, riding on the part; settings under morph). '
                 + '3D, on the whole part with no geometry: pocket3d (roughing level by level), parallel3d, contour3d (waterlines), horizontal3d (flat areas), radial3d, spiral3d, scallop3d (passes an even distance apart along the surface; settings under scallop), pencil3d (one pass along inside corners; under pencil), ramp3d (steep walls, ramping down along them; under ramp), adaptive3d (roughing level by level at a constant load, flat-ended tools; under adaptive3d), morphedSpiral3d (one spiral from the part\'s outline inwards; under morphedSpiral); '
                 + 'their settings go under pocket3d, parallel, contour3d, horizontal, radial, spiral. '
                 + 'drill, contour2d and pocket2d need geometry: {faces: [{at: [x,y,z], normal?: [x,y,z]}], edges: [[x,y,z]]}, points on faces and at the '
@@ -826,10 +833,10 @@ export function camJobTools(jobs: CamJobs): AnyTool[] {
                 + 'leadToCenter. trace: tolerance, axialOffset, axialPasses, maxStepdown, stepdowns, passExtension, bothWays, repeatFinishingPass.',
             schema: {
                 job: z.string().optional(), id: z.string().optional(), toolId: z.string().optional(), name: z.string().optional(),
-                type: z.enum(['face', 'drill', 'contour2d', 'pocket2d', 'bore', 'circular', 'adaptive2d', 'chamfer2d', 'slot', 'thread', 'trace', 'parallel3d', 'contour3d', 'pocket3d', 'horizontal3d', 'radial3d', 'spiral3d', 'scallop3d', 'pencil3d', 'ramp3d', 'adaptive3d', 'morphedSpiral3d', 'project3d',
+                type: z.enum(['face', 'drill', 'contour2d', 'pocket2d', 'bore', 'circular', 'adaptive2d', 'chamfer2d', 'slot', 'thread', 'trace', 'parallel3d', 'contour3d', 'pocket3d', 'horizontal3d', 'radial3d', 'spiral3d', 'scallop3d', 'pencil3d', 'ramp3d', 'adaptive3d', 'morphedSpiral3d', 'project3d', 'morph3d',
                     ...TURN_OPERATION_TYPES, 'manualNc']).optional(),
                 suppressed: z.boolean().optional(), tool: some, feeds: some, heights: some, face: some, linking: some, turn: some, manual: some,
-                geometry: some, drill: some, contour: some, pocket: some, bore: some, circular: some, adaptive: some, chamfer: some, slot: some, thread: some, trace: some, parallel: some, contour3d: some, pocket3d: some, horizontal: some, radial: some, spiral: some, scallop: some, pencil: some, ramp: some, adaptive3d: some, morphedSpiral: some, project: some,
+                geometry: some, drill: some, contour: some, pocket: some, bore: some, circular: some, adaptive: some, chamfer: some, slot: some, thread: some, trace: some, parallel: some, contour3d: some, pocket3d: some, horizontal: some, radial: some, spiral: some, scallop: some, pencil: some, ramp: some, adaptive3d: some, morphedSpiral: some, project: some, morph: some,
             },
             run: async ({ job, ...args }) => {
                 // A turning operation starts from the part's outline, so the part is built first.

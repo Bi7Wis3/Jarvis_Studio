@@ -228,6 +228,18 @@ export function follow(at: (t: number) => Vec3, a: Vec3, b: Vec3, fine: number, 
     piece(0, a, 1, b, null, 0);
 }
 
+/** Puts into `into` the points between a and b (on the surface) that keep straight pieces within a quarter tolerance of it in height. */
+export function refineAlong(ctx: RunContext, a: Vec3, b: Vec3, into: Vec3[]): void {
+    const exact = EXACT.get(ctx.field);
+    if (exact) {
+        follow((t) => {
+            const x = a[0] + (b[0] - a[0]) * t;
+            const y = a[1] + (b[1] - a[1]) * t;
+            return [x, y, exact(x, y)];
+        }, a, b, ctx.tolerance / 4, ROUND.get(ctx.field)!, into);
+    }
+}
+
 /** Down to p from above: from clearance height for the first move, otherwise up to the retract height and across. */
 export function enterAt(w: PathWriter, h: Record<HeightName, number>, f: Feeds, p: Vec3): void {
     const at = w.at();

@@ -22,6 +22,7 @@ export const OPERATION_KINDS: Record<OperationType, { key: string; label: string
     pencil3d: { key: 'pencil', label: 'Pencil', sized: [] },
     ramp3d: { key: 'ramp', label: 'Ramp', sized: ['maxStepdown'] },
     project3d: { key: 'project', label: 'Project', sized: ['maxStepdown'] },
+    morph3d: { key: 'morph', label: 'Morph', sized: ['stepover', 'maxStepdown'] },
     morphedSpiral3d: { key: 'morphedSpiral', label: 'Morphed Spiral', sized: ['stepover'] },
     adaptive3d: { key: 'adaptive3d', label: 'Adaptive Clearing', sized: ['optimalLoad', 'minCuttingRadius', 'maxStepdown', 'radialStock', 'axialStock', 'helixDiameter', 'noEngagementFeed'] },
     bore: { key: 'bore', label: 'Bore', sized: ['pitch', 'stepover'] },
@@ -43,12 +44,15 @@ type Loose = Record<string, Record<string, unknown>>;
 export const SURFACE_TYPES: readonly OperationType[] = ['pocket3d', 'parallel3d', 'contour3d', 'horizontal3d', 'radial3d', 'spiral3d', 'scallop3d', 'pencil3d', 'ramp3d', 'adaptive3d', 'morphedSpiral3d'];
 export const onSurface = (op: CamOperation): boolean => SURFACE_TYPES.includes(op.type);
 
+/** The 3D strategies that follow picked edges on the part's surface. */
+export const onLines = (op: CamOperation): boolean => op.type === 'project3d' || op.type === 'morph3d';
+
 /** An operation's own settings (its face, drill, contour or pocket part). */
 /** The 3D strategies that rough, leaving stock for the others: their tolerance is their own, not the options'. */
 export const ROUGHING_TYPES: readonly CamOperation['type'][] = ['pocket3d', 'adaptive3d'];
 
 /** Whether a new operation of this kind starts with the 3D tolerance from the options (Options > Machining). */
-export const takesFinishTolerance = (op: CamOperation): boolean => (onSurface(op) || op.type === 'project3d') && !ROUGHING_TYPES.includes(op.type);
+export const takesFinishTolerance = (op: CamOperation): boolean => (onSurface(op) || onLines(op)) && !ROUGHING_TYPES.includes(op.type);
 
 export const ownSettings = (op: CamOperation): Record<string, unknown> => (op as unknown as Loose)[OPERATION_KINDS[op.type].key];
 
