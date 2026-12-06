@@ -61,9 +61,9 @@ export function filletedDrop(index: TriangleIndex, profile: ToolProfile, opts: {
         let bx = 0;
         let by = 0;
         let best = g(0, 0);
-        for (const share of [0.35, 0.65, 0.85, 1]) {
-            for (let k = 0; k < 10; k++) {
-                const a = 2 * Math.PI * (k + (share > 0.6 ? 0.5 : 0)) / 10;
+        for (const share of [0.4, 0.75, 1]) {
+            for (let k = 0; k < 8; k++) {
+                const a = 2 * Math.PI * (k + (share > 0.6 ? 0.5 : 0)) / 8;
                 const dx = share * rho * Math.cos(a);
                 const dy = share * rho * Math.sin(a);
                 const v = g(dx, dy);
@@ -74,7 +74,7 @@ export function filletedDrop(index: TriangleIndex, profile: ToolProfile, opts: {
                 }
             }
         }
-        for (let step = rho / 6; step > 5e-5; step /= 2) {
+        for (let step = rho / 5; step > 1e-4; step /= 2) {
             let moved = true;
             for (let turns = 0; moved && turns < 8; turns++) {
                 moved = false;
@@ -97,6 +97,10 @@ export function filletedDrop(index: TriangleIndex, profile: ToolProfile, opts: {
         return best - r;
     };
     const from = (x: number, y: number, h: number, sx: number, sy: number): number => {
+        // Clear of the part, at the stock's bottom: that is not a face, so there is no corner with it to round.
+        if (h <= opts.floor + 1e-9) {
+            return h;
+        }
         // A fillet ball touching where the tool touches, on the same side: free there, the corner is not too sharp.
         const l = Math.hypot(sx, sy, 1);
         if (centre(x - rho * sx / l, y - rho * sy / l) <= h + r + rho / l + SLACK) {
@@ -107,7 +111,7 @@ export function filletedDrop(index: TriangleIndex, profile: ToolProfile, opts: {
     const E = 1e-3;
     const at = (x: number, y: number): number => {
         const h = plain(x, y);
-        if (centre(x, y) <= h + fillet + SLACK) {
+        if (h <= opts.floor + 1e-9 || centre(x, y) <= h + fillet + SLACK) {
             return h;
         }
         const tried = from(x, y, h, (plain(x + E, y) - plain(x - E, y)) / (2 * E), (plain(x, y + E) - plain(x, y - E)) / (2 * E));
