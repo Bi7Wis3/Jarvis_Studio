@@ -39,6 +39,9 @@ export function checkPassShaping(p: PassShaping): void {
     }
 }
 
+/** A pass turns from up to down (or back) only once it has gone back by more than this: less is the ripple of a level face. */
+const RIPPLE = 0.002;
+
 const lengthOf = (pts: Vec3[]): number => pts.reduce((sum, q, i) => i ? sum + Math.hypot(q[0] - pts[i - 1][0], q[1] - pts[i - 1][1], q[2] - pts[i - 1][2]) : 0, 0);
 const closed = (pts: Vec3[]): boolean => pts.length > 2 && Math.hypot(pts[0][0] - pts[pts.length - 1][0], pts[0][1] - pts[pts.length - 1][1]) < 1e-9;
 
@@ -79,6 +82,9 @@ export function shapePasses(lines: Vec3[][], p: PassShaping, step: number, tip: 
     for (const pts of out) {
         let from = 0;
         let sense = 0;
+        // The last point reached going the current way, and how far the pass has gone back since.
+        let turn = 0;
+        let back = 0;
         const close = (to: number) => {
             const piece = pts.slice(from, to + 1);
             if (piece.length >= 2) {
@@ -89,12 +95,29 @@ export function shapePasses(lines: Vec3[][], p: PassShaping, step: number, tip: 
             const run = Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]);
             const rise = pts[i][2] - pts[i - 1][2];
             const s = Math.abs(rise) > steep * run + 1e-9 ? Math.sign(rise) : 0;
-            if (s && sense && s !== sense) {
-                close(i - 1);
-                from = i - 1;
-                sense = s;
-            } else if (s) {
-                sense = s;
+            if (!s) {
+                continue;
+            }
+            if (!sense) {
+                // No way yet: the first rise or fall past the ripple sets it.
+                back += rise;
+                if (Math.abs(back) > RIPPLE) {
+                    sense = Math.sign(back);
+                    turn = i;
+                    back = 0;
+                }
+            } else if (s === sense) {
+                turn = i;
+                back = 0;
+            } else {
+                back += Math.abs(rise);
+                if (back > RIPPLE) {
+                    close(turn);
+                    from = turn;
+                    sense = -sense;
+                    turn = i;
+                    back = 0;
+                }
             }
         }
         close(pts.length - 1);

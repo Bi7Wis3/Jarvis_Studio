@@ -233,7 +233,8 @@ themselves (`dropExact.ts`, closed form for flat, ball, bull-nose and pointed en
   radii. No fillets (the reference has none). Not built: Flow mode, Cutting mode, Pass direction, Flip, tangent
   propagation, Propagate along Z, chaining tolerance, Use multi-axis and its tilts, smoothing, feed optimisation.
 - Pass options (2026-12-06; Project, Morph, Flow, Parallel, Radial, Scallop, Pencil; `passes3d.ts`). Up/down milling: Don't
-  care, Up milling or Down milling; a pass is split where its slope turns and each piece is cut the chosen way; slopes
+  care, Up milling or Down milling; a pass is split where its slope turns (only once it has gone back by more than 0.002 mm, so the ripple of a level
+  face does not split it) and each piece is cut the chosen way; slopes
   within the up/down shallow angle are cut as they come (our reading of the option names; the help digest has no
   text for them). Minimum fragment length: pieces of a pass shorter than this are left out. Fragment extension
   distance: open pieces are carried on straight along their own direction at both ends, never below the part.
@@ -249,9 +250,11 @@ themselves (`dropExact.ts`, closed form for flat, ball, bull-nose and pointed en
   would lift the fillet ball by less than 0.002 mm is left as it is (the facets of a meshed hollow face are such
   corners). A radius no
   larger than the tool's changes nothing. The foot of the part's outside walls is not rounded (the stock's bottom is
-  not a face). Planning takes several times as long with fillets on: measured on the owner's part with a 6 mm ball and a 3.3 mm
-  fillet, one placement of the tool costs about seven times a plain one on average (one in ten placements needs the
-  search, and under 1 in 100 ends up higher).
+  not a face). Where a corner is rounded the height is 0.002 mm under the ideal fillet (so it meets the plain height
+  without a step) and the place the fillet ball rests is found on a kept lattice down to about 0.003 mm and then
+  closed in on, which can leave a few tenths of a micron more. Planning takes about ten times as long with fillets
+  on, because every placement also drops the fillet ball: measured on the owner's part (215,812 triangles, 6 mm
+  ball, 3.3 mm fillet, quiet machine) a Parallel at a 4 mm stepover took 143 s against 14 s plain.
 - Machining boundary and slope (2026-12-06; Parallel, Radial, Scallop, Spiral, Morphed spiral, Pencil, Project,
   Morph, Contour, Pocket, Horizontal (not Flow, which has no boundary in the reference form); the slope not on Pocket and Horizontal; `limits3d.ts`). Stored on the
   operation itself (`boundary`, `slope`); absent means none, and with none every path is as before. Boundary modes:

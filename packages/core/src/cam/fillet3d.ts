@@ -58,42 +58,86 @@ export function filletedDrop(index: TriangleIndex, profile: ToolProfile, opts: {
     // A corner that would lift the fillet ball by less than this counts as not sharper than the fillet: the facets
     // of a meshed hollow face are such corners, and each would otherwise be searched.
     const SLACK = 2e-3;
+    // The fillet ball's centre height is looked up on a fine lattice and kept, so the points along a pass share
+    // nearly all of the looking. A lattice point is a true free place for the fillet ball, so the height found is
+    // never lower than the rounded corner's own: the lattice only leaves a little more on it.
+    const q = rho / 6;
+    // Lattice points are counted in the finest lattice's steps (about 0.003 mm): the coarse lattice is every
+    // FINE-th of them, the finer ones lie between.
+    const FINE = 2 ** Math.max(0, Math.ceil(Math.log2(q / 0.004)));
+    const u = q / FINE;
+    const kept = new Map<number, number>();
+    const onLattice = (i: number, j: number): number => {
+        const key = (i + 33554432) * 67108864 + (j + 33554432);
+        let v = kept.get(key);
+        if (v === undefined) {
+            v = centre(i * u, j * u);
+            kept.set(key, v);
+        }
+        return v;
+    };
     const lowest = (x: number, y: number): number => {
         // The lowest the tool's centre may be: under some free fillet ball's centre within rho of it.
-        const g = (dx: number, dy: number) => centre(x + dx, y + dy) - Math.sqrt(Math.max(0, rho * rho - dx * dx - dy * dy));
-        let bx = 0;
-        let by = 0;
-        let best = g(0, 0);
-        for (const share of [0.4, 0.75, 1]) {
-            for (let k = 0; k < 8; k++) {
-                const a = 2 * Math.PI * (k + (share > 0.6 ? 0.5 : 0)) / 8;
-                const dx = share * rho * Math.cos(a);
-                const dy = share * rho * Math.sin(a);
-                const v = g(dx, dy);
-                if (v < best) {
-                    best = v;
-                    bx = dx;
-                    by = dy;
+        let best = Infinity;
+        let bi = 0;
+        let bj = 0;
+        const look = (i: number, j: number): void => {
+            const dx = i * u - x;
+            const dy = j * u - y;
+            const d2 = dx * dx + dy * dy;
+            if (d2 > rho * rho) {
+                return;
+            }
+            const v = onLattice(i, j) - Math.sqrt(rho * rho - d2);
+            if (v < best) {
+                best = v;
+                bi = i;
+                bj = j;
+            }
+        };
+        const j1 = Math.floor((y + rho) / q);
+        const i1 = Math.floor((x + rho) / q);
+        for (let j = Math.ceil((y - rho) / q); j <= j1; j++) {
+            for (let i = Math.ceil((x - rho) / q); i <= i1; i++) {
+                look(i * FINE, j * FINE);
+            }
+        }
+        // Closer in about the best place, on ever finer lattices.
+        for (let step = FINE / 2; step >= 1; step /= 2) {
+            // Walking on while a neighbour is lower: the low place may run along a groove.
+            for (let turns = 0; turns < 12; turns++) {
+                const ci = bi;
+                const cj = bj;
+                for (let b = -1; b <= 1; b++) {
+                    for (let a = -1; a <= 1; a++) {
+                        if (a || b) {
+                            look(ci + a * step, cj + b * step);
+                        }
+                    }
+                }
+                if (bi === ci && bj === cj) {
+                    break;
                 }
             }
         }
-        for (let step = rho / 5; step > 1e-4; step /= 2) {
-            let moved = true;
-            for (let turns = 0; moved && turns < 8; turns++) {
-                moved = false;
-                for (const [ux, uy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
-                    const dx = bx + ux * step;
-                    const dy = by + uy * step;
-                    if (dx * dx + dy * dy > rho * rho) {
-                        continue;
-                    }
-                    const v = g(dx, dy);
-                    if (v < best - 1e-12) {
-                        best = v;
-                        bx = dx;
-                        by = dy;
-                        moved = true;
-                    }
+        // The fillet ball's centre height can fall off a cliff (beside an upright wall), and the lowest place is
+        // then right at the cliff's foot, between lattice points: closed in on along the line towards the tool.
+        const px = bi * u;
+        const py = bj * u;
+        const reach = Math.hypot(x - px, y - py);
+        if (reach > 1e-9) {
+            let lo = 0;
+            let hi = Math.min(1, 1.5 * u / reach);
+            for (let k = 0; k < 7; k++) {
+                const t = (lo + hi) / 2;
+                const dx = (px - x) * (1 - t);
+                const dy = (py - y) * (1 - t);
+                const v = centre(x + dx, y + dy) - Math.sqrt(Math.max(0, rho * rho - dx * dx - dy * dy));
+                if (v < best) {
+                    best = v;
+                    lo = t;
+                } else {
+                    hi = t;
                 }
             }
         }
@@ -117,7 +161,8 @@ export function filletedDrop(index: TriangleIndex, profile: ToolProfile, opts: {
         if (plainStands(x, y, h, (plain(x + E, y) - plain(x - E, y)) / (2 * E), (plain(x, y + E) - plain(x, y - E)) / (2 * E))) {
             return h;
         }
-        return Math.max(h, lowest(x, y));
+        // Less the slack, so the height does not jump where the test above starts to say yes.
+        return Math.max(h, lowest(x, y) - SLACK);
     };
     return { at, plainStands };
 }

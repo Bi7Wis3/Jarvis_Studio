@@ -31,9 +31,12 @@ describe('pass options of the surface strategies', { timeout: 300000 }, () => {
 
     it('splits a pass where the slope turns and runs every piece up, or down', () => {
         const up = shapePasses([hill], { ...base, upDownMilling: 'up' }, 0.5, flatTip);
-        expect(up).toEqual([[[0, 0, 0], [5, 0, 5], [10, 0, 5]], [[15, 0, 0], [10, 0, 5]]]);
+        expect(up).toEqual([[[0, 0, 0], [5, 0, 5]], [[15, 0, 0], [10, 0, 5], [5, 0, 5]]]);
         const down = shapePasses([hill], { ...base, upDownMilling: 'down' }, 0.5, flatTip);
-        expect(down).toEqual([[[10, 0, 5], [5, 0, 5], [0, 0, 0]], [[10, 0, 5], [15, 0, 0]]]);
+        expect(down).toEqual([[[5, 0, 5], [0, 0, 0]], [[5, 0, 5], [10, 0, 5], [15, 0, 0]]]);
+        // The ripple of a level face does not split a pass.
+        const rippled: Vec3[] = Array.from({ length: 40 }, (_, i): Vec3 => [i, 0, i % 2 ? 0.001 : 0]);
+        expect(shapePasses([rippled], { ...base, upDownMilling: 'up' }, 0.5, flatTip)).toEqual([rippled]);
         // Slopes within the shallow angle are cut as they come.
         expect(shapePasses([hill], { ...base, upDownMilling: 'up', upDownShallowAngle: 50 }, 0.5, flatTip)).toEqual([hill]);
     });
