@@ -47,29 +47,36 @@ const closed = (pts: Vec3[]): boolean => pts.length > 2 && Math.hypot(pts[0][0] 
 
 /**
  * Puts into `into` the points the straight way from a to b needs to stay within `fine` of the part where the part
- * stands above it: the way lifted onto `tip`. Nothing where the straight way is clear.
+ * stands above it: the way lifted onto `tip`. The part's own shape under the way is followed while looking, so a
+ * wall anywhere along it is found. Returns how far the part stands above the straight way at most.
  */
-function lifted(a: Vec3, b: Vec3, tip: (x: number, y: number) => number, fine: number, into: Vec3[]): void {
-    const at = (t: number): Vec3 => {
+function lifted(a: Vec3, b: Vec3, tip: (x: number, y: number) => number, fine: number, into: Vec3[]): number {
+    let above = 0;
+    // A point of the lifted way, with the part's height there.
+    const at = (t: number): [Vec3, number] => {
         const x = a[0] + (b[0] - a[0]) * t;
         const y = a[1] + (b[1] - a[1]) * t;
-        return [x, y, Math.max(a[2] + (b[2] - a[2]) * t, tip(x, y))];
+        const line = a[2] + (b[2] - a[2]) * t;
+        const part = tip(x, y);
+        above = Math.max(above, part - line);
+        return [[x, y, Math.max(line, part)], part];
     };
-    const piece = (t0: number, p0: Vec3, t1: number, p1: Vec3, depth: number): void => {
+    const piece = (t0: number, p0: Vec3, h0: number, t1: number, p1: Vec3, h1: number, depth: number): void => {
         if (depth >= 18) {
             return;
         }
         const tm = (t0 + t1) / 2;
-        const mid = at(tm);
-        const off = (p: Vec3, share: number) => Math.abs(p[2] - p0[2] - (p1[2] - p0[2]) * share) > fine;
-        if (!off(mid, 0.5) && !off(at((t0 + tm) / 2), 0.25) && !off(at((tm + t1) / 2), 0.75)) {
+        const [mid, hm] = at(tm);
+        const off = ([p, h]: [Vec3, number], share: number) => Math.abs(p[2] - p0[2] - (p1[2] - p0[2]) * share) > fine || Math.abs(h - h0 - (h1 - h0) * share) > fine;
+        if (!off([mid, hm], 0.5) && !off(at((t0 + tm) / 2), 0.25) && !off(at((tm + t1) / 2), 0.75)) {
             return;
         }
-        piece(t0, p0, tm, mid, depth + 1);
+        piece(t0, p0, h0, tm, mid, hm, depth + 1);
         into.push(mid);
-        piece(tm, mid, t1, p1, depth + 1);
+        piece(tm, mid, hm, t1, p1, h1, depth + 1);
     };
-    piece(0, a, 1, b, 0);
+    piece(0, a, tip(a[0], a[1]), 1, b, tip(b[0], b[1]), 0);
+    return above;
 }
 
 /** The end carried on along its own direction by `distance`, a point every `step` and wherever the part asks, never below `tip`. */
@@ -191,9 +198,8 @@ export function leadArc(pts: Vec3[], radius: number, tolerance: number, top: num
         }
         if (arc[0][2] <= top + 1e-9 && arc.every((q) => q[2] >= tip(q[0], q[1]) - 1e-6)) {
             // Between the arc's points too: the part may stand up there.
-            const stands: Vec3[] = [];
-            [...arc, s].forEach((q, j, all) => j && lifted(all[j - 1], q, tip, tolerance / 4, stands));
-            if (!stands.length) {
+            const all = [...arc, s];
+            if (!all.some((q, j) => j > 0 && lifted(all[j - 1], q, tip, tolerance / 4, []) > tolerance / 4)) {
                 return arc;
             }
         }

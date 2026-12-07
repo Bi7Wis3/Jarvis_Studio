@@ -728,24 +728,33 @@ function trueOutline(loop: P2[], z: number, e: number, exact: (x: number, y: num
         if (depth >= 7 || len < 4 * e) {
             return;
         }
-        // Unit normal towards the area.
+        // Unit normal, towards the area if `side` has it right.
         const [nx, ny] = [-side * (b[1] - a[1]) / len, side * (b[0] - a[0]) / len];
         const [mx, my] = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
         const at = (d: number): boolean => allowed(mx + d * nx, my + d * ny);
         const inside = at(e);
-        if (inside && !at(-e)) {
+        if (inside !== at(-e)) {
             return;
         }
-        // The edge is farther off: towards the area when even e inside is not in it, away from it otherwise.
-        const dir = inside ? -1 : 1;
+        // The edge is farther off. Looked for on both sides, the likelier first: towards the area when the middle
+        // is not in it, away from it otherwise.
+        let dir = inside ? -1 : 1;
         let near = e;
         let far = 0;
         for (const d of [len / 8, len / 4, len / 2, len]) {
-            if (d > near && at(dir * d) !== inside) {
+            if (d <= near) {
+                continue;
+            }
+            if (at(dir * d) !== inside) {
                 far = d;
                 break;
             }
-            near = Math.max(near, d);
+            if (at(-dir * d) !== inside) {
+                far = d;
+                dir = -dir;
+                break;
+            }
+            near = d;
         }
         if (!far) {
             return;
