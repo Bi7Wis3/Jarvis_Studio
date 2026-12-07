@@ -12,6 +12,7 @@ import {
 import { holdSplineLengths, measureSplineLength } from './sketchSplineLength';
 import { equationDistances, holdEquations } from './sketchEquationCurve';
 import { afterSolve } from './solverHooks';
+import { roomyStart } from './solverMemory';
 
 /** Reserved ids: the fixed origin and the two sketch axes (lines through it). */
 export const ORIGIN = 'origin';
@@ -22,11 +23,17 @@ const AXIS_V_END = 'axis-v-end';
 
 let wrapper: GcsWrapper | null = null;
 let loading: Promise<void> | null = null;
+let loadedFrom: string | undefined;
 
 /** Loads the WASM solver. In the browser the .wasm file is located by `wasmUrl` (a Vite ?url import). */
 export function loadSolver(wasmUrl?: string): Promise<void> {
+    loadedFrom = wasmUrl ?? loadedFrom;
     loading ??= (async () => {
-        const module = await init_planegcs_module(wasmUrl ? { locateFile: () => wasmUrl } : undefined);
+        // With room where the binary can be had (by its address, or from disk in tests); else, or should that fail,
+        // as the package starts it.
+        const plain = () => init_planegcs_module(loadedFrom ? { locateFile: () => loadedFrom! } : undefined);
+        const onDisk = !!(globalThis as { process?: { versions?: { node?: string } } }).process?.versions?.node;
+        const module = loadedFrom || onDisk ? await init_planegcs_module(roomyStart(loadedFrom) as never).catch(plain) : await plain();
         wrapper = new GcsWrapper(new module.GcsSystem(), module);
     })();
     return loading;
@@ -911,11 +918,27 @@ export function solveGeometry(g0: SketchGeometry, drag?: Drag): SolveResult {
     return result;
 }
 
+/** The solver ran out of memory: it cannot be used again, so a fresh one is started. */
+const TOO_LARGE = 'This sketch is too large for the solver. Use fewer instances, or split the sketch.';
+
 function solveOnce(g: SketchGeometry, drag?: Drag): SolveResult {
     if (!wrapper) {
         return { geometry: g, dof: -1, ok: false, conflicting: [], redundant: [] };
     }
-    const gcs = wrapper;
+    try {
+        return solveWith(wrapper, g, drag);
+    } catch (e) {
+        if (e instanceof WebAssembly.RuntimeError) {
+            wrapper = null;
+            loading = null;
+            void loadSolver();
+            throw new Error(TOO_LARGE);
+        }
+        throw e;
+    }
+}
+
+function solveWith(gcs: GcsWrapper, g: SketchGeometry, drag?: Drag): SolveResult {
     gcs.clear_data();
     const pulled = new Map(drag?.targets.map((t) => [t.point, t]));
     // Block instances are rigid bodies: their points are solved, held together by their frame (sketchBlockRigid.ts).
