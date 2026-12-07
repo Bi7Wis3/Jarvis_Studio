@@ -201,7 +201,7 @@ export function morphToolpath(op: MorphOperation, g: JobGeometry, picked: Operat
             // Up or down milling sets the way each piece runs; otherwise open passes may go back and forth.
             const backwards = p.upDownMilling === 'any' && !chains[0].closed && p.bothWays && k % 2 === 1;
             const lines = limitRuns(ctx, runsAlong(ctx, backwards ? [...pass].reverse() : pass, h.bottom)).map((r) => r.pts);
-            runs.push(...shapePasses(lines, p, ctx.step, (x, y) => tipAt(ctx, x, y)).map((pts) => ({ pts, level: h.bottom })));
+            runs.push(...shapePasses(lines, p, ctx.step, (x, y) => tipAt(ctx, x, y), tolerance).map((pts) => ({ pts, level: h.bottom })));
         });
         if (runs.length) {
             any = true;

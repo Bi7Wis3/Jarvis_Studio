@@ -130,7 +130,7 @@ export function projectToolpath(op: ProjectOperation, g: JobGeometry, picked: Op
         }
     }
     const tip = (x: number, y: number) => tipAt(ctx, x, y);
-    lines = shapePasses(lines, p, ctx.step, tip);
+    lines = shapePasses(lines, p, ctx.step, tip, tolerance);
     if (ctx.allowed) {
         // Ends carried on by the pass options are cut back at the boundary.
         lines = limitRuns(ctx, lines.map((pts) => ({ pts, level: h.bottom })), false).map((r) => r.pts);

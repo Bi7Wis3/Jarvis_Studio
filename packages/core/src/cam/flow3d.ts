@@ -195,7 +195,7 @@ export function flowToolpath(op: FlowOperation, g: JobGeometry, picked: Operatio
                 lines.push(...limitRuns(ctx, runsAlong(ctx, xy, h.bottom)).map((r) => r.pts));
             }
         }
-        runs.push(...shapePasses(lines, p, ctx.step, (x, y) => tipAt(ctx, x, y)).map((pts) => ({ pts, level: h.bottom })));
+        runs.push(...shapePasses(lines, p, ctx.step, (x, y) => tipAt(ctx, x, y), ctx.tolerance).map((pts) => ({ pts, level: h.bottom })));
     });
     if (!runs.length) {
         throw new Error(`No pass is left: none lies over the part as the tool sees it, or every piece is shorter than the minimum fragment length${ctx.allowed || ctx.slope ? ', or outside the machining boundary or the slope range' : ''}`);

@@ -45,32 +45,65 @@ const RIPPLE = 0.002;
 const lengthOf = (pts: Vec3[]): number => pts.reduce((sum, q, i) => i ? sum + Math.hypot(q[0] - pts[i - 1][0], q[1] - pts[i - 1][1], q[2] - pts[i - 1][2]) : 0, 0);
 const closed = (pts: Vec3[]): boolean => pts.length > 2 && Math.hypot(pts[0][0] - pts[pts.length - 1][0], pts[0][1] - pts[pts.length - 1][1]) < 1e-9;
 
-/** The end carried on along its own direction by `distance`, a point every `step`, never below `tip`. */
-function carriedOn(end: Vec3, before: Vec3, distance: number, step: number, tip: (x: number, y: number) => number): Vec3[] {
+/**
+ * Puts into `into` the points the straight way from a to b needs to stay within `fine` of the part where the part
+ * stands above it: the way lifted onto `tip`. Nothing where the straight way is clear.
+ */
+function lifted(a: Vec3, b: Vec3, tip: (x: number, y: number) => number, fine: number, into: Vec3[]): void {
+    const at = (t: number): Vec3 => {
+        const x = a[0] + (b[0] - a[0]) * t;
+        const y = a[1] + (b[1] - a[1]) * t;
+        return [x, y, Math.max(a[2] + (b[2] - a[2]) * t, tip(x, y))];
+    };
+    const piece = (t0: number, p0: Vec3, t1: number, p1: Vec3, depth: number): void => {
+        if (depth >= 18) {
+            return;
+        }
+        const tm = (t0 + t1) / 2;
+        const mid = at(tm);
+        const off = (p: Vec3, share: number) => Math.abs(p[2] - p0[2] - (p1[2] - p0[2]) * share) > fine;
+        if (!off(mid, 0.5) && !off(at((t0 + tm) / 2), 0.25) && !off(at((tm + t1) / 2), 0.75)) {
+            return;
+        }
+        piece(t0, p0, tm, mid, depth + 1);
+        into.push(mid);
+        piece(tm, mid, t1, p1, depth + 1);
+    };
+    piece(0, a, 1, b, 0);
+}
+
+/** The end carried on along its own direction by `distance`, a point every `step` and wherever the part asks, never below `tip`. */
+function carriedOn(end: Vec3, before: Vec3, distance: number, step: number, tip: (x: number, y: number) => number, fine: number): Vec3[] {
     const d = [end[0] - before[0], end[1] - before[1], end[2] - before[2]];
     const l = Math.hypot(d[0], d[1], d[2]);
     if (!(l > 1e-12)) {
         return [];
     }
     const n = Math.max(1, Math.ceil(distance / step - 1e-9));
-    return Array.from({ length: n }, (_, i): Vec3 => {
+    const out: Vec3[] = [];
+    let last = end;
+    for (let i = 0; i < n; i++) {
         const s = distance * (i + 1) / n;
         const x = end[0] + d[0] / l * s;
         const y = end[1] + d[1] / l * s;
-        return [x, y, Math.max(end[2] + d[2] / l * s, tip(x, y))];
-    });
+        const q: Vec3 = [x, y, Math.max(end[2] + d[2] / l * s, tip(x, y))];
+        lifted(last, q, tip, fine, out);
+        out.push(q);
+        last = q;
+    }
+    return out;
 }
 
 /**
  * The pieces of passes as they are cut: short ones left out, open ones carried on at their ends, and for up or down
  * milling split where the slope turns, each piece turned to run the wanted way.
  */
-export function shapePasses(lines: Vec3[][], p: PassShaping, step: number, tip: (x: number, y: number) => number): Vec3[][] {
+export function shapePasses(lines: Vec3[][], p: PassShaping, step: number, tip: (x: number, y: number) => number, tolerance = 0.001): Vec3[][] {
     let out = lines.filter((pts) => pts.length >= 2 && lengthOf(pts) >= p.minimumFragmentLength - 1e-9);
     if (p.fragmentExtension > 0) {
         out = out.map((pts) => closed(pts) ? pts : [
-            ...carriedOn(pts[0], pts[1], p.fragmentExtension, step, tip).reverse(), ...pts,
-            ...carriedOn(pts[pts.length - 1], pts[pts.length - 2], p.fragmentExtension, step, tip),
+            ...carriedOn(pts[0], pts[1], p.fragmentExtension, step, tip, tolerance / 4).reverse(), ...pts,
+            ...carriedOn(pts[pts.length - 1], pts[pts.length - 2], p.fragmentExtension, step, tip, tolerance / 4),
         ]);
     }
     if (p.upDownMilling === 'any') {
@@ -157,7 +190,12 @@ export function leadArc(pts: Vec3[], radius: number, tolerance: number, top: num
             arc.push([s[0] + u[0] * along, s[1] + u[1] * along, s[2] + up]);
         }
         if (arc[0][2] <= top + 1e-9 && arc.every((q) => q[2] >= tip(q[0], q[1]) - 1e-6)) {
-            return arc;
+            // Between the arc's points too: the part may stand up there.
+            const stands: Vec3[] = [];
+            [...arc, s].forEach((q, j, all) => j && lifted(all[j - 1], q, tip, tolerance / 4, stands));
+            if (!stands.length) {
+                return arc;
+            }
         }
     }
     return [];

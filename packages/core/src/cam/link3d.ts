@@ -362,7 +362,7 @@ export function shapeRuns(ctx: RunContext, runs: Run[], settings: Partial<PassSh
     const limited = ctx.allowed || ctx.slope;
     return {
         ctx: { ...ctx, leads: { in: p.leadInRadius, out: p.leadOutRadius }, ...(limited ? { limited: true } : {}) },
-        runs: limitRuns(ctx, runs).flatMap((run) => shapePasses([run.pts], p, ctx.step, (x, y) => Math.max(tipAt(ctx, x, y), run.level, ctx.heights.bottom))
+        runs: limitRuns(ctx, runs).flatMap((run) => shapePasses([run.pts], p, ctx.step, (x, y) => Math.max(tipAt(ctx, x, y), run.level, ctx.heights.bottom), ctx.tolerance)
             .map((pts) => ({ pts, level: run.level }))),
     };
 }
