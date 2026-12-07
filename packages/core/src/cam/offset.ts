@@ -1,7 +1,7 @@
 // Offsetting flat regions (Clipper, in integers of 0.00001 mm) and small helpers on closed loops.
 
 import ClipperLib from 'clipper-lib';
-import type { P2 } from './geometry';
+import type { Chain, P2, PlanarRegion } from './geometry';
 
 /** Outer loop counter-clockwise, holes clockwise; closed, the last point not repeated. */
 export interface Region2 {
@@ -197,16 +197,25 @@ export function minusNearLoops(regions: Region2[], loops: P2[][], radius: number
 export function safeOffset(regions: Region2[], delta: number, tolerance: number): Region2[] {
     // Tangent corners stand out by about the sag over the cosine of the half step: a little under the tolerance keeps them within it.
     const out = offsetRegions(regions, delta, tolerance * 0.9);
-    const want = Math.abs(delta);
-    const edges: { a: P2; b: P2; lo: P2; hi: P2 }[] = [];
+    const edges: Edge[] = [];
     for (const r of regions) {
         for (const loop of r.outer.length < 3 ? [] : regionLoops(r)) {
-            loop.forEach((a, i) => {
-                const b = loop[(i + 1) % loop.length];
-                edges.push({ a, b, lo: [Math.min(a[0], b[0]), Math.min(a[1], b[1])], hi: [Math.max(a[0], b[0]), Math.max(a[1], b[1])] });
-            });
+            loop.forEach((a, i) => edges.push(edgeOf(a, loop[(i + 1) % loop.length])));
         }
     }
+    const fix = clearOf(edges, Math.abs(delta), tolerance);
+    return out.map((r) => ({ outer: fix(r.outer), holes: r.holes.map(fix) }));
+}
+
+interface Edge { a: P2; b: P2; lo: P2; hi: P2 }
+
+const edgeOf = (a: P2, b: P2): Edge => ({ a, b, lo: [Math.min(a[0], b[0]), Math.min(a[1], b[1])], hi: [Math.max(a[0], b[0]), Math.max(a[1], b[1])] });
+
+/**
+ * Moves every point and straight piece of a closed loop out to at least `want` from the edges: straight pieces
+ * across round corners are replaced by pairs tangent to the true arc (standing out up to `tolerance`).
+ */
+function clearOf(edges: Edge[], want: number, tolerance: number): (loop: P2[]) => P2[] {
     const nearest = (a: P2, b: P2): { d: number; q: P2 } => {
         const lo = [Math.min(a[0], b[0]) - want, Math.min(a[1], b[1]) - want];
         const hi = [Math.max(a[0], b[0]) + want, Math.max(a[1], b[1]) + want];
@@ -223,7 +232,7 @@ export function safeOffset(regions: Region2[], delta: number, tolerance: number)
         return best;
     };
     const pushOut = (p: P2, q: P2, d: number): P2 => d > 1e-12 ? [q[0] + (p[0] - q[0]) * want / d, q[1] + (p[1] - q[1]) * want / d] : p;
-    const fix = (loop: P2[]): P2[] => {
+    return (loop: P2[]): P2[] => {
         const pts = loop.map((p) => {
             const n = nearest(p, p);
             return n.d < want ? pushOut(p, n.q, n.d) : p;
@@ -260,7 +269,97 @@ export function safeOffset(regions: Region2[], delta: number, tolerance: number)
         });
         return result;
     };
-    return out.map((r) => ({ outer: fix(r.outer), holes: r.holes.map(fix) }));
+}
+
+/** Distance from p to an open polyline. */
+export function toLine(p: P2, line: P2[]): number {
+    let d = Infinity;
+    for (let i = 0; i + 1 < line.length; i++) {
+        d = Math.min(d, toSegment(p, line[i], line[i + 1]).d);
+    }
+    return line.length === 1 ? Math.hypot(p[0] - line[0][0], p[1] - line[0][1]) : d;
+}
+
+/**
+ * The tool centre's path beside an open line, `distance` from it on its left (looking from its first point to its
+ * last; on its right when `right`), from beside its first point to beside its last. Never nearer the line than
+ * `distance`; its inner corners are trimmed and its outer ones rounded. Null when nothing of that side is left (the
+ * line folds back on itself too tightly for the tool).
+ */
+export function lineOffset(line: P2[], distance: number, tolerance: number, right = false): P2[] | null {
+    const pts = line.filter((p, i) => i === 0 || Math.hypot(p[0] - line[i - 1][0], p[1] - line[i - 1][1]) > 1e-9);
+    if (pts.length < 2 || !(distance > 0)) {
+        return null;
+    }
+    const co = new ClipperLib.ClipperOffset(2, Math.max(tolerance * 0.9, 1e-6) * SCALE);
+    co.AddPath(toPath(pts), ClipperLib.JoinType.jtRound, ClipperLib.EndType.etOpenRound);
+    const tree = new ClipperLib.PolyTree();
+    co.Execute(tree, distance * SCALE);
+    const edges: Edge[] = [];
+    for (let i = 0; i + 1 < pts.length; i++) {
+        edges.push(edgeOf(pts[i], pts[i + 1]));
+    }
+    const fix = clearOf(edges, distance, tolerance);
+    // Outer loops counter-clockwise and holes clockwise: walking either, the band round the line is on the left.
+    const loops = fromTree(tree).flatMap(regionLoops).filter((l) => l.length >= 3).map(fix);
+    // Beside `at`, square to the direction from p to q.
+    const side = (at: P2, p: P2, q: P2): P2 => {
+        const l = Math.hypot(q[0] - p[0], q[1] - p[1]);
+        const s = right ? -1 : 1;
+        return [at[0] - s * distance * (q[1] - p[1]) / l, at[1] + s * distance * (q[0] - p[0]) / l];
+    };
+    const n = pts.length;
+    const first = side(pts[0], pts[0], pts[1]);
+    const last = side(pts[n - 1], pts[n - 2], pts[n - 1]);
+    const onLoop = (p: P2): { loop: number; i: number; q: P2; d: number } => {
+        let best = { loop: -1, i: 0, q: p, d: Infinity };
+        loops.forEach((l, k) => l.forEach((a, i) => {
+            const t = toSegment(p, a, l[(i + 1) % l.length]);
+            if (t.d < best.d) {
+                best = { loop: k, i, q: t.q, d: t.d };
+            }
+        }));
+        return best;
+    };
+    const a = onLoop(first);
+    const b = onLoop(last);
+    const near = 10 * tolerance + 1e-6;
+    if (a.loop < 0 || a.loop !== b.loop || a.d > near || b.d > near) {
+        return null;
+    }
+    // On the left the band is walked against the line's direction, on the right along it.
+    const [from, to] = right ? [a, b] : [b, a];
+    const loop = startAt(loops[a.loop], from.i, from.q);
+    const run: P2[] = [];
+    const end = loop.length;
+    if (end < 2) {
+        return null;
+    }
+    // Where `to` falls along the loop started at `from`.
+    let stop = -1;
+    let stopAt = Infinity;
+    loop.forEach((p, i) => {
+        const t = toSegment(to.q, p, loop[(i + 1) % end]);
+        if (t.d < stopAt - 1e-12) {
+            stopAt = t.d;
+            stop = i;
+        }
+    });
+    for (let i = 0; i <= stop; i++) {
+        run.push(loop[i]);
+    }
+    run.push(to.q);
+    const path = run.filter((p, i) => i === 0 || Math.hypot(p[0] - run[i - 1][0], p[1] - run[i - 1][1]) > 1e-9);
+    return right ? path : path.reverse();
+}
+
+/** Closed loops, one inside another making a hole, as regions (even-odd: an outline inside a hole is a region again). */
+export function evenOddRegions(loops: P2[][]): Region2[] {
+    const c = new ClipperLib.Clipper(0);
+    c.AddPaths(loops.filter((l) => l.length >= 3).map(toPath), ClipperLib.PolyType.ptSubject, true);
+    const tree = new ClipperLib.PolyTree();
+    c.Execute(ClipperLib.ClipType.ctUnion, tree, ClipperLib.PolyFillType.pftEvenOdd, ClipperLib.PolyFillType.pftEvenOdd);
+    return fromTree(tree);
 }
 
 /** The middle of a loop's box, for messages. */
@@ -294,4 +393,40 @@ export function startAt(loop: P2[], i: number, q: P2): P2[] {
         return [...loop.slice(next), ...loop.slice(0, next)];
     }
     return [q, ...loop.slice(next), ...loop.slice(0, next)];
+}
+
+/**
+ * Lines (ticked sketches) seen along the tool: closed ones at each height as regions, one inside another a hole;
+ * open ones as they are. A line that is not level (not square to the tool) is refused.
+ */
+export function levelOutlines(chains: Chain[], tolerance: number): { regions: PlanarRegion[]; open: { z: number; line: P2[] }[] } {
+    const closed = new Map<number, { z: number; loops: P2[][] }>();
+    const open: { z: number; line: P2[] }[] = [];
+    for (const c of chains) {
+        if (!c.points.length) {
+            continue;
+        }
+        const zs = c.points.map((p) => p[2]);
+        const [lo, hi] = [Math.min(...zs), Math.max(...zs)];
+        const xy = c.points.map((p): P2 => [p[0], p[1]]);
+        if (hi - lo > Math.max(tolerance, 1e-6)) {
+            const [x, y] = loopMiddle(xy);
+            throw new Error(`The sketch line at X${Number(x.toFixed(3))} Y${Number(y.toFixed(3))} is not square to the tool: it rises ${Number((hi - lo).toFixed(4))} mm along it`);
+        }
+        const z = (lo + hi) / 2;
+        if (!c.closed) {
+            open.push({ z, line: xy });
+            continue;
+        }
+        if (Math.abs(loopArea(xy)) < 1e-12) {
+            continue;
+        }
+        // Outlines on one plane go together, so one inside another is a hole in it.
+        const key = Math.round(z * 1e5);
+        const group = closed.get(key) ?? { z, loops: [] };
+        group.loops.push(xy);
+        closed.set(key, group);
+    }
+    const regions = [...closed.values()].flatMap(({ z, loops }) => evenOddRegions(loops).map((r): PlanarRegion => ({ z, outer: r.outer, holes: r.holes })));
+    return { regions, open };
 }

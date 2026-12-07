@@ -132,11 +132,62 @@ initial and peck height) and ends with a rapid to the retract height.
 
 **2D Contour.** Around the outside of picked outlines and inside openings, climb or conventional, roughing passes,
 multiple depths, radial and axial stock to leave, horizontal lead-in and lead-out (radius, sweep, straight piece).
-Compensation is worked out in the toolpath (GRBL has none).
+Compensation is worked out in the toolpath (GRBL has none). Later: ticked sketches, open lines, finishing overlap and
+ramp (below).
 
 **2D Pocket.** Clears inside the picked floor's outline around islands with passes from the inside outwards plus
 clean-up of what they leave, optional finishing pass along the walls, multiple depths, stock to leave, helix ramp
-(angle, diameter, clearance) or plunge.
+(angle, diameter, clearance) or plunge. Later: ticked sketches, zig-zag and profile ramps, maximum ramp stepdown,
+finishing overlap and leads (below).
+
+**Contour and pocket: sketches, open lines, overlap, ramps and pocket leads (2026-12-08).** Sources: docs/CAM_FORMS_2D.md
+and docs/CAM_OPTIONS.md, 2D Contour and 2D Pocket. The manual gives option names, not behaviour, for most of these:
+what follows is our reading of the usual machining meaning unless it says otherwise.
+- Sketches as geometry (both). The Geometry tab has a Sketches section as Trace has: whole sketches of the part are
+  ticked. Their lines are read off the saved sketch and joined end to end; each must be level (square to the tool) or
+  the operation says so. Closed outlines on one plane are taken even-odd: one inside another is an opening (contour:
+  cut inside it) or an island (pocket: kept clear at every depth, as a sketch has no island top), and one inside that
+  an outline again. The sketch's height is the outline's height, so Bottom From Contour cuts at the sketch's plane;
+  other heights apply as for picked faces. A pocket refuses an open line.
+- Open contours (2D Contour, open sketch lines only). The tool runs beside the line on its left, looking from its first
+  point to its last (the first drawn piece sets the direction); Reverse (a tick in the Sketches section, standing for
+  the reference's Reverse button) puts it on the right, and turns closed sketch outlines inside out (inside the outer
+  outline, outside the ones within it). Climb or conventional then picks the direction of travel along that side. The
+  pass is the line offset by the tool radius plus the radial stock: inside corners trimmed, outside corners rounded,
+  never nearer the line than that distance; it runs from beside the first point to beside the last. Roughing passes
+  and multiple depths work as for closed outlines. Lead-in at the start and lead-out at the end use the same arc and
+  straight piece as closed passes, shrunk (or left out) until they keep the full distance from the line carried on
+  far past both ends and never cross it, so they stay on the tool's side. Tangential extension distance (Geometry
+  tab; and Separate tangential end extension with its own distance) carries the line on straight past its ends before
+  it is offset. Tabs are laid along an open pass too. Picked edges still stand for the closed outline they belong to.
+- Finishing overlap (2D Contour; 2D Pocket under Finishing pass). After a closed pass returns to its start it runs on
+  along itself by this distance (lap after lap if longer than the pass), then leads out from there. Tabs on the
+  overlapped stretch are lifted over as on the first lap. Open passes have no overlap.
+- Ramp (2D Contour, a ticked section on the Linking tab, as in the reference): ramping angle (2 degrees), maximum ramp
+  stepdown (the most it drops in one turn of the pass; starts at the maximum roughing stepdown) and ramp clearance
+  height (2.5 mm). Each level is reached along the pass itself: the ramp starts the clearance height above the level
+  before (the top for the first, never above the feed height) and ends at the pass's start on the level, so the pass
+  is then cut whole at the level. Beside an open line it goes back and forth along the start of the pass, ending
+  where the pass begins. Where tabs stand the ramp keeps above their top over the circle the tool's centre must keep
+  out of (the tab's width plus the tool, measured straight). The ramp runs at the plunge feedrate. The reference's
+  Helical ramp diameter and Minimum ramp diameter on this form are not used (our contour ramp has no helix).
+- Ramp types (2D Pocket): Plunge, Zig-zag, Profile and Helix (reference order). Zig-zag: back and forth along a
+  straight line inside the area the tool may reach, as long as the helical ramp diameter (shorter, down to a tenth of
+  the tool diameter, where that does not fit; otherwise a plunge), then once along it flat, then straight to the
+  nearest point of the first pass. Profile: down along the first pass to be cut, arriving at its start (a plunge
+  when that pass is shorter than the circle a tenth of the tool diameter across). Maximum ramp stepdown (new
+  operations: half the tool diameter) caps the drop per turn of a helix or profile and per there-and-back of a
+  zig-zag. All ramps start at the ramp clearance height above the level before and are never steeper than the ramping
+  angle. Not built: Predrill (needs Pre-Drilled Position(s) picks), Smooth Profile, Ramp radial clearance, Minimum
+  ramp diameter as its own field (the minimum is fixed at a tenth of the tool diameter).
+- Lead-in and lead-out for pockets (Linking tab, Leads & transitions): horizontal radius, sweep angle and linear
+  distance, Same as lead-in, as for 2D Contour. Our reading: they apply to the finishing pass along the walls (the
+  reference's Leads on all finishing passes suggests that is where they go); without a finishing pass there are none.
+  The arcs lie inside the area the tool may reach and are shrunk or left out when they would leave it. New pockets
+  start with lead-in on (as on the owner's screen) at a tenth of the tool diameter; operations saved before have
+  none. The lead feedrates show on the Tool tab while they are in use. Vertical lead radius and Perpendicular are
+  not built (for 2D Contour neither).
+- Operations saved before these settings plan exactly as before (checked move for move against the previous code).
 
 **Tabs (2D Contour, Geometry tab).** A ticked section: tab shape (rectangular or triangular), tab width, tab height
 and tab distance. Tabs are bridges left at the bottom of the cut so a part cut free of the stock stays held. They
@@ -384,9 +435,10 @@ an oriented spindle stop and a shift away from the wall, which GRBL and our mach
 deep drilling (gun drilling) needs a gun drill and through-tool coolant that the tool library does not describe, and
 its fields are not in the manual. Probe is a probing cycle, not a cut, and its fields are not known. Circular pocket
 milling, Bore milling and Thread milling are not in the drill list: the Circular, Bore and Thread operations make the
-same motion with their full options. No rigid tapping (GRBL has no spindle-synchronised feed). Contour and pocket: sketches as
-geometry, open contours, tabs placed at picked points, rest machining, feed optimization, smoothing, finishing overlap, ramp types other than
-helix and plunge, lead-in for pockets, wall and floor finishing strategies. A pocket follows the floor's outline, so
+same motion with their full options. No rigid tapping (GRBL has no spindle-synchronised feed). Contour and pocket: tabs placed at picked points, rest
+machining, feed optimization, smoothing, wall and floor finishing strategies, stock contours, the Predrill and Smooth
+Profile ramp types, ramp radial clearance, vertical lead radii and Perpendicular leads, open contours from picked edges
+(an edge still brings its closed outline), finishing overlap and leads on more than one finishing pass (one is built). A pocket follows the floor's outline, so
 walls must be vertical. Contour leads are checked against their own outline only. A straight plunge is not checked
 against the tool's ability to cut at its centre. Feed height for a hole below a pocket floor assumes the pocket is
 cut first. Machines: one kind (3-axis milling), no posts to choose from, no tool-length or fixture checks.

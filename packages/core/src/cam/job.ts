@@ -332,6 +332,22 @@ export interface ContourParams {
     tabHeight?: number;
     /** Tabs are spread evenly, about this far apart along the outline. */
     tabDistance?: number;
+    // Added later: absent on operations saved before them, which then cut as they did.
+    /** Ticked sketches: the tool on the other side of their lines (inside a closed outline, on the right of an open line). */
+    reverse?: boolean;
+    /** Open lines are carried on straight past their start (and their end, unless it has its own) by this much. */
+    tangentialExtension?: number;
+    separateEndExtension?: boolean;
+    tangentialEndExtension?: number;
+    /** A closed pass runs on past its start by this much before leading out. */
+    finishingOverlap?: number;
+    /** Down to each level along the pass at the ramp angle, in place of straight down. */
+    ramp?: boolean;
+    rampAngle?: number;
+    /** Most the ramp drops in one turn round a closed pass (or one way and back along an open one). */
+    rampMaxStepdown?: number;
+    /** Height above the level being cut where the ramp begins. */
+    rampClearance?: number;
 }
 
 export const TAB_SHAPES = ['rectangular', 'triangular'] as const;
@@ -342,7 +358,7 @@ export interface ContourOperation extends OperationBase {
     contour: ContourParams;
 }
 
-export const RAMP_TYPES = ['helix', 'plunge'] as const;
+export const RAMP_TYPES = ['helix', 'plunge', 'profile', 'zigzag'] as const;
 
 export interface PocketParams {
     tolerance: number;
@@ -363,6 +379,15 @@ export interface PocketParams {
     helixDiameter: number;
     /** Height above the level being cut where the ramp begins. */
     rampClearance: number;
+    // Added later: absent on operations saved before them, which then cut as they did.
+    /** Most a ramp drops in one turn of a helix or profile, or one way and back along a zig-zag. */
+    rampMaxStepdown?: number;
+    /** The finishing pass runs on past its start by this much. */
+    finishingOverlap?: number;
+    /** Arc leads onto and off the finishing pass, inside the pocket. */
+    leadIn?: ContourLead;
+    leadOut?: ContourLead;
+    sameAsLeadIn?: boolean;
 }
 
 export interface PocketOperation extends OperationBase {

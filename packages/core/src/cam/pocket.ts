@@ -1,10 +1,11 @@
 // 2D pocket: clears a flat floor inside its walls and around its islands with concentric passes, innermost first.
 
 import type { OperationGeometry, P2 } from './geometry';
-import { newFaceOperation, resolveHeights, unitScale, type JobGeometry, type PocketOperation } from './job';
+import { leads, tangentAt, walk } from './contour';
+import { newFaceOperation, resolveHeights, unitScale, type ContourLead, type JobGeometry, type PocketOperation } from './job';
 import { arcPieces, pathWriter, where } from './moves';
 import {
-    insideRegion, loopMiddle, minusNearLoops, offsetRegions, regionLoops, safeOffset, segmentInside, startNearest, toLoops,
+    insideRegion, levelOutlines, loopLength, loopMiddle, minusNearLoops, offsetRegions, regionLoops, safeOffset, segmentInside, startNearest, toLoops,
     type Region2,
 } from './offset';
 import { depthLevels, type Toolpath } from './toolpath';
@@ -53,6 +54,11 @@ export function newPocketOperation(id: string, name: string, tool: CamTool): Poc
             rampAngle: 2,
             helixDiameter: round(0.95 * diameter),
             rampClearance: 2.5,
+            rampMaxStepdown: round(diameter / 2),
+            finishingOverlap: 0,
+            leadIn: { on: true, radius: round(diameter / 10), sweep: 90, length: round(diameter / 10) },
+            leadOut: { on: true, radius: round(diameter / 10), sweep: 90, length: round(diameter / 10) },
+            sameAsLeadIn: true,
         },
     };
 }
@@ -61,8 +67,14 @@ export function newPocketOperation(id: string, name: string, tool: CamTool): Poc
 type Step =
     | { type: 'plunge'; at: P2 }
     | { type: 'helix'; centre: P2; radius: number; endAngle: number }
+    /** Down along the loop, arriving at its first point. */
+    | { type: 'profile'; pts: P2[] }
+    /** Down back and forth from a to b, then once along it flat: ends at b. */
+    | { type: 'zigzag'; a: P2; b: P2 }
     | { type: 'link'; to: P2 }
-    | { type: 'loop'; pts: P2[] };
+    | { type: 'lead'; pts: P2[] }
+    /** Round the loop and back to its first point, then on along the overlap and the lead out. */
+    | { type: 'loop'; pts: P2[]; after?: P2[]; out?: P2[] };
 
 interface LoopToCut {
     pts: P2[];
@@ -72,6 +84,8 @@ interface LoopToCut {
     group: number;
     /** May be entered by a helix when nothing around it has been cut. */
     ramp: boolean;
+    /** The pass along the walls: overlap and leads. */
+    finishing?: boolean;
 }
 
 export function pocketToolpath(op: PocketOperation, g: JobGeometry, picked: OperationGeometry): Toolpath {
@@ -109,10 +123,35 @@ export function pocketToolpath(op: PocketOperation, g: JobGeometry, picked: Oper
     if (!(radialStock >= 0) || !(axialStock >= 0)) {
         throw new Error('The stock to leave cannot be less than 0');
     }
-    if (p.rampType === 'helix' && (!(p.rampAngle > 0) || p.rampAngle >= 90 || !(p.helixDiameter > 0) || !(p.rampClearance >= 0))) {
+    if (p.rampType !== 'plunge' && (!(p.rampAngle > 0) || p.rampAngle >= 90 || !(p.helixDiameter > 0) || !(p.rampClearance >= 0))) {
         throw new Error('The ramp angle must be between 0 and 90 degrees, the helix diameter more than 0 and the ramp clearance 0 or more');
     }
-    if (!picked.regions.length) {
+    const rampStep = p.rampMaxStepdown ?? Infinity;
+    if (!(rampStep > 0)) {
+        throw new Error('The maximum ramp stepdown must be more than 0');
+    }
+    const rampSlope = Math.tan(p.rampAngle * Math.PI / 180);
+    const overlap = p.finishingOverlap ?? 0;
+    if (!(overlap >= 0)) {
+        throw new Error('The finishing overlap cannot be less than 0');
+    }
+    const leadIn: ContourLead | undefined = p.leadIn?.on ? p.leadIn : undefined;
+    const leadOut: ContourLead | undefined = (p.sameAsLeadIn ?? true) ? leadIn : p.leadOut?.on ? p.leadOut : undefined;
+    for (const lead of [leadIn, leadOut]) {
+        if (lead && (!(lead.radius >= 0) || !(lead.length >= 0) || !(lead.sweep >= 0) || lead.sweep > 180)) {
+            throw new Error('Lead radii and lengths cannot be less than 0, and the sweep must be 0 to 180 degrees');
+        }
+    }
+    if (p.finishingPass && ((leadIn && !(f.leadIn > 0)) || (leadOut && !(f.leadOut > 0)))) {
+        throw new Error('The lead-in and lead-out feedrates must be more than 0');
+    }
+    // Closed sketch outlines are pockets too, one inside another an island.
+    const chains = picked.chains ?? [];
+    if (chains.some((c) => !c.closed)) {
+        throw new Error('A ticked sketch has an open line: only closed outlines can bound a pocket');
+    }
+    const regions = [...picked.regions, ...(chains.length ? levelOutlines(chains, Math.max(p.tolerance, 0.000001)).regions : [])];
+    if (!regions.length) {
         throw new Error('Pick the floor of the pocket');
     }
     const tolerance = Math.max(p.tolerance, 0.000001);
@@ -123,7 +162,7 @@ export function pocketToolpath(op: PocketOperation, g: JobGeometry, picked: Oper
     const w = pathWriter(op.linking);
     let clearance = -Infinity;
 
-    for (const region of picked.regions) {
+    for (const region of regions) {
         if (region.outer.length < 3) {
             throw new Error('The pocket has no outline');
         }
@@ -181,7 +220,7 @@ export function pocketToolpath(op: PocketOperation, g: JobGeometry, picked: Oper
             }
             const finishing: LoopToCut[] = finish.flatMap((r) => {
                 group++;
-                return regionLoops(r).map((l) => ({ pts: sense(l), within: [r], group, ramp: true }));
+                return regionLoops(r).map((l) => ({ pts: sense(l), within: [r], group, ramp: true, finishing: true }));
             });
 
             // What the flat end does not reach (inner corners, the middle of the last ring) gets passes of its own.
@@ -243,7 +282,7 @@ export function pocketToolpath(op: PocketOperation, g: JobGeometry, picked: Oper
                     const s = ccw ? 1 : -1;
                     const start = Math.max(z, Math.min(feedZ, above + p.rampClearance));
                     const drop = start - z;
-                    const turn = drop / (rh * Math.tan(p.rampAngle * Math.PI / 180));
+                    const turn = drop / (rh * Math.min(rampSlope, rampStep / (2 * Math.PI * rh)));
                     if (turn / (2 * Math.PI) > 2000) {
                         throw new Error('The ramp angle gives more than 2000 turns of the helix');
                     }
@@ -263,11 +302,55 @@ export function pocketToolpath(op: PocketOperation, g: JobGeometry, picked: Oper
                         w.feed('cut', on(endAngle + s * 2 * Math.PI * j / m, z), f.cutting);
                     }
                     down = true;
+                } else if (step.type === 'profile') {
+                    const start = Math.max(z, Math.min(feedZ, above + p.rampClearance));
+                    const drop = start - z;
+                    const length = loopLength(step.pts);
+                    const travel = drop / Math.min(rampSlope, rampStep / length);
+                    if (travel / length > 2000) {
+                        throw new Error('The ramp angle gives more than 2000 turns along the pass');
+                    }
+                    const end = length * Math.ceil(travel / length);
+                    const along = drop > 1e-9 ? walk(step.pts, true, end - travel, end) : [step.pts[0]];
+                    goTo(along[0]);
+                    w.rapid([along[0][0], along[0][1], feedZ]);
+                    w.feed('plunge', [along[0][0], along[0][1], start], f.plunge);
+                    let run = 0;
+                    along.slice(1).forEach((q, j) => {
+                        run += Math.hypot(q[0] - along[j][0], q[1] - along[j][1]);
+                        w.feed('plunge', [q[0], q[1], start - drop * Math.min(1, run / travel)], f.plunge);
+                    });
+                    w.feed('plunge', [step.pts[0][0], step.pts[0][1], z], f.plunge);
+                    down = true;
+                } else if (step.type === 'zigzag') {
+                    const { a, b } = step;
+                    const start = Math.max(z, Math.min(feedZ, above + p.rampClearance));
+                    const drop = start - z;
+                    const length = Math.hypot(b[0] - a[0], b[1] - a[1]);
+                    const slope = Math.min(rampSlope, rampStep / (2 * length));
+                    const cycles = drop > 1e-9 ? Math.ceil(drop / (2 * length * slope) - 1e-9) : 0;
+                    if (cycles > 2000) {
+                        throw new Error('The ramp angle gives more than 2000 zig-zags');
+                    }
+                    goTo(a);
+                    w.rapid([a[0], a[1], feedZ]);
+                    w.feed('plunge', [a[0], a[1], start], f.plunge);
+                    for (let j = 0; j < cycles; j++) {
+                        w.feed('plunge', [b[0], b[1], start - drop * (2 * j + 1) / (2 * cycles)], f.plunge);
+                        w.feed('plunge', [a[0], a[1], start - drop * (2 * j + 2) / (2 * cycles)], f.plunge);
+                    }
+                    // Once along it at the level, so the floor of the ramp is flat.
+                    w.feed('cut', [b[0], b[1], z], f.cutting);
+                    down = true;
                 } else if (step.type === 'link') {
                     w.feed('cut', [step.to[0], step.to[1], z], f.cutting);
+                } else if (step.type === 'lead') {
+                    step.pts.forEach((q) => w.feed('lead', [q[0], q[1], z], f.leadIn));
                 } else {
                     step.pts.slice(1).forEach((q) => w.feed('cut', [q[0], q[1], z], f.cutting));
                     w.feed('cut', [step.pts[0][0], step.pts[0][1], z], f.cutting);
+                    step.after?.forEach((q) => w.feed('cut', [q[0], q[1], z], f.cutting));
+                    step.out?.forEach((q) => w.feed('lead', [q[0], q[1], z], f.leadOut));
                 }
             }
             const at = w.at()!;
@@ -298,39 +381,111 @@ export function pocketToolpath(op: PocketOperation, g: JobGeometry, picked: Oper
                 });
                 return pick;
             };
-            let index = at ? nearest(at) : 0;
-            let item = left[index];
+            let index: number = at ? nearest(at) : 0;
+            let item: LoopToCut = left[index];
             let pts: P2[] = at ? startNearest(item.pts, at) : item.pts;
             let start: P2 = pts[0];
-            if (at && segmentInside(at, start, item.within)) {
-                plan.push({ type: 'link', to: start });
+            // The finishing pass: leads inside the area onto and off it, and the overlap past its start.
+            const finishing: boolean = !!item.finishing;
+            const after = finishing && overlap > 0 ? walk(pts, true, 0, overlap).slice(1) : [];
+            const end = after.length ? after[after.length - 1] : start;
+            const into: P2[] = finishing && leadIn ? fitLead(leadIn, 'into', start, tangentAt(pts, 0), item.within) : [];
+            const out: P2[] = finishing && leadOut ? fitLead(leadOut, 'out', end, tangentAt(pts, after.length ? overlap : 0), item.within) : [];
+            const target = into.length ? into[0] : start;
+            const from = at && segmentInside(at, target, item.within) ? null : cut.length ? reentry(target, item.within, cut) : null;
+            if (at && segmentInside(at, target, item.within)) {
+                plan.push({ type: 'link', to: target });
+            } else if (from) {
+                // Down where the tool has already been, then across.
+                plan.push({ type: 'plunge', at: from }, { type: 'link', to: target });
+            } else if (into.length) {
+                plan.push({ type: 'plunge', at: target });
             } else {
-                // Down where the tool has already been, then across; or a fresh entry.
-                const from = cut.length ? reentry(start, item.within, cut) : null;
-                if (from) {
-                    plan.push({ type: 'plunge', at: from }, { type: 'link', to: start });
+                // A fresh entry.
+                const fresh = item.ramp && item.within.length === 1;
+                const helix = p.rampType === 'helix' && fresh ? fitHelix(item.within[0], p.helixDiameter / 2, 0.05 * diameter) : null;
+                const zigzag = p.rampType === 'zigzag' && fresh ? fitZigzag(item.within[0], p.helixDiameter, 0.1 * diameter) : null;
+                if (helix) {
+                    // Out of the helix straight to the nearest point of the area's loops: that way stays inside it.
+                    index = nearest(helix.centre);
+                    item = left[index];
+                    pts = startNearest(item.pts, helix.centre);
+                    start = pts[0];
+                    const angle = Math.atan2(start[1] - helix.centre[1], start[0] - helix.centre[0]);
+                    plan.push({ type: 'helix', centre: helix.centre, radius: helix.radius, endAngle: angle }, { type: 'link', to: start });
+                } else if (zigzag && segmentInside(zigzag.b, startNearest(left[nearest(zigzag.b)].pts, zigzag.b)[0], left[nearest(zigzag.b)].within)) {
+                    // Likewise out of the zig-zag's end.
+                    index = nearest(zigzag.b);
+                    item = left[index];
+                    pts = startNearest(item.pts, zigzag.b);
+                    start = pts[0];
+                    plan.push({ type: 'zigzag', a: zigzag.a, b: zigzag.b }, { type: 'link', to: start });
+                } else if (p.rampType === 'profile' && item.ramp && loopLength(pts) >= 0.1 * Math.PI * diameter) {
+                    plan.push({ type: 'profile', pts });
                 } else {
-                    const helix = p.rampType === 'helix' && item.ramp && item.within.length === 1
-                        ? fitHelix(item.within[0], p.helixDiameter / 2, 0.05 * diameter) : null;
-                    if (helix) {
-                        // Out of the helix straight to the nearest point of the area's loops: that way stays inside it.
-                        index = nearest(helix.centre);
-                        item = left[index];
-                        pts = startNearest(item.pts, helix.centre);
-                        start = pts[0];
-                        const angle = Math.atan2(start[1] - helix.centre[1], start[0] - helix.centre[0]);
-                        plan.push({ type: 'helix', centre: helix.centre, radius: helix.radius, endAngle: angle }, { type: 'link', to: start });
-                    } else {
-                        plan.push({ type: 'plunge', at: start });
+                    plan.push({ type: 'plunge', at: start });
+                }
+            }
+            if (into.length) {
+                plan.push({ type: 'lead', pts: [...into.slice(1), start] });
+            }
+            left.splice(index, 1);
+            const extra = into.length || out.length || after.length ? { after, out } : {};
+            plan.push({ type: 'loop', pts, ...extra });
+            cut.push(pts);
+            at = out.length ? out[out.length - 1] : end;
+            if (!into.length && !out.length && !after.length) {
+                at = start;
+            }
+        }
+        return plan;
+    }
+
+    /** A lead into (or out of) a loop of the finishing pass, inside the area, shrunk until it fits; none when nothing does. */
+    function fitLead(lead: ContourLead, which: 'into' | 'out', M: P2, t: P2, within: Region2[]): P2[] {
+        // The area lies on the left of a loop run counter-clockwise round the outside, clockwise round an island.
+        for (const scale of [1, 0.5, 0.25, 0.125, 0.0625]) {
+            const line = leads(M, t, ccw, lead, scale, tolerance)[which];
+            if (!line.length) {
+                return [];
+            }
+            const full = which === 'into' ? [...line, M] : [M, ...line];
+            if (full.every((q, i) => i === 0 || segmentInside(full[i - 1], q, within))) {
+                return line;
+            }
+        }
+        return [];
+    }
+
+    /** A straight line inside the area for a zig-zag ramp: as long as asked, or shorter down to the minimum. */
+    function fitZigzag(area: Region2, wanted: number, least: number): { a: P2; b: P2 } | null {
+        const lengths: number[] = [];
+        for (let l = wanted; l > least; l *= 0.75) {
+            lengths.push(l);
+        }
+        lengths.push(Math.min(wanted, least));
+        for (const l of lengths) {
+            const tries: P2[] = [loopMiddle(area.outer)];
+            for (const r of [...offsetRegions([area], -l / 2, tolerance), ...offsetRegions([area], -Math.min(l / 2, least) / 2, tolerance)]) {
+                const step = Math.max(1, Math.floor(r.outer.length / 16));
+                tries.push(loopMiddle(r.outer), ...r.outer.filter((_, i) => i % step === 0));
+            }
+            for (const c of tries) {
+                if (!insideRegion(c, area)) {
+                    continue;
+                }
+                for (let k = 0; k < 12; k++) {
+                    const angle = k * Math.PI / 12;
+                    const d: P2 = [Math.cos(angle) * l / 2, Math.sin(angle) * l / 2];
+                    const a: P2 = [c[0] - d[0], c[1] - d[1]];
+                    const b: P2 = [c[0] + d[0], c[1] + d[1]];
+                    if (insideRegion(a, area) && insideRegion(b, area) && segmentInside(a, b, [area])) {
+                        return { a, b };
                     }
                 }
             }
-            left.splice(index, 1);
-            plan.push({ type: 'loop', pts });
-            cut.push(pts);
-            at = start;
         }
-        return plan;
+        return null;
     }
 
     /** A point the tool has cut at, inside the area, from which a straight move reaches `to`. */

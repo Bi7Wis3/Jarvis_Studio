@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
-import { newTool } from '@jarvis/core/cam';
+import { newTool, num, unitScale, type CamOperation, type MillOperation } from '@jarvis/core/cam';
 import type { Part, Project } from '@jarvis/core';
 import type { CadKernel } from '../cad/kernel.js';
 import type { MeshService } from '../meshes.js';
@@ -238,6 +238,77 @@ describe('CAM jobs', () => {
         const paths = (await jobs.preview(contour.job)).operations;
         expect(paths[1].error).toBeNull();
         expect(paths[1].path!.moves.some((m) => m.kind === 'cut')).toBe(true);
+    });
+
+    it('plans a contour and a pocket from ticked sketches, an open line as an open contour, and old operations as before', async () => {
+        const jobs = setup();
+        const line = (id: string, a: string, b: string) => ({ id, kind: 'line', a, b });
+        const sketches = [
+            {
+                id: 'box', op: 'sketch', name: 'Box', sketch: {
+                    plane: 'top', offset: 10, profiles: [], geometry: {
+                        points: [{ id: 'a', u: -12, v: -6 }, { id: 'b', u: 12, v: -6 }, { id: 'c', u: 12, v: 6 }, { id: 'd', u: -12, v: 6 }],
+                        curves: [line('1', 'a', 'b'), line('2', 'b', 'c'), line('3', 'c', 'd'), line('4', 'd', 'a')], constraints: [],
+                    },
+                },
+            },
+            { id: 'open', op: 'sketch', name: 'Line', sketch: { plane: 'top', offset: 10, profiles: [], geometry: { points: [{ id: 'a', u: -10, v: 0 }, { id: 'b', u: 10, v: 0 }], curves: [line('l', 'a', 'b')], constraints: [] } } },
+        ];
+        (jobs as unknown as { store: ProjectStore }).store.mutate((draft) => {
+            draft.parts[0].features = sketches as unknown as Part['features'];
+        });
+        const { job, operation: contour } = jobs.saveOperation(undefined, { type: 'contour2d', toolId: 't1', geometry: { faces: [], sketches: ['box'] } });
+        const pocket = jobs.saveOperation(job.id, { type: 'pocket2d', toolId: 't1', geometry: { faces: [], sketches: ['box'] } });
+        const open = jobs.saveOperation(job.id, { type: 'contour2d', toolId: 't1', geometry: { faces: [], sketches: ['open'] } });
+        const result = await jobs.preview(open.job);
+        for (const planned of result.operations) {
+            expect(planned.error).toBeNull();
+            // The sketch lies on the block's top, 1 mm under the stock's top: the bottom is at its height.
+            expect(planned.path!.lowestZ).toBeCloseTo(-1, 9);
+        }
+        const mill = (contour as MillOperation).tool;
+        const r = num(mill.body, 'diameter') * unitScale(mill) / 2;
+        const cutsOf = (i: number) => result.operations[i].path!.moves.filter((m) => m.kind === 'cut' && Math.abs(m.to[2] + 1) < 1e-9);
+        // The sketch's rectangle, 24 x 12 mm, in machining X and Y: the contour runs round it a tool radius out.
+        const xs = cutsOf(0).map((m) => m.to[0]);
+        const ys = cutsOf(0).map((m) => m.to[1]);
+        expect(Math.max(...xs) - Math.min(...xs)).toBeCloseTo(24 + 2 * r, 6);
+        expect(Math.max(...ys) - Math.min(...ys)).toBeCloseTo(12 + 2 * r, 6);
+        // The pocket stays a tool radius inside it.
+        const px = cutsOf(1).map((m) => m.to[0]);
+        expect(Math.min(...px) - Math.min(...xs)).toBeCloseTo(2 * r, 6);
+        // The open line: one side of it only, a tool radius off, from end to end.
+        const side = cutsOf(2);
+        const lineY = (Math.max(...ys) + Math.min(...ys)) / 2;
+        expect(side.every((m) => Math.abs(Math.abs(m.to[1] - lineY) - r) < 1e-6 && Math.sign(m.to[1] - lineY) === Math.sign(side[0].to[1] - lineY))).toBe(true);
+        const moves = result.operations[2].path!.moves;
+        const length = moves.reduce((sum, m, i) => m.kind === 'cut' && Math.abs(m.to[2] + 1) < 1e-9 ? sum + Math.hypot(m.to[0] - moves[i - 1].to[0], m.to[1] - moves[i - 1].to[1]) : sum, 0);
+        expect(length).toBeCloseTo(20, 6);
+        // A pocket cannot take an open line.
+        const wrong = jobs.saveOperation(job.id, { id: pocket.operation.id, geometry: { faces: [], sketches: ['open'] } });
+        expect((await jobs.preview(wrong.job)).operations[1].error).toBe('A ticked sketch has an open line: only closed outlines can bound a pocket');
+        jobs.saveOperation(job.id, { id: pocket.operation.id, geometry: { faces: [], sketches: ['box'] } });
+
+        // Operations saved before the new settings existed plan as before, and keep none of them when saved again.
+        const later = { contour: ['reverse', 'tangentialExtension', 'separateEndExtension', 'tangentialEndExtension', 'finishingOverlap', 'ramp', 'rampAngle', 'rampMaxStepdown', 'rampClearance'],
+            pocket: ['rampMaxStepdown', 'finishingOverlap', 'leadIn', 'leadOut', 'sameAsLeadIn'] };
+        const strip = (op: CamOperation) => {
+            const copy = structuredClone(op) as unknown as Record<string, Record<string, unknown>>;
+            const key = op.type === 'pocket2d' ? 'pocket' : 'contour';
+            for (const name of later[key]) {
+                delete copy[key][name];
+            }
+            return copy as unknown as CamOperation;
+        };
+        const now = jobs.job(job.id);
+        const old = { ...now, operations: now.operations.map(strip) };
+        (jobs as unknown as { store: ProjectStore }).store.mutate((draft) => {
+            draft.cam = { jobs: [old] };
+        });
+        const before = await jobs.preview(old);
+        expect(before.operations.map((o) => o.path!.moves)).toEqual(result.operations.map((o) => o.path!.moves));
+        const resaved = jobs.saveOperation(job.id, { id: contour.id, name: 'Renamed' }).operation as unknown as { contour: Record<string, unknown> };
+        expect(Object.keys(resaved.contour).filter((k) => later.contour.includes(k))).toEqual([]);
     });
 
     it('saves and plans the later drilling cycles, and plans a drill saved before them as before', async () => {

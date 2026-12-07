@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { OperationGeometry, P2, PlanarRegion } from './geometry';
+import type { Chain, OperationGeometry, P2, PlanarRegion } from './geometry';
 import type { JobGeometry, Vec3 } from './job';
 import { insideRegion, loopArea, toLoops } from './offset';
 import { newPocketOperation, pocketToolpath } from './pocket';
@@ -188,5 +188,91 @@ describe('2D pocket', { timeout: 30000 }, () => {
         expect(() => pocketToolpath(op(), g, picked([{ z: -5, outer: [], holes: [] }]))).toThrow('The pocket has no outline');
         const ball = newPocketOperation('p', 'P', mill(6, 3));
         expect(() => pocketToolpath(ball, g, picked([pocket]))).toThrow('flat end');
+    });
+
+    describe('ticked sketches, ramps, overlap and leads', () => {
+        const chain = (pts: P2[], closed = true, z = -5): Chain => ({ points: pts.map(([x, y]) => [x, y, z]), closed });
+        const sketched = (chains: Chain[]): OperationGeometry => ({ regions: [], holes: [], problems: [], chains });
+        const ramps = (path: Toolpath) => pieces(path, ['plunge']).filter(({ from, to }) => Math.hypot(to[0] - from[0], to[1] - from[1]) > 1e-9);
+
+        it('clears inside closed sketch outlines, one inside another an island', () => {
+            const path = pocketToolpath(op(), g, sketched([chain(rect(40, 30)), chain(circle(4, 6, 2))]));
+            keepsClear(path, pocket, 3);
+            expect(uncut(path, pocket, 3, 3)).toEqual([]);
+            expect(path.lowestZ).toBeCloseTo(-5, 9);
+            expect(() => pocketToolpath(op(), g, sketched([chain([[0, 0], [10, 0]], false)]))).toThrow('only closed outlines can bound a pocket');
+        });
+
+        it('ramps along the first pass with a profile ramp, inside the pocket and never steeper than set', () => {
+            const o = op();
+            o.pocket.rampType = 'profile';
+            const path = pocketToolpath(o, g, picked([pocket]));
+            const down = ramps(path);
+            expect(down.length).toBeGreaterThan(4);
+            for (const { from, to } of down) {
+                expect((from[2] - to[2]) / Math.hypot(to[0] - from[0], to[1] - from[1])).toBeLessThanOrEqual(Math.tan(2 * Math.PI / 180) * (1 + 1e-6));
+            }
+            expect(Math.max(...down.map((d) => d.from[2]))).toBeCloseTo(2.5, 6);
+            expect(Math.min(...down.map((d) => d.to[2]))).toBeCloseTo(-5, 6);
+            keepsClear(path, pocket, 3);
+            expect(uncut(path, pocket, 3, 3)).toEqual([]);
+        });
+
+        it('ramps back and forth along a straight line with a zig-zag ramp', () => {
+            const o = op();
+            o.pocket.rampType = 'zigzag';
+            const plain: PlanarRegion = { z: -5, outer: rect(40, 30), holes: [] };
+            const path = pocketToolpath(o, g, picked([plain]));
+            const down = ramps(path);
+            expect(down.length).toBeGreaterThan(4);
+            const [a, b] = [down[0].from, down[0].to];
+            for (const { from, to } of down) {
+                expect((from[2] - to[2]) / Math.hypot(to[0] - from[0], to[1] - from[1])).toBeLessThanOrEqual(Math.tan(2 * Math.PI / 180) * (1 + 1e-6));
+                // Always between the same two points, as long as the helical ramp diameter.
+                for (const q of [from, to]) {
+                    expect(Math.min(Math.hypot(q[0] - a[0], q[1] - a[1]), Math.hypot(q[0] - b[0], q[1] - b[1]))).toBeLessThan(1e-9);
+                }
+            }
+            expect(Math.hypot(b[0] - a[0], b[1] - a[1])).toBeCloseTo(5.7, 9);
+            expect(Math.min(...down.map((d) => d.to[2]))).toBeCloseTo(-5, 6);
+            keepsClear(path, plain, 3);
+            expect(uncut(path, plain, 3, 3)).toEqual([]);
+        });
+
+        it('holds every turn of the helix to the maximum ramp stepdown', () => {
+            const o = op();
+            o.pocket.rampMaxStepdown = 0.05;
+            const down = ramps(pocketToolpath(o, g, picked([{ z: -5, outer: rect(40, 30), holes: [] }])));
+            expect(down.length).toBeGreaterThan(20);
+            // The helix is fitted inside the innermost pass, so its radius is read off its points.
+            const cx = down.reduce((sum, d) => sum + d.to[0], 0) / down.length;
+            const cy = down.reduce((sum, d) => sum + d.to[1], 0) / down.length;
+            const r = Math.hypot(down[0].to[0] - cx, down[0].to[1] - cy);
+            expect(down.every((d) => Math.abs(Math.hypot(d.to[0] - cx, d.to[1] - cy) - r) < 0.02)).toBe(true);
+            for (const { from, to } of down) {
+                expect((from[2] - to[2]) / Math.hypot(to[0] - from[0], to[1] - from[1])).toBeLessThanOrEqual(0.05 / (2 * Math.PI * r) * 1.01);
+            }
+        });
+
+        it('leads onto and off the finishing pass inside the pocket, and runs on past its start by the overlap', () => {
+            const plain = op();
+            plain.pocket.finishingPass = true;
+            const o = op();
+            Object.assign(o.pocket, { finishingPass: true, finishingOverlap: 4, leadIn: { on: true, radius: 1, sweep: 90, length: 1 }, sameAsLeadIn: true });
+            const before = pocketToolpath(plain, g, picked([{ z: -5, outer: rect(40, 30), holes: [] }]));
+            const path = pocketToolpath(o, g, picked([{ z: -5, outer: rect(40, 30), holes: [] }]));
+            const leadMoves = pieces(path, ['lead']).filter(({ from, to }) => from[2] === -5 && to[2] === -5);
+            expect(leadMoves.length).toBeGreaterThan(4);
+            keepsClear(path, { z: -5, outer: rect(40, 30), holes: [] }, 3);
+            const cut = (p: Toolpath) => pieces(p, ['cut', 'lead']).filter(({ from, to }) => from[2] === -5 && to[2] === -5 && toLoops([to[0], to[1]], [rect(40, 30)]).d < 3 + 0.02 && toLoops([from[0], from[1]], [rect(40, 30)]).d < 3 + 0.02)
+                .reduce((sum, { from, to }) => sum + Math.hypot(to[0] - from[0], to[1] - from[1]), 0);
+            // Along the walls: the overlap more than before (the leads touch the wall pass only where they meet it).
+            expect(cut(path) - cut(before)).toBeGreaterThan(4 - 1e-6);
+            expect(cut(path) - cut(before)).toBeLessThan(4 + 0.5);
+            // Without a finishing pass there are no leads.
+            const rough = op();
+            Object.assign(rough.pocket, { leadIn: { on: true, radius: 1, sweep: 90, length: 1 } });
+            expect(pieces(pocketToolpath(rough, g, picked([pocket])), ['lead'])).toEqual([]);
+        });
     });
 });

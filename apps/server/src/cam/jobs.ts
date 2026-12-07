@@ -69,11 +69,18 @@ const contour = z.object({
     leadIn: lead, leadOut: lead, sameAsLeadIn: z.boolean(),
     tabs: z.boolean().default(false), tabShape: z.enum(TAB_SHAPES).default('rectangular'), tabWidth: n.positive().default(6),
     tabHeight: n.positive().default(2), tabDistance: n.positive().default(50),
+    // Operations saved before these have none, and cut as they did.
+    reverse: z.boolean().optional(), tangentialExtension: n.min(0).optional(), separateEndExtension: z.boolean().optional(),
+    tangentialEndExtension: n.min(0).optional(), finishingOverlap: n.min(0).optional(), ramp: z.boolean().optional(),
+    rampAngle: n.positive().lt(90).optional(), rampMaxStepdown: n.positive().optional(), rampClearance: n.min(0).optional(),
 });
 const pocket = z.object({
     tolerance: n.positive(), stepover: n.positive(), direction: z.enum(['climb', 'conventional']), finishingPass: z.boolean(), finishingStepover: n.positive(),
     multipleDepths: z.boolean(), maxStepdown: n.positive(), stockToLeave: z.boolean(), radialStock: n, axialStock: n,
     rampType: z.enum(RAMP_TYPES), rampAngle: n.positive().max(90), helixDiameter: n.positive(), rampClearance: n.min(0),
+    // Operations saved before these have none, and cut as they did.
+    rampMaxStepdown: n.positive().optional(), finishingOverlap: n.min(0).optional(), leadIn: lead.optional(), leadOut: lead.optional(),
+    sameAsLeadIn: z.boolean().optional(),
 });
 const passes = { multiplePasses: z.boolean(), stepovers: n.int().min(1).max(1000), stepover: n.positive(), direction: z.enum(['climb', 'conventional']),
     repeatFinishingPass: z.boolean(), stockToLeave: z.boolean(), radialStock: n.min(0), tolerance: n.positive() };
@@ -678,7 +685,7 @@ export class CamJobs {
                         { sameDiameter: op.type === 'drill' && op.drill.sameDiameter, ...(op.type === 'drill' && op.drill.mergeSegments ? { mergeSegments: true } : {}), pocket: onFloors(op), drill: onHoles(op), chains: lines, flow: onFaces(op), tolerance },
                         combineContext(part, project.parts))
                     : null;
-                const sketches = lines && 'geometry' in op ? op.geometry.sketches ?? [] : [];
+                const sketches = (lines || op.type === 'contour2d' || op.type === 'pocket2d') && 'geometry' in op ? op.geometry.sketches ?? [] : [];
                 if (sketches.length) {
                     // Whole sketches chosen as lines, read off the saved sketch (no kernel), joined with the picked edges.
                     const drawn = sketchPieces(effectivePart(part, project.parts).features ?? [], sketches, geometry.frame, tolerance);
@@ -891,6 +898,9 @@ export function camJobTools(jobs: CamJobs): AnyTool[] {
                 + 'drill, contour2d and pocket2d need geometry: {faces: [{at: [x,y,z], normal?: [x,y,z]}], edges: [[x,y,z]]}, points on faces and at the '
                 + 'middle of edges of the part in its own frame: walls or round edges of holes along the tool for drill; for contour2d flat faces square '
                 + 'to the tool (all their outlines are cut around) or edges (the closed outline each belongs to); for pocket2d pocket floors or edges of their outline. '
+                + 'contour2d and pocket2d also take geometry.sketches (ids of sketch steps of the part, as trace): closed outlines are cut around (contour, one inside '
+                + 'another cut inside) or cleared (pocket, one inside another an island), at the sketch\'s height unless the heights say otherwise; an open line '
+                + '(contour only) is cut beside it on its left looking from its first point to its last, contour.reverse putting the tool on the other side. '
                 + 'drill also takes geometry.points [[x,y,z]]: a hole is drilled at each, its depth from the bottom height. '
                 + 'feeds: rpm, clockwise, cutting, leadIn, leadOut, plunge, retract (mm/min; drill only: feeding out in reaming and boring, the plunge feedrate when absent), coolant. heights: clearance, retract, feed, top, bottom, each {mode, offset} '
                 + `with mode ${HEIGHT_MODES.join(', ')}. face: stepover, passAngle, passExtension, stockOffset, direction climb|conventional|both, `
@@ -904,9 +914,12 @@ export function camJobTools(jobs: CamJobs): AnyTool[] {
                 + 'always dwell dwellSeconds; chip breaking, deep drilling and tapping chip breaking peck; tapping (hand from the tap), left tapping and right tapping '
                 + 'feed pitch x rpm in, reverse the spindle and feed out; reaming and boring feed out at feeds.retract; stop boring stops the spindle and rapids out. contour: tolerance, direction climb|conventional, roughingPasses, roughingCount, '
                 + 'roughingStepover, multipleDepths, maxStepdown, stockToLeave, radialStock, axialStock, leadIn and leadOut {on, radius, sweep, length}, sameAsLeadIn, tabs (bridges left at the bottom so a cut-out part stays held), tabShape '
-                + 'rectangular|triangular, tabWidth, tabHeight, tabDistance. '
+                + 'rectangular|triangular, tabWidth, tabHeight, tabDistance, reverse, tangentialExtension (open lines carried on straight past their ends, mm), '
+                + 'separateEndExtension, tangentialEndExtension, finishingOverlap (a closed pass runs on past its start, mm), ramp (down along the pass at rampAngle, '
+                + 'rampMaxStepdown the most per turn, from rampClearance above the level before), rampAngle, rampMaxStepdown, rampClearance. '
                 + `pocket: tolerance, stepover, direction, finishingPass, finishingStepover, multipleDepths, maxStepdown, stockToLeave, radialStock, axialStock, `
-                + `rampType ${RAMP_TYPES.join('|')}, rampAngle, helixDiameter, rampClearance. `
+                + `rampType ${RAMP_TYPES.join('|')} (profile: down along the first pass; zigzag: back and forth along a line helixDiameter long), rampAngle, helixDiameter, rampClearance, `
+                + 'rampMaxStepdown (most a ramp drops per turn or per zig-zag), finishingOverlap, leadIn and leadOut {on, radius, sweep, length} and sameAsLeadIn (arc leads onto and off the finishing pass). '
                 + 'bore: tolerance, pitch, multiplePasses, stepovers, stepover, finishingPass, finishingStepover, direction, repeatFinishingPass, stockToLeave, radialStock. '
                 + 'circular: tolerance, multiplePasses, stepovers, stepover, multipleDepths, maxStepdown, evenStepdowns, direction, repeatFinishingPass, stockToLeave, radialStock, leadRadius, leadToCenter. '
                 + 'adaptive: tolerance, optimalLoad, minCuttingRadius, multipleDepths, maxStepdown, direction, stockToLeave, radialStock, axialStock, rampAngle, helixDiameter, rampClearance, liftHeight, noEngagementFeed. '
