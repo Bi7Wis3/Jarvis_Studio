@@ -4,7 +4,7 @@
 import type { P2 } from './geometry';
 import { resolveHeights, type JobGeometry, type OperationBase, type Vec3 } from './job';
 import { checkFeeds, clearAbove, enterAt, fieldFor, leave, millingTool, new3dBase, round4, runStep, stockLeft, tipAt } from './link3d';
-import { clipLoop, limitsOf, slopePieces } from './limits3d';
+import { clipLoop, limitsOf, restPieces, slopePieces } from './limits3d';
 import { pathWriter } from './moves';
 import { loopLength, regionLoops, segmentInside, startNearest, toLoops } from './offset';
 import { levelRegions, type Surface3d } from './surface3d';
@@ -58,20 +58,26 @@ export function contour3dToolpath(op: Contour3dOperation, g: JobGeometry, surfac
     const levels = depthLevels(h.top, h.bottom, true, p.maxStepdown, 0);
     const { field, grid, steps } = fieldFor(surface, profile, radial, axial, filletRadius(p));
     const tolerance = Math.max(p.tolerance, 0.000001);
-    const { allowed, slope } = limitsOf(op, g, surface, profile.radius, tolerance, boundary);
+    const { allowed, slope, rest } = limitsOf(op, g, surface, profile.radius, tolerance, boundary, { profile, radial, axial });
     const tip = (x: number, y: number) => tipAt({ field, grid }, x, y);
-    /** A loop at height z cut by the boundary and the slope range: whole, or open pieces. */
+    /** A loop at height z cut by the boundary, the slope range and the rest areas: whole, or open pieces. */
     const limit = (loop: P2[], z: number): { pts: P2[]; closed: boolean }[] => {
         let pieces = allowed ? clipLoop(loop, z, allowed) : [{ pts: loop, closed: true }];
-        if (slope) {
+        const cutBy = (keep: (line: Vec3[]) => Vec3[][]) => {
             pieces = pieces.flatMap((piece) => {
                 const line: Vec3[] = (piece.closed ? [...piece.pts, piece.pts[0]] : piece.pts).map((q) => [q[0], q[1], z]);
-                const cut = slopePieces(line, slope, tip, () => z, 2 * runStep(grid), Math.min(tolerance, 0.01));
+                const cut = keep(line);
                 return cut.map((pts) => {
                     const closed = piece.closed && cut.length === 1 && pts.length === line.length && Math.hypot(pts[0][0] - pts[pts.length - 1][0], pts[0][1] - pts[pts.length - 1][1]) < 1e-9;
                     return { pts: (closed ? pts.slice(0, -1) : pts).map((q) => [q[0], q[1]] as P2), closed };
                 });
             });
+        };
+        if (slope) {
+            cutBy((line) => slopePieces(line, slope, tip, () => z, 2 * runStep(grid), Math.min(tolerance, 0.01)));
+        }
+        if (rest) {
+            cutBy((line) => restPieces(line, rest, () => z, runStep(grid), Math.min(tolerance, 0.01)));
         }
         return pieces.filter((piece) => piece.closed || loopLength(piece.pts) - Math.hypot(piece.pts[0][0] - piece.pts[piece.pts.length - 1][0], piece.pts[0][1] - piece.pts[piece.pts.length - 1][1]) > 4 * tolerance);
     };
@@ -84,12 +90,14 @@ export function contour3dToolpath(op: Contour3dOperation, g: JobGeometry, surfac
 
     const w = pathWriter(op.linking);
     const link = op.linking;
+    let any = false;
     for (const z of levels) {
         const left = levelRegions(field, grid, z, tolerance, steps)
             .flatMap(regionLoops)
             .filter((l) => !l.every(onEdge) && loopLength(l) > 4 * tolerance)
             .map((l) => reverse ? [...l].reverse() : l)
-            .flatMap((l) => allowed || slope ? limit(l, z) : [{ pts: l, closed: true }]);
+            .flatMap((l) => allowed || slope || rest ? limit(l, z) : [{ pts: l, closed: true }]);
+        any ||= left.length > 0;
         while (left.length) {
             const at = w.at();
             let pick = 0;
@@ -118,6 +126,9 @@ export function contour3dToolpath(op: Contour3dOperation, g: JobGeometry, surfac
                 w.feed('cut', [q[0], q[1], z], f.cutting);
             }
         }
+    }
+    if (rest && !any) {
+        throw new Error('No pass is left over rest material: no level\'s outline runs where the rest material tool could not reach');
     }
     leave(w, h, f);
     return w.done();

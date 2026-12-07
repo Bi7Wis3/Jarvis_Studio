@@ -94,7 +94,7 @@ export function spiralToolpath(op: SpiralOperation, g: JobGeometry, surface: Sur
     const tolerance = Math.max(p.tolerance, 0.000001);
     const step = runStep(grid);
     const ctx: RunContext = { field, grid, floor, heights: h, feeds: f, linking: op.linking, step, tolerance, machineOutside: p.machineOutside,
-        ...limitsOf(op, g, surface, profile.radius, tolerance, boundary) };
+        ...limitsOf(op, g, surface, profile.radius, tolerance, boundary, { profile, radial, axial }) };
 
     // r = inner + stepover * t / (2 pi); points no further apart than the step along the curve.
     // Made from the inside out and turned round for outside in: the way round is that of travel either way.

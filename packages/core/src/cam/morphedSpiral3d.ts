@@ -101,7 +101,7 @@ export function morphedSpiralToolpath(op: MorphedSpiralOperation, g: JobGeometry
     const { field, grid, floor } = fieldFor(surface, profile, radial, axial);
     const tolerance = Math.max(p.tolerance, 0.000001);
     const ctx: RunContext = { field, grid, floor, heights: h, feeds: f, linking: op.linking, step: runStep(grid), tolerance, machineOutside: true,
-        ...limitsOf(op, g, surface, profile.radius, tolerance, boundary) };
+        ...limitsOf(op, g, surface, profile.radius, tolerance, boundary, { profile, radial, axial }) };
 
     const N = grid.nx * grid.ny;
     const area = new Uint8Array(N);

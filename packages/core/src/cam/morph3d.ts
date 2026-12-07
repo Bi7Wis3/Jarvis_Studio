@@ -189,7 +189,7 @@ export function morphToolpath(op: MorphOperation, g: JobGeometry, picked: Operat
     const count = p.axialPasses ? p.stepdowns : 1;
     const w = pathWriter(op.linking);
     let passes: P2[][] | null = null;
-    const limits = limitsOf(op, g, surface, profile.radius, tolerance, boundary);
+    const limits = limitsOf(op, g, surface, profile.radius, tolerance, boundary, { profile, radial, axial });
     let any = false;
     for (let level = count - 1; level >= 0; level--) {
         // Each depth has the tool on the part with that much more left on it.
@@ -209,7 +209,7 @@ export function morphToolpath(op: MorphOperation, g: JobGeometry, picked: Operat
         }
     }
     if (!any) {
-        throw new Error(`No pass is left: none lies over the part as the tool sees it, or every piece is shorter than the minimum fragment length${limits.allowed || limits.slope ? ', or outside the machining boundary or the slope range' : ''}`);
+        throw new Error(`No pass is left: none lies over the part as the tool sees it, or every piece is shorter than the minimum fragment length${limits.allowed || limits.slope ? ', or outside the machining boundary or the slope range' : ''}${limits.rest ? ', or away from the rest material' : ''}`);
     }
     return w.done();
 }

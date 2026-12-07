@@ -1,14 +1,15 @@
 // Limits on where a 3D strategy cuts: a machining boundary seen along the tool (the model's box, the part's outline,
-// or the closed outlines of chosen sketches, moved by the tool's radius and an offset), and a range of slopes of the
-// surface under the tool. Passes are cut exactly where they cross the boundary.
+// or the closed outlines of chosen sketches, moved by the tool's radius and an offset), a range of slopes of the
+// surface under the tool, and rest machining (only where a larger tool left material). Passes are cut exactly where
+// they cross the boundary.
 
 import ClipperLib from 'clipper-lib';
 import type { P2 } from './geometry';
-import { BOUNDARY_CONTAINMENTS, BOUNDARY_MODES, type CamOperation, type JobGeometry, type MachiningBoundary, type OperationBase, type SlopeLimit, type Vec3 } from './job';
+import { BOUNDARY_CONTAINMENTS, BOUNDARY_MODES, type CamOperation, type JobGeometry, type MachiningBoundary, type OperationBase, type RestMachining, type SlopeLimit, type Vec3 } from './job';
 import { insideRegion, offsetRegions, oriented, type Region2 } from './offset';
-import { cellSize } from './simulate';
-import { levelRegions, maskRegions, padSurface, unionLoops, type Surface3d } from './surface3d';
-import type { TriangleIndex } from './dropExact';
+import { cellSize, type Grid, type ToolProfile } from './simulate';
+import { dropField, growField, levelRegions, maskRegions, padSurface, toolEnd, unionLoops, type Surface3d, type ToolEnd } from './surface3d';
+import { exactDrop, type TriangleIndex } from './dropExact';
 
 /** The strategies that take a machining boundary. */
 export const BOUNDARY_TYPES: readonly CamOperation['type'][] = [
@@ -18,14 +19,33 @@ export const BOUNDARY_TYPES: readonly CamOperation['type'][] = [
 export const SLOPE_TYPES: readonly CamOperation['type'][] = BOUNDARY_TYPES.filter((t) => t !== 'pocket3d' && t !== 'horizontal3d');
 export const takesBoundary = (op: Pick<CamOperation, 'type'>): boolean => BOUNDARY_TYPES.includes(op.type);
 export const takesSlope = (op: Pick<CamOperation, 'type'>): boolean => SLOPE_TYPES.includes(op.type);
+/** The strategies that take rest machining: the same ones. */
+export const REST_TYPES = SLOPE_TYPES;
+export const takesRest = (op: Pick<CamOperation, 'type'>): boolean => REST_TYPES.includes(op.type);
 
 export const newBoundary = (): MachiningBoundary => ({ mode: 'none', containment: 'center', offset: 0 });
 export const newSlope = (): SlopeLimit => ({ on: false, from: 0, to: 90 });
+/** Rest machining as first ticked: after a flat end mill twice as wide as this operation's tool. */
+export const newRest = (diameter: number): RestMachining => ({ diameter: Number((2 * diameter).toFixed(4)), cornerRadius: 0, stockToLeave: 0 });
 
-/** What a strategy puts into its run context: the regions the tool's centre may cut in, and the slope range. */
+/** Where the tool's centre finds rest material, cell by cell (see restArea). */
+export interface RestMask {
+    grid: Grid;
+    mask: Uint8Array;
+}
+
+/** What a strategy puts into its run context: the regions the tool's centre may cut in, the slope range, the rest areas. */
 export interface Limits {
     allowed?: Region2[];
     slope?: { from: number; to: number };
+    rest?: RestMask;
+}
+
+/** The operation's own tool for working out rest material: its end and the stock it leaves. */
+export interface OwnTool {
+    profile: ToolProfile;
+    radial: number;
+    axial: number;
 }
 
 // ---- The boundary ----
@@ -221,11 +241,127 @@ export function slopeRange(s: SlopeLimit | undefined): { from: number; to: numbe
     return s.from <= 0 && s.to >= 90 ? null : { from: s.from, to: s.to };
 }
 
-/** The limits of an operation for its run context: nothing in it when it has none. */
-export function limitsOf(op: OperationBase, g: JobGeometry, surface: Surface3d, radius: number, tolerance: number, loops?: P2[][], slope = true): Limits {
+/**
+ * The limits of an operation for its run context: nothing in it when it has none. Rest machining is worked out only
+ * for a strategy that gives its own tool.
+ */
+export function limitsOf(op: OperationBase, g: JobGeometry, surface: Surface3d, radius: number, tolerance: number, loops?: P2[][], own?: OwnTool): Limits {
     const allowed = boundaryRegions(op.boundary, g, surface, radius, tolerance, loops);
-    const range = slope ? slopeRange(op.slope) : null;
-    return { ...(allowed ? { allowed } : {}), ...(range ? { slope: range } : {}) };
+    const range = slopeRange(op.slope);
+    const rest = own && op.rest ? restArea(op.rest, surface, own, tolerance) : null;
+    return { ...(allowed ? { allowed } : {}), ...(range ? { slope: range } : {}), ...(rest ? { rest } : {}) };
+}
+
+// ---- Rest machining ----
+
+/** The rest material tool's end: a flat end mill, a bull nose, or a ball when the corner is half the diameter. */
+export function restProfile(rest: RestMachining): ToolProfile {
+    if (!(rest.diameter > 0)) {
+        throw new Error('The rest material tool diameter must be more than 0');
+    }
+    if (!(rest.cornerRadius >= 0) || !(rest.cornerRadius <= rest.diameter / 2 + 1e-12)) {
+        throw new Error('The rest material tool corner radius must be from 0 to half the tool diameter');
+    }
+    if (!(rest.stockToLeave >= 0)) {
+        throw new Error('The rest material stock to leave cannot be less than 0');
+    }
+    const radius = rest.diameter / 2;
+    const corner = Math.min(rest.cornerRadius, radius);
+    const base = { radius, slope: 0, convex: true, fluteLength: 0 };
+    return corner > 0 ? { ...base, kind: 'bull', flat: radius - corner, corner, tipLength: corner } : { ...base, kind: 'flat', flat: radius, corner: 0, tipLength: 0 };
+}
+
+/**
+ * How much more material a cell must hold for the tool than the part itself before it counts as rest (mm): the
+ * tolerance, at least 0.01 mm and a tenth of a cell, so grid noise on faces both tools reach is not taken for rest.
+ */
+export const restThreshold = (g: Grid, tolerance: number): number => Math.max(tolerance, 0.01, 0.1 * Math.max(g.cellX, g.cellY));
+
+/**
+ * The cells where this operation's tool, centred there, would cut material the rest material tool left. Everything
+ * is in this tool's stock-offset terms: the rest tool rides where it would with its stock to leave plus this tool's
+ * stock, and what it took away is what its end, grown by this tool's stock alone, sweeps from there.
+ *
+ * 1. The rest tool's lowest tip height at every cell centre, against the triangles (exactDrop) or the grid.
+ * 2. The surface it leaves: at each cell the lowest its end gets over all its positions (the drop turned upside down).
+ *    Positions are only at cell centres, which would leave too much between them, so each tip is taken as the lowest
+ *    of its 3 x 3 cells and the end as reaching half a cell diagonal further: the surface comes out a little low,
+ *    never above the part's own grid heights (the cells are raised to them).
+ * 3. This tool dropped on that surface and on the part's grid alike: where the first is higher by more than
+ *    restThreshold, the cell is rest. Comparing two drops on the same grid keeps the grid's own error out of it.
+ * The mask is grown by one cell all round, so a pass is cut a little into the ground beside rest material.
+ */
+export function restArea(rest: RestMachining, surface: Surface3d, own: OwnTool, tolerance: number): RestMask {
+    const profile = restProfile(rest);
+    const radial = rest.stockToLeave + own.radial;
+    const axial = rest.stockToLeave + own.axial;
+    const s = padSurface(surface, profile.radius + radial + own.profile.radius + own.radial + 3 * cellSize(surface.grid));
+    const g = s.grid;
+    const N = g.nx * g.ny;
+    let tip: Float32Array;
+    if (s.triangles) {
+        const drop = exactDrop(s.triangles, profile, { radial, axial, floor: s.floor });
+        tip = new Float32Array(N);
+        for (let j = 0; j < g.ny; j++) {
+            const y = g.y0 + (j + 0.5) * g.cellY;
+            for (let i = 0; i < g.nx; i++) {
+                tip[j * g.nx + i] = drop(g.x0 + (i + 0.5) * g.cellX, y);
+            }
+        }
+    } else {
+        tip = dropField(s, toolEnd(profile, radial), axial);
+    }
+    // The lowest tip of each 3 x 3: the highest of the tips turned upside down.
+    const low = growField(tip.map((v) => -v), g);
+    // Its end grown by this tool's stock only: the stock it was to leave itself stays on as rest material.
+    const end = toolEnd(profile, own.radial);
+    const reach = Math.hypot(g.cellX, g.cellY) / 2;
+    const wider: ToolEnd = { radius: end.radius + reach, height: (r) => end.height(Math.max(0, r - reach)), flat: end.flat, convex: end.convex };
+    const left = dropField({ grid: g, model: low, floor: -Infinity }, wider);
+    // Back the right way up, never below the part (in this tool's stock terms); no part and nothing left stays empty.
+    const model = new Float32Array(N);
+    for (let k = 0; k < N; k++) {
+        const own0 = s.model[k] > -Infinity ? s.model[k] + own.axial : -Infinity;
+        const l = -left[k];
+        model[k] = own0 === -Infinity && l <= s.floor + own.axial + 1e-6 ? -Infinity : Math.max(l, own0);
+    }
+    const ownEnd = toolEnd(own.profile, own.radial);
+    const onPart = dropField(s, ownEnd, own.axial);
+    const onLeft = dropField({ grid: g, model, floor: s.floor }, ownEnd);
+    const limit = restThreshold(g, tolerance);
+    const found = new Uint8Array(N);
+    let any = false;
+    for (let k = 0; k < N; k++) {
+        if (onLeft[k] - onPart[k] > limit) {
+            found[k] = 1;
+            any = true;
+        }
+    }
+    if (!any) {
+        throw new Error('No pass is left: the rest material tool reaches everywhere this tool does, so there is no rest material to cut');
+    }
+    const mask = new Uint8Array(N);
+    for (let j = 0; j < g.ny; j++) {
+        for (let i = 0; i < g.nx; i++) {
+            if (!found[j * g.nx + i]) {
+                continue;
+            }
+            for (let jj = Math.max(0, j - 1); jj <= Math.min(g.ny - 1, j + 1); jj++) {
+                for (let ii = Math.max(0, i - 1); ii <= Math.min(g.nx - 1, i + 1); ii++) {
+                    mask[jj * g.nx + ii] = 1;
+                }
+            }
+        }
+    }
+    return { grid: g, mask };
+}
+
+/** Whether the tool's centre at a point is over rest material. */
+export function inRest(m: RestMask, x: number, y: number): boolean {
+    const g = m.grid;
+    const i = Math.floor((x - g.x0) / g.cellX);
+    const j = Math.floor((y - g.y0) / g.cellY);
+    return i >= 0 && j >= 0 && i < g.nx && j < g.ny && m.mask[j * g.nx + i] === 1;
 }
 
 // ---- Cutting passes at the boundary ----
@@ -472,13 +608,22 @@ export function slopeAt(tip: (x: number, y: number) => number, x: number, y: num
  */
 export function slopePieces(pts: Vec3[], range: { from: number; to: number }, tip: (x: number, y: number) => number,
     height: (x: number, y: number) => number, step: number, fine: number): Vec3[][] {
+    return keptPieces(pts, (x, y) => {
+        const s = slopeAt(tip, x, y);
+        return s >= range.from - 1e-9 && s <= range.to + 1e-9;
+    }, height, step, fine);
+}
+
+/** The pieces of a pass over rest material, cut where it leaves it as slopePieces cuts at a slope limit. */
+export function restPieces(pts: Vec3[], rest: RestMask, height: (x: number, y: number) => number, step: number, fine: number): Vec3[][] {
+    return keptPieces(pts, (x, y) => inRest(rest, x, y), height, step, fine);
+}
+
+/** The pieces of a pass where `ok` holds, each straight piece looked at every `step` and cut to within `fine` by halving. */
+export function keptPieces(pts: Vec3[], ok: (x: number, y: number) => boolean, height: (x: number, y: number) => number, step: number, fine: number): Vec3[][] {
     if (pts.length < 2) {
         return [];
     }
-    const ok = (x: number, y: number): boolean => {
-        const s = slopeAt(tip, x, y);
-        return s >= range.from - 1e-9 && s <= range.to + 1e-9;
-    };
     const pieces: Vec3[][] = [];
     let was = ok(pts[0][0], pts[0][1]);
     let cur: Vec3[] | null = was ? [pts[0]] : null;
@@ -501,7 +646,7 @@ export function slopePieces(pts: Vec3[], range: { from: number; to: number }, ti
                         hi = mid;
                     }
                 }
-                // The cut on the side within the range.
+                // The cut on the side where ok holds.
                 const p = between(a, b, was ? lo : hi, height);
                 if (was) {
                     cur!.push(p);

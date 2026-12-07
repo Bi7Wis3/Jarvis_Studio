@@ -75,7 +75,7 @@ export function parallelToolpath(op: ParallelOperation, g: JobGeometry, surface:
     const { field, grid, floor } = fieldFor(surface, profile, radial, axial, filletRadius(p));
     const tolerance = Math.max(p.tolerance, 0.000001);
     const ctx: RunContext = { field, grid, floor, heights: h, feeds: f, linking: op.linking, step: runStep(grid), tolerance, machineOutside: p.machineOutside,
-        ...limitsOf(op, g, surface, profile.radius, tolerance, boundary) };
+        ...limitsOf(op, g, surface, profile.radius, tolerance, boundary, { profile, radial, axial }) };
 
     // u runs along the passes, v across them; the passes cover the model's box grown by the tool.
     const a = p.passAngle * Math.PI / 180;

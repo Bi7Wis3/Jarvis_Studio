@@ -8,7 +8,7 @@ import { arcPieces, type PathWriter } from './moves';
 import { insideRegion, loopMiddle, offsetRegions, regionLoops, segmentInside, toLoops, type Region2 } from './offset';
 import { cellSize, toolProfile, type Grid, type ToolProfile } from './simulate';
 import { exactDrop } from './dropExact';
-import { clipToRegions, slopePieces } from './limits3d';
+import { clipToRegions, restPieces, slopePieces, type RestMask } from './limits3d';
 import { filletedDrop } from './fillet3d';
 import { densify, dropField, hasModel, padSurface, pointDrop, safeDropAt, steepJump, thinPoints, toolEnd, type StepRefine, type Surface3d } from './surface3d';
 import { isTurning, num, type CamTool } from './tools';
@@ -151,6 +151,8 @@ export interface RunContext {
     allowed?: Region2[];
     /** Only where the tip's surface slopes within these angles (degrees from level) is cut. */
     slope?: { from: number; to: number };
+    /** Rest machining: only where the tool's centre is over rest material is cut. */
+    rest?: RestMask;
     /** The runs have had the limits applied already (before the pass options shaped them). */
     limited?: boolean;
 }
@@ -331,11 +333,12 @@ function linkWay(ctx: RunContext, a: Vec3, b: Vec3, level: number): { pts: Vec3[
 }
 
 /**
- * The runs cut to the machining boundary and the slope range, if the context has them: pieces outside are left out,
- * cut exactly where the boundary or a slope limit is passed.
+ * The runs cut to the machining boundary, the slope range and the rest areas, if the context has them: pieces outside
+ * are left out, cut exactly where the boundary or a slope limit is passed, and where the rest areas end. `slope` false
+ * applies the boundary only.
  */
 export function limitRuns(ctx: RunContext, runs: Run[], slope = true): Run[] {
-    if (!ctx.allowed && !(slope && ctx.slope)) {
+    if (!ctx.allowed && !(slope && (ctx.slope || ctx.rest))) {
         return runs;
     }
     const tip = (x: number, y: number) => tipAt(ctx, x, y);
@@ -348,9 +351,15 @@ export function limitRuns(ctx: RunContext, runs: Run[], slope = true): Run[] {
         if (slope && ctx.slope) {
             pieces = pieces.flatMap((pts) => slopePieces(pts, ctx.slope!, tip, height, 2 * ctx.step, Math.min(ctx.tolerance, 0.01)));
         }
+        if (slope && ctx.rest) {
+            pieces = pieces.flatMap((pts) => restPieces(pts, ctx.rest!, height, ctx.step, Math.min(ctx.tolerance, 0.01)));
+        }
         return pieces.map((pts) => ({ pts, level: run.level }));
     });
 }
+
+/** The error for a strategy whose passes all miss the rest areas. */
+export const NO_REST_PASS = 'No pass is left over rest material: none of the passes crosses where the rest material tool could not reach';
 
 /**
  * The runs with a strategy's pass options applied (short pieces left out, ends carried on, up or down milling), and
@@ -359,10 +368,14 @@ export function limitRuns(ctx: RunContext, runs: Run[], slope = true): Run[] {
 export function shapeRuns(ctx: RunContext, runs: Run[], settings: Partial<PassShaping>): { ctx: RunContext; runs: Run[] } {
     const p = { ...newPassShaping(), ...settings };
     checkPassShaping(p);
-    const limited = ctx.allowed || ctx.slope;
+    const limited = ctx.allowed || ctx.slope || ctx.rest;
+    const kept = limitRuns(ctx, runs);
+    if (ctx.rest && runs.length && !kept.length) {
+        throw new Error(NO_REST_PASS);
+    }
     return {
         ctx: { ...ctx, leads: { in: p.leadInRadius, out: p.leadOutRadius }, ...(limited ? { limited: true } : {}) },
-        runs: limitRuns(ctx, runs).flatMap((run) => shapePasses([run.pts], p, ctx.step, (x, y) => Math.max(tipAt(ctx, x, y), run.level, ctx.heights.bottom), ctx.tolerance)
+        runs: kept.flatMap((run) => shapePasses([run.pts], p, ctx.step, (x, y) => Math.max(tipAt(ctx, x, y), run.level, ctx.heights.bottom), ctx.tolerance)
             .map((pts) => ({ pts, level: run.level }))),
     };
 }
@@ -373,7 +386,11 @@ export function shapeRuns(ctx: RunContext, runs: Run[], settings: Partial<PassSh
  */
 export function writeRuns(w: PathWriter, ctx: RunContext, runs: Run[]): void {
     // Ends carried on by the pass options are cut back at the boundary too.
+    const given = runs.length;
     runs = limitRuns(ctx, runs, !ctx.limited);
+    if (ctx.rest && !ctx.limited && given && !runs.length) {
+        throw new Error(NO_REST_PASS);
+    }
     const { heights: h, feeds: f, linking: link } = ctx;
     const tip = (x: number, y: number) => tipAt(ctx, x, y);
     const off = (run: Run) => {

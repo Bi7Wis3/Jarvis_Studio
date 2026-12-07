@@ -4,7 +4,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { effectivePart, type Part } from '@jarvis/core';
 import {
     AXES, defaultTurning, DRILL_CYCLES, feedPerTooth, isTurnOperation, isTurnType, num, FILLET_TYPES, hasPassOptions, newPassShaping, onFaces, onLines, onSurface, OPERATION_KINDS, ownSettings, rpmForSurfaceSpeed, surfaceSpeed, unitScale,
-    type MillOperation, type MillOperationType, newBoundary, newSlope, takesBoundary, takesSlope, type MachiningBoundary, type SlopeLimit,
+    type MillOperation, type MillOperationType, newBoundary, newRest, newSlope, takesBoundary, takesRest, takesSlope, type MachiningBoundary, type RestMachining, type SlopeLimit,
     type CamJob, type CamOperation, type ContourLead, type ContourOperation, type DrillOperation, type FaceOperation, type Height, type HeightName,
     type AdaptiveOperation, type BoreOperation, type CircularOperation, type ChamferOperation, type SlotOperation, type ThreadOperation, type TraceOperation, type ProjectOperation, type MorphOperation, type FlowOperation, type Machine, newMachine, type PocketOperation, type Side,
 } from '@jarvis/core/cam';
@@ -443,6 +443,9 @@ function Limits({ editing, op, set }: { editing: Editing; op: MillOperation; set
     const s = { ...newSlope(), ...op.slope };
     const putBoundary = (change: Partial<MachiningBoundary>) => set({ boundary: { ...b, ...change } });
     const putSlope = (change: Partial<SlopeLimit>) => set({ slope: { ...s, ...change } });
+    // Off is saved as null, so the server takes it off; first ticked it starts from twice the tool's diameter.
+    const r = op.rest ?? newRest(num(op.tool.body, 'diameter') * unitScale(op.tool));
+    const putRest = (change: Partial<RestMachining>) => set({ rest: { ...r, ...change } });
     const chosen = b.sketches ?? [];
     const gone = chosen.filter((id) => !sketches.some((f) => f.id === id));
     const choose = (id: string, on: boolean) => putBoundary({ sketches: on ? [...chosen.filter((x) => x !== id), id] : chosen.filter((x) => x !== id) });
@@ -474,6 +477,14 @@ function Limits({ editing, op, set }: { editing: Editing; op: MillOperation; set
                     <NumberField label="From slope angle" unit="deg" value={s.from} onChange={(from) => putSlope({ from })} />
                     <NumberField label="To slope angle" unit="deg" value={s.to} onChange={(to) => putSlope({ to })} />
                     <p className="tb-note">Only where the surface under the tool slopes within these angles is cut: 0 is level, 90 upright.</p>
+                </Section>
+            )}
+            {takesRest(op) && (
+                <Section title="Rest machining" tick={!!op.rest} onTick={(on) => set({ rest: on ? r : null })}>
+                    <NumberField label="Rest material tool diameter" unit="mm" value={r.diameter} onChange={(diameter) => putRest({ diameter })} />
+                    <NumberField label="Rest material tool corner radius" unit="mm" value={r.cornerRadius} onChange={(cornerRadius) => putRest({ cornerRadius })} />
+                    <NumberField label="Rest material stock to leave" unit="mm" value={r.stockToLeave} onChange={(stockToLeave) => putRest({ stockToLeave })} />
+                    <p className="tb-note">Only where an earlier, larger tool could not reach and left material is cut. Corner radius 0 is a flat end mill, half the diameter a ball. The stock to leave is what that tool left on walls and floors. Taking the rest material from the stock, from earlier operations or from a file is not built yet.</p>
                 </Section>
             )}
         </>
@@ -630,7 +641,7 @@ function OperationForm({ editing }: { editing: Editing }) {
                         </Section>
                     )}
                     <Section title="Tool orientation" soon />
-                    {!holes && !onFaces(op) && <Section title="Rest machining" soon />}
+                    {!holes && !onFaces(op) && !takesRest(op) && <Section title="Rest machining" soon />}
                 </>
             )}
             {tab === 'heights' && (

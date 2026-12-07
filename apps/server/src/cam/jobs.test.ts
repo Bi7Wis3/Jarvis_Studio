@@ -149,6 +149,22 @@ describe('CAM jobs', () => {
         expect((await jobs.preview(closed.job)).operations[0].error).not.toMatch(/boundary/);
     });
 
+    it('saves rest machining, starting from twice the tool diameter, keeps it, and takes it off with null', () => {
+        const jobs = setup();
+        const { job, operation } = jobs.saveOperation(undefined, { type: 'parallel3d', toolId: 't1' });
+        expect(operation).not.toHaveProperty('rest');
+        const diameter = ((operation as unknown as { tool: { body: { diameter: number } } }).tool.body).diameter;
+        const saved = jobs.saveOperation(job.id, { id: operation.id, rest: { stockToLeave: 0.1 } });
+        expect(saved.operation).toMatchObject({ rest: { diameter: 2 * diameter, cornerRadius: 0, stockToLeave: 0.1 } });
+        expect(jobs.saveOperation(job.id, { id: operation.id, rest: { diameter: 12.3456, cornerRadius: 1.0001 } }).operation)
+            .toMatchObject({ rest: { diameter: 12.3456, cornerRadius: 1.0001, stockToLeave: 0.1 } });
+        expect(jobs.saveOperation(job.id, { id: operation.id, name: 'Finish' }).operation).toMatchObject({ rest: { diameter: 12.3456 } });
+        expect(() => jobs.saveOperation(job.id, { id: operation.id, rest: { cornerRadius: 7 } })).toThrow('corner radius must be from 0 to half');
+        expect(() => jobs.saveOperation(job.id, { id: operation.id, rest: { diameter: 0 } })).toThrow('rest diameter');
+        expect(() => jobs.saveOperation(job.id, { id: operation.id, rest: { stockToLeave: -1 } })).toThrow('rest stockToLeave');
+        expect(jobs.saveOperation(job.id, { id: operation.id, rest: null }).operation).not.toHaveProperty('rest');
+    });
+
     it('makes a job with the first operation and posts it', async () => {
         const jobs = setup();
         const { job, operation } = jobs.saveOperation(undefined, { toolId: 't1' });

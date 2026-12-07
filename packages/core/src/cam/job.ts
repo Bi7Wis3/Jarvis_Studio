@@ -205,6 +205,16 @@ export interface SlopeLimit {
     to: number;
 }
 
+/**
+ * Rest machining: cut only where a larger tool, given by its end, could not reach and left material (limits3d.ts).
+ * The stock to leave is what that tool is taken to have left on walls and floors.
+ */
+export interface RestMachining {
+    diameter: number;
+    cornerRadius: number;
+    stockToLeave: number;
+}
+
 /** What every operation has. */
 export interface OperationBase {
     id: string;
@@ -218,6 +228,8 @@ export interface OperationBase {
     /** 3D strategies only; none when absent. */
     boundary?: MachiningBoundary;
     slope?: SlopeLimit;
+    /** 3D finishing strategies only; off when absent (null: taken off in a form). */
+    rest?: RestMachining | null;
 }
 
 export interface FaceOperation extends OperationBase {

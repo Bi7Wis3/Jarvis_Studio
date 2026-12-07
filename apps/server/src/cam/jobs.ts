@@ -11,7 +11,7 @@ import {
     newAdaptiveOperation, adaptiveToolpath, newParallelOperation, parallelToolpath, newContour3dOperation, contour3dToolpath, newPocket3dOperation, pocket3dToolpath,
     takesFinishTolerance, newHorizontalOperation, horizontalToolpath, newRadialOperation, radialToolpath, newSpiralOperation, spiralToolpath, newScallopOperation, scallopToolpath, newPencilOperation, pencilToolpath, newRampOperation, rampToolpath, newProjectOperation, projectToolpath, newMorphOperation, morphToolpath, newFlowOperation, flowToolpath, ISO_DIRECTIONS, onLines, onFaces, UP_DOWN, newMorphedSpiralOperation, morphedSpiralToolpath, newAdaptive3dOperation, adaptive3dToolpath, surfaceFromMesh, type Surface3d, newChamferOperation, chamferToolpath, newSlotOperation, slotToolpath, newThreadOperation, threadToolpath, newTraceOperation, traceToolpath, newBoreOperation, newCircularOperation, boreToolpath, circularToolpath, newDrillOperation, newFaceOperation, newPocketOperation, OPERATION_KINDS, ownSettings, fitToMachine, machineWarnings, pocketToolpath, postGrbl, RAMP_TYPES, RAPID_MODES, TAB_SHAPES, TRANSITIONS, wcsProblem, withTool,
     defaultTurning, isManualOperation, manualLines, newManualOperation, MANUAL_COMMANDS, type CuttingOperation, isTurning, isTurnOperation, isTurnType, newTurnOperation, operationMismatch, postLatheGrbl, profilingToolFor, turnJobMachine, turnJobProfile, turnJobStock,
-    turnOperationPath, turnToolpath, TURN_INFEED_MODES, TURN_OPERATION_TYPES, BOUNDARY_CONTAINMENTS, BOUNDARY_MODES, loopArea, newBoundary, newSlope, takesBoundary, type P2,
+    turnOperationPath, turnToolpath, TURN_INFEED_MODES, TURN_OPERATION_TYPES, BOUNDARY_CONTAINMENTS, BOUNDARY_MODES, loopArea, newBoundary, newRest, newSlope, num, takesBoundary, unitScale, type P2,
     type CamJob, type CamOperation, type CamTool, type JobGeometry, type MillOperation, type MillOperationType, type OperationGeometry, type OperationType, type Toolpath,
     type TurnOperation, type TurnPath, type TurnProfile, type TurnStock,
 } from '@jarvis/core/cam';
@@ -102,13 +102,15 @@ const pocket3d = z.object({ tolerance: n.positive(), stepover: n.positive(), max
 const horizontal = z.object({ tolerance: n.positive(), stepover: n.positive(), direction: dir2, ...left });
 const radial = z.object({ tolerance: n.positive(), angularStep: n.positive(), angleFrom: n, angleTo: n, direction: dir3, ...shaping, ...rounded, ...left, ...centre });
 const spiral = z.object({ tolerance: n.positive(), stepover: n.positive(), clockwise: z.boolean(), ...left, ...centre });
-// The 3D strategies' machining boundary and slope limits (limits3d.ts); operations saved before them have none.
+// The 3D strategies' machining boundary, slope limits and rest machining (limits3d.ts); operations saved before them have none.
 const boundary = z.object({ mode: z.enum(BOUNDARY_MODES), containment: z.enum(BOUNDARY_CONTAINMENTS), offset: n, sketches: z.array(z.string()).optional() });
 const slope = z.object({ on: z.boolean(), from: n.min(0).max(90), to: n.min(0).max(90) });
+const rest = z.object({ diameter: n.positive(), cornerRadius: n.min(0), stockToLeave: n.min(0) })
+    .refine((r) => r.cornerRadius <= r.diameter / 2, { message: 'The rest material tool corner radius must be from 0 to half the tool diameter', path: ['cornerRadius'] });
 const common = {
     id: z.string().min(1), name: z.string(), suppressed: z.boolean(), tool: toolSchema, feeds,
     heights: z.object({ clearance: height, retract: height, feed: height, top: height, bottom: height }), linking,
-    boundary: boundary.optional(), slope: slope.optional(),
+    boundary: boundary.optional(), slope: slope.optional(), rest: rest.nullish(),
 };
 // Turning: each operation's settings as the core turn*.ts files define them.
 const count = (lo: number, hi: number) => n.int().min(lo).max(hi);
@@ -508,8 +510,13 @@ export class CamJobs {
         }
         const fitted = fresh ? fitToMachine(fresh, this.machines.find(job.machine)) : null;
         const base: MillOperation = old ? fitted ? withTool(old, fitted) : old : fitted!;
+        // Rest machining is taken off with null; first set, it starts from twice the tool's diameter.
+        const { rest: oldRest, ...kept } = base;
+        const restNext = change.rest === null ? null : change.rest || oldRest
+            ? { ...newRest(num((tool ?? base.tool).body, 'diameter') * unitScale(tool ?? base.tool)), ...oldRest, ...(change.rest as object) }
+            : null;
         const parsed = operationSchema.safeParse({
-            ...base, name: change.name ?? base.name, suppressed: change.suppressed ?? base.suppressed, tool: tool ?? base.tool,
+            ...kept, name: change.name ?? base.name, suppressed: change.suppressed ?? base.suppressed, tool: tool ?? base.tool,
             feeds: { ...base.feeds, ...(change.feeds as object | undefined) },
             heights: { ...base.heights, ...(change.heights as object | undefined) },
             [kind.key]: { ...own(base), ...(change[kind.key] as object | undefined) },
@@ -517,6 +524,7 @@ export class CamJobs {
             ...('geometry' in base ? { geometry: change.geometry ?? base.geometry } : {}),
             ...(change.boundary || base.boundary ? { boundary: { ...newBoundary(), ...base.boundary, ...(change.boundary as object | undefined) } } : {}),
             ...(change.slope || base.slope ? { slope: { ...newSlope(), ...base.slope, ...(change.slope as object | undefined) } } : {}),
+            ...(restNext ? { rest: restNext } : {}),
         });
         if (!parsed.success) {
             const issue = parsed.error.issues[0];
@@ -875,6 +883,7 @@ export function camJobTools(jobs: CamJobs): AnyTool[] {
                 + `boundary (3D strategies but ramp3d and adaptive3d): {mode ${BOUNDARY_MODES.join('|')} (box: the model's box seen along the tool; silhouette: the part's outline; selection: the closed outlines of the sketch steps in sketches, one inside another a hole), `
                 + `containment ${BOUNDARY_CONTAINMENTS.join('|')} (the tool inside the boundary, its centre on it, or outside it), offset (mm, out; below 0 in), sketches}. `
                 + 'slope (the same strategies but pocket3d and horizontal3d): {on, from, to}, degrees from level: only where the surface slopes within them is cut. '
+                + 'rest (the same strategies as slope; null takes it off): {diameter, cornerRadius, stockToLeave} (mm) of an earlier, larger tool (cornerRadius 0 flat, half the diameter a ball): only where that tool could not reach, and left material this tool would cut, is cut. '
                 + 'drill, contour2d and pocket2d need geometry: {faces: [{at: [x,y,z], normal?: [x,y,z]}], edges: [[x,y,z]]}, points on faces and at the '
                 + 'middle of edges of the part in its own frame: walls or round edges of holes along the tool for drill; for contour2d flat faces square '
                 + 'to the tool (all their outlines are cut around) or edges (the closed outline each belongs to); for pocket2d pocket floors or edges of their outline. '
@@ -900,7 +909,7 @@ export function camJobTools(jobs: CamJobs): AnyTool[] {
                 job: z.string().optional(), id: z.string().optional(), toolId: z.string().optional(), name: z.string().optional(),
                 type: z.enum(['face', 'drill', 'contour2d', 'pocket2d', 'bore', 'circular', 'adaptive2d', 'chamfer2d', 'slot', 'thread', 'trace', 'parallel3d', 'contour3d', 'pocket3d', 'horizontal3d', 'radial3d', 'spiral3d', 'scallop3d', 'pencil3d', 'ramp3d', 'adaptive3d', 'morphedSpiral3d', 'project3d', 'morph3d', 'flow3d',
                     ...TURN_OPERATION_TYPES, 'manualNc']).optional(),
-                suppressed: z.boolean().optional(), tool: some, feeds: some, heights: some, face: some, linking: some, turn: some, manual: some, boundary: some, slope: some,
+                suppressed: z.boolean().optional(), tool: some, feeds: some, heights: some, face: some, linking: some, turn: some, manual: some, boundary: some, slope: some, rest: z.record(z.string(), z.unknown()).nullish(),
                 geometry: some, drill: some, contour: some, pocket: some, bore: some, circular: some, adaptive: some, chamfer: some, slot: some, thread: some, trace: some, parallel: some, contour3d: some, pocket3d: some, horizontal: some, radial: some, spiral: some, scallop: some, pencil: some, ramp: some, adaptive3d: some, morphedSpiral: some, project: some, morph: some, flow: some,
             },
             run: async ({ job, ...args }) => {

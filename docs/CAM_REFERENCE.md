@@ -276,8 +276,32 @@ themselves (`dropExact.ts`, closed form for flat, ball, bull-nose and pointed en
   limit is passed to within the tolerance, 0.01 mm at most). Stay-down links may still cross steeper ground. Not
   built: picking faces or edges of the model as the boundary (sketches stand in for them), Silhouette aperture,
   Contact point boundary, Contact only, Reverse and tangent propagation; the boundary and slope on Adaptive and Ramp.
+- Rest machining (2026-12-07; Parallel, Radial, Scallop, Spiral, Morphed spiral, Pencil, Project, Morph, Contour;
+  `limits3d.ts` restArea). Its own tick in the Geometry tab; stored as `rest` {diameter, cornerRadius, stockToLeave},
+  absent (or null) meaning off, and with it off every path is as before. Built: the rest material tool given by
+  diameter and corner radius (0 a flat end mill, half the diameter a ball; first ticked: twice this tool's diameter,
+  flat) and its stock to leave. Only where that tool could not reach and left material that this operation's tool
+  would cut is cut. How: the rest tool's exact tip height at each cell centre (against the triangles, grown by its
+  stock to leave plus this operation's stock); the surface it leaves, the lowest its end (grown by this operation's
+  stock only, so its own stock stays on as rest material) gets over every cell, worked out on the grid as the drop
+  turned upside down; then this tool dropped on that surface and on the part's grid alike, a cell counting as rest
+  where the first is higher by more than the threshold: the tolerance, at least 0.01 mm and a tenth of a cell.
+  Positions between cell centres are allowed for by taking each tip as the lowest of its 3 x 3 cells and letting the
+  end reach half a cell diagonal further, so the left surface comes out a little low rather than high: open faces
+  both tools reach (flat ground, wall feet a flat tool reaches, a dome under a flat end mill) are not taken for rest,
+  and leftovers thinner than about half a cell diagonal on walls can be missed (on floors and tops a stock to leave
+  above the threshold makes everything rest, as it should). The mask is grown by one cell; passes and contour loops
+  are cut where they leave it, found by halving along each piece to within the tolerance (0.01 mm at most); the cut
+  heights are the exact ones. Fragment extensions may run on past it, as with the slope; stay-down links follow the
+  usual rules and may cross ground with no rest material. When no cell is rest the operation stops with "No pass is
+  left: the rest material tool reaches everywhere this tool does". Fillets (rounded inside corners) are not taken
+  into account in the comparison. Costs about as much again as the operation's own drop: a Parallel on a 40 x 40 mm
+  test part at 0.25 mm cells took 2.0 s against 1.0 s. Not built: the rest material source list (from the job's
+  stock, from previous operations, from a file) and the operation selection that goes with it, the rest tool's taper
+  angle and shoulder length, and the rest material adjustment (ignore cusps, adjustment offset); rest machining on
+  Pocket, Horizontal, Adaptive, Ramp and Flow.
 - Ours: "Also machine beside the part" (off: passes stop at the part's edge), "Centre on the part".
-- Not built in any of them: rest machining, shallow areas, cusp height, smoothing, feed optimisation, leads, holder
+- Not built in any of them: rest machining from the stock or earlier operations, shallow areas, cusp height, smoothing, feed optimisation, leads, holder
   checks. Multi-axis Flow is not built (3D Flow is 3-axis only).
 - Toolpaths are kept by the server until an operation's settings, picks, the stock or the part change, since the
   roughing of a large part takes about a minute to work out.
