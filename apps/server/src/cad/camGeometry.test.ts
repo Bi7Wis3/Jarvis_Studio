@@ -115,6 +115,15 @@ describe('CAM geometry from picks (kernel)', () => {
         expectHole(same.holes[1], { x: -30, y: 20, diameter: 10, top: 20, bottom: 0, through: true });
     }, SLOW);
 
+    it('merges the counterbore over a picked hole into it, and leaves a hole with nothing over it alone', () => {
+        const merged = camGeometry(plate, TOP, { faces: [{ at: [13, 7, -15], normal: [-1, 0, 0] }, THROUGH] }, { ...opts, mergeSegments: true });
+        expectHole(merged.holes[0], { x: 10, y: 15, diameter: 6, top: 20, bottom: 0, through: true });
+        expectHole(merged.holes[1], { x: -30, y: 0, diameter: 10, top: 20, bottom: 0, through: true });
+        // The counterbore itself has nothing over it.
+        const cbore = camGeometry(plate, TOP, { faces: [{ at: [16, 17, -15], normal: [-1, 0, 0] }] }, { ...opts, mergeSegments: true });
+        expectHole(cbore.holes[0], { x: 10, y: 15, diameter: 12, top: 20, bottom: 14, through: false });
+    }, SLOW);
+
     it('reads a pocket floor with its island, every point on the outline and every piece within the tolerance', () => {
         const g = camGeometry(plate, TOP, { faces: [FLOOR] }, opts);
         expect(g.problems).toEqual([]);

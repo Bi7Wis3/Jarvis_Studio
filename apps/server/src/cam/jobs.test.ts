@@ -239,6 +239,45 @@ describe('CAM jobs', () => {
         expect(paths[1].error).toBeNull();
         expect(paths[1].path!.moves.some((m) => m.kind === 'cut')).toBe(true);
     });
+
+    it('saves and plans the later drilling cycles, and plans a drill saved before them as before', async () => {
+        const jobs = setup();
+        const asked: Record<string, unknown>[] = [];
+        const kernel = (jobs as unknown as { kernel: { camGeometry: (...args: unknown[]) => Promise<unknown> } }).kernel;
+        const read = kernel.camGeometry;
+        kernel.camGeometry = (...args: unknown[]) => {
+            asked.push(args[4] as Record<string, unknown>);
+            return read(...args);
+        };
+        const { job, operation } = jobs.saveOperation(undefined, { type: 'drill', toolId: 't1', geometry: { faces: [{ at: [5, 5, 2] }] } });
+        expect(operation).toMatchObject({ drill: { mergeSegments: false, insideOut: false, pitch: 1, breakThroughLength: 1 }, feeds: { retract: 60 } });
+        const reamed = jobs.saveOperation(job.id, { id: operation.id, feeds: { retract: 25.0001 }, drill: { cycle: 'reaming', mergeSegments: true, insideOut: true } });
+        const path = (await jobs.preview(reamed.job)).operations[0].path!;
+        expect(asked[asked.length - 1]).toMatchObject({ mergeSegments: true, drill: true });
+        expect(path.moves.filter((m) => m.kind === 'plunge').map((m) => [m.to[2], m.feed])).toEqual([[-11, 60], [4, 25.0001]]);
+        expect(() => jobs.saveOperation(job.id, { id: operation.id, drill: { cycle: 'fine boring' } })).toThrow('drill cycle');
+        expect(() => jobs.saveOperation(job.id, { id: operation.id, drill: { pitch: 0 } })).toThrow('drill pitch');
+
+        const tapped = jobs.saveOperation(job.id, { id: operation.id, feeds: { rpm: 300 }, drill: { cycle: 'right tapping', pitch: 0.75 } });
+        const tap = (await jobs.preview(tapped.job)).operations[0].path!;
+        expect(tap.moves.filter((m) => m.spindle).map((m) => m.spindle)).toEqual(['ccw', 'cw']);
+        expect(tap.warnings).toContain('The tool is not a tap');
+        const out = await jobs.post(job.id);
+        expect(out.code).toContain('Z4\nG1 Z-11 F225\nS300 M4\nG1 Z4\nS300 M3\nG0 Z5');
+        expect(out.warnings.some((w) => w.includes('reverse on M4'))).toBe(true);
+
+        // As stored before the later settings existed: the same path as with them at their starting values.
+        const fresh = jobs.saveOperation(job.id, { id: operation.id, feeds: { rpm: 10000, retract: 60 }, drill: { cycle: 'chip breaking', mergeSegments: false, insideOut: false } });
+        const now = (await jobs.preview(fresh.job)).operations[0].path!;
+        const stored = structuredClone(fresh.job);
+        const op = stored.operations[0] as unknown as { drill: Record<string, unknown>; feeds: Record<string, unknown> };
+        for (const key of ['mergeSegments', 'insideOut', 'pitch', 'breakThroughLength', 'breakThroughFeed']) {
+            delete op.drill[key];
+        }
+        delete op.feeds.retract;
+        expect((await jobs.preview(stored)).operations[0].path).toEqual(now);
+        expect(asked[asked.length - 1]).not.toHaveProperty('mergeSegments');
+    });
 });
 
 /** A stepped shaft along model X, front (free end) at x = 30: radius 5 for 10 mm, then 8, then 9.5 to x = 0. */

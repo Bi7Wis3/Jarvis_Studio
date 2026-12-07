@@ -12,6 +12,8 @@ export interface Move {
     feed?: number;
     /** A 'dwell' move stays at `to` (where the tool already is) for this many seconds. */
     seconds?: number;
+    /** On a 'dwell' move: the spindle is first set turning clockwise, counter-clockwise or stopped. */
+    spindle?: 'cw' | 'ccw' | 'off';
 }
 
 export interface Toolpath {

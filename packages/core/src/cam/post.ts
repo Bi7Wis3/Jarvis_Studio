@@ -17,6 +17,9 @@ const word = (v: number): string => {
 /** Comment text a controller can read: no nested brackets, plain ASCII. */
 const comment = (s: string): string => `(${s.replace(/[()]/g, ' ').replace(/[^\x20-\x7e]/g, '?').trim().slice(0, 70)})`;
 
+const SPINDLE_IN_CYCLE = 'The program stops or reverses the spindle within drilling cycles (M5, M4, M3): the spindle must reverse on M4, '
+    + 'and GRBL goes on without waiting for it to stop or come up to speed';
+
 /** `before`: lines of manual NC steps that come before an operation; `tail`: those after the last one. */
 export function postGrbl(job: CamJob, paths: { operation: MillOperation; path: Toolpath; before?: string[] }[], tail: string[] = []): PostResult {
     if (!paths.length) {
@@ -84,7 +87,19 @@ export function postGrbl(job: CamJob, paths: { operation: MillOperation; path: T
         let mode = '';
         for (const m of path.moves) {
             if (m.kind === 'dwell') {
-                if (at && m.seconds! > 0) {
+                if (m.spindle) {
+                    // Stopped, reversed or started again within a cycle (tapping, stop boring).
+                    const set = m.spindle === 'off' ? 'M5' : `S${Math.round(op.feeds.rpm)} ${m.spindle === 'cw' ? 'M3' : 'M4'}`;
+                    if (set !== spindle) {
+                        lines.push(set);
+                        spindle = set;
+                        mode = '';
+                    }
+                    if (!warnings.includes(SPINDLE_IN_CYCLE)) {
+                        warnings.push(SPINDLE_IN_CYCLE);
+                    }
+                }
+                if (at && (m.seconds ?? 0) > 0) {
                     // GRBL takes the time in seconds.
                     lines.push(`G4 P${word(m.seconds!)}`);
                     mode = '';

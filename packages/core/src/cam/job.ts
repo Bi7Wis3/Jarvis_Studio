@@ -143,6 +143,8 @@ export interface Feeds {
     leadIn: number;
     leadOut: number;
     plunge: number;
+    /** Feeding back out of a hole (the drilling cycles that feed out); the plunge feedrate when absent. */
+    retract?: number;
     coolant: string;
 }
 
@@ -249,7 +251,8 @@ export interface OperationPicks {
     sketches?: string[];
 }
 
-export const DRILL_CYCLES = ['drilling', 'counterboring', 'chip breaking', 'deep drilling'] as const;
+export const DRILL_CYCLES = ['drilling', 'counterboring', 'chip breaking', 'deep drilling', 'break through', 'tapping', 'left tapping',
+    'right tapping', 'tapping chip breaking', 'reaming', 'boring', 'stop boring'] as const;
 
 export interface DrillParams {
     cycle: typeof DRILL_CYCLES[number];
@@ -272,9 +275,19 @@ export interface DrillParams {
     accumulatedPeck: number;
     /** Chip breaking: how far the tool backs off to break the chip. */
     chipBreak: number;
-    /** Counterboring always dwells at the bottom; the other cycles when this is set. */
+    /** Counterboring and boring always dwell at the bottom; the other cycles when this is set. */
     dwell: boolean;
     dwellSeconds: number;
+    // Added later: absent on operations saved before them (DRILL_LATER in drill.ts gives their values).
+    /** A picked hole starts at the top of the coaxial segments at least as wide that stand on it. */
+    mergeSegments?: boolean;
+    /** Holes nearest the middle of them all first. */
+    insideOut?: boolean;
+    /** Tapping: the thread's pitch when the tool has none of its own (mm). */
+    pitch?: number;
+    /** Break through drilling: from this far above the hole's bottom down, the break-through feedrate. */
+    breakThroughLength?: number;
+    breakThroughFeed?: number;
 }
 
 export interface DrillOperation extends OperationBase {

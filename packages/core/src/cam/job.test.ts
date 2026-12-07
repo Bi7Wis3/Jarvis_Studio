@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { defaultStock, defaultTurning, defaultWcs, jobGeometry, newFaceOperation, resolveHeights, toModel, type CamJob, type Axis, type CamOperation, type FaceOperation, type Vec3 } from './job';
 import { postGrbl } from './post';
+import { drillToolpath, newDrillOperation } from './drill';
 import { newTool } from './tools';
 import { depthLevels, faceToolpath, type Toolpath } from './toolpath';
 
@@ -153,6 +154,23 @@ describe('GRBL output', () => {
         expect(code).toContain('M0\n');
         expect(code).toContain('S24000 M3\nG54');
         expect(warnings).toHaveLength(1);
+    });
+    it('writes tapping with the spindle reversed in the hole, and gives it back as it was', () => {
+        const t = newTool('tap right hand', 't', 2);
+        t.body = { ...t.body, diameter: 6, 'thread-pitch': 1 };
+        t.motion = { ...t.motion, 'spindle-rpm': 200 };
+        const op = newDrillOperation('d', 'Tap', t);
+        Object.assign(op.drill, { cycle: 'left tapping', dwell: true, dwellSeconds: 0.25 });
+        const hole = { x: 5, y: 5, diameter: 5, top: 0, bottom: -8, through: false };
+        op.heights.feed = { mode: 'top', offset: 2 };
+        const path = drillToolpath(op, jobGeometry(job(), block), { regions: [], holes: [hole], problems: [] });
+        const { code, warnings } = postGrbl(job(), [{ operation: op, path }]);
+        const lines = code.trim().split('\n');
+        const from = lines.indexOf('S200 M3');
+        expect(lines.slice(from, from + 15)).toEqual(['S200 M3', 'G54', 'M8', 'G0 Z15', 'X5 Y5', 'Z2', 'S200 M4', 'G1 Z-8 F200', 'G4 P0.25',
+            'S200 M3', 'G1 Z2', 'S200 M4', 'G0 Z5', 'Z15', 'S200 M3']);
+        expect(lines.slice(-4)).toEqual(['M5', 'M9', 'M30', '%']);
+        expect(warnings[0]).toContain('reverse on M4');
     });
 });
 

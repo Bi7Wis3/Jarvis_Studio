@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { newDrillOperation, drillToolpath, tipLength } from './drill';
+import { drillFeed, newDrillOperation, drillToolpath, tipLength } from './drill';
 import type { HoleGeometry, OperationGeometry } from './geometry';
 import type { JobGeometry } from './job';
 import type { Toolpath } from './toolpath';
@@ -165,5 +165,133 @@ describe('drilling', () => {
         expect(() => drillToolpath(pecks, g, picked([hole(0, 0)]))).toThrow('peck depth');
         const turning = newDrillOperation('d', 'D', newTool('turning general', 't', 1));
         expect(() => drillToolpath(turning, g, picked([hole(0, 0)]))).toThrow('milling tool');
+    });
+
+    // A tap of 1 mm pitch at 200 rpm: 200 mm/min both ways.
+    const tapOp = (type = 'tap right hand') => {
+        const t = newTool(type, 't', 1);
+        t.body = { ...t.body, diameter: 6, 'thread-pitch': 1 };
+        t.motion = { ...t.motion, 'spindle-rpm': 200, clockwise: type !== 'tap left hand' };
+        const o = newDrillOperation('d', 'Tap1', t);
+        o.heights.feed = { mode: 'top', offset: 2 };
+        return o;
+    };
+    const steps = (path: Toolpath) => path.moves.map((m) => m.spindle ? `S ${m.spindle}` : m.kind === 'dwell' ? `D ${m.seconds}`
+        : `${m.kind === 'rapid' ? 'R' : 'F'} ${Number(m.to[2].toFixed(6))}${m.feed ? ` @${Number(m.feed.toFixed(6))}` : ''}`);
+
+    it('starts a tap on the tapping cycle, slowly, with the tap\'s pitch', () => {
+        const t = newTool('tap right hand', 't', 1);
+        t.body = { ...t.body, 'thread-pitch': 1.25 };
+        const o = newDrillOperation('d', 'Tap1', t);
+        expect(o.drill.cycle).toBe('tapping');
+        expect(o.drill.pitch).toBe(1.25);
+        expect(o.feeds.rpm).toBe(300);
+        expect(o.feeds.retract).toBe(o.feeds.plunge);
+        expect(drillFeed(o)).toBeCloseTo(375, 9);
+        expect(newDrillOperation('d', 'Drill1', drill()).drill.cycle).toBe('drilling');
+    });
+
+    it('taps a right hand thread: in at pitch times speed, reverse, out the same way, forward again', () => {
+        const o = tapOp();
+        o.drill.dwell = true;
+        o.drill.dwellSeconds = 0.25;
+        // A tap is wider than the hole drilled for it.
+        const path = drillToolpath(o, g, picked([hole(0, 0, -5, 5)]));
+        expect(steps(path)).toEqual(['R 15', 'R 2', 'F -5 @200', 'D 0.25', 'S ccw', 'F 2 @200', 'S cw', 'R 5', 'R 15']);
+        rapidsSafe(path, 2, 0);
+        expect(path.warnings![0]).toContain('200 mm/min');
+        expect(path.warnings).toHaveLength(1);
+    });
+
+    it('taps a left hand thread counter-clockwise in, and gives the spindle back as it was', () => {
+        const o = tapOp();
+        o.drill.cycle = 'left tapping';
+        const path = drillToolpath(o, g, picked([hole(0, 0, -5, 5)]));
+        expect(steps(path)).toEqual(['R 15', 'R 2', 'S ccw', 'F -5 @200', 'S cw', 'F 2 @200', 'S ccw', 'R 5', 'R 15', 'S cw']);
+        expect(path.warnings).toContain('The tool is a right hand tap, but the cycle taps a left hand thread');
+        // Plain tapping takes the hand from the tap.
+        const left = tapOp('tap left hand');
+        expect(steps(drillToolpath(left, g, picked([hole(0, 0, -5, 5)])))).toEqual(['R 15', 'R 2', 'F -5 @200', 'S cw', 'F 2 @200', 'S ccw', 'R 5', 'R 15']);
+    });
+
+    it('taps with chip breaking: pecks, backing off reversed, and a full feed out each accumulated depth', () => {
+        const o = tapOp();
+        Object.assign(o.drill, { cycle: 'tapping chip breaking', peckDepth: 2, peckReduction: 0, minPeck: 2, chipBreak: 0.5, accumulatedPeck: 4 });
+        const path = drillToolpath(o, g, picked([hole(0, 0, -5, 5)]));
+        expect(steps(path)).toEqual(['R 15', 'R 2', 'F -2 @200', 'S ccw', 'F -1.5 @200', 'S cw', 'F -4 @200', 'S ccw', 'F 2 @200', 'S cw',
+            'F -5 @200', 'S ccw', 'F 2 @200', 'S cw', 'R 5', 'R 15']);
+        rapidsSafe(path, 2, 0);
+    });
+
+    it('reams and bores feeding out at the retract feedrate, and stop bores with the spindle stopped', () => {
+        const { o } = op();
+        o.feeds.retract = 40;
+        o.drill.dwellSeconds = 0.5;
+        o.drill.cycle = 'reaming';
+        expect(steps(drillToolpath(o, g, picked([hole(0, 0)])))).toEqual(['R 15', 'R 2', 'F -10 @60', 'F 2 @40', 'R 5', 'R 15']);
+        o.drill.cycle = 'boring';
+        expect(steps(drillToolpath(o, g, picked([hole(0, 0)])))).toEqual(['R 15', 'R 2', 'F -10 @60', 'D 0.5', 'F 2 @40', 'R 5', 'R 15']);
+        expect(drillFeed(o)).toBe(60);
+        o.drill.cycle = 'stop boring';
+        const path = drillToolpath(o, g, picked([hole(0, 0)]));
+        expect(steps(path)).toEqual(['R 15', 'R 2', 'F -10 @60', 'S off', 'R 5', 'S cw', 'R 15']);
+        expect(path.warnings![0]).toContain('Stop boring');
+        // An operation saved before the retract feedrate feeds out at the plunge feedrate.
+        delete o.feeds.retract;
+        o.drill.cycle = 'reaming';
+        expect(steps(drillToolpath(o, g, picked([hole(0, 0)])))).toEqual(['R 15', 'R 2', 'F -10 @60', 'F 2 @60', 'R 5', 'R 15']);
+    });
+
+    it('drills through slower from the break-through distance above the bottom', () => {
+        const { o } = op();
+        Object.assign(o.drill, { cycle: 'break through', breakThroughLength: 1.5, breakThroughFeed: 20, tipThroughBottom: true, breakThrough: 0.5 });
+        const path = drillToolpath(o, g, picked([hole(0, 0)]));
+        const tip = 2.5 / Math.tan(59 * Math.PI / 180);
+        expect(steps(path)).toEqual(['R 15', 'R 2', 'F -8.5 @60', `F ${Number((-10 - tip - 0.5).toFixed(6))} @20`, 'R 5', 'R 15']);
+        expect(drillFeed(o)).toBe(60);
+    });
+
+    it('orders the holes from the middle outwards, ring by ring', () => {
+        const { o } = op();
+        o.drill.insideOut = true;
+        const holes = [hole(30, 0), hole(-10, 0), hole(10, 0), hole(-30, 0), hole(0, 0), hole(0, 20), hole(0, -20)];
+        const order = () => drillToolpath(o, g, picked(holes)).moves.filter((m) => m.kind === 'plunge').map((m) => `${m.to[0]},${m.to[1]}`)
+            .filter((x, i, all) => all.indexOf(x) === i);
+        o.drill.optimizeOrder = false;
+        // As picked within each ring.
+        expect(order()).toEqual(['0,0', '-10,0', '10,0', '0,20', '0,-20', '30,0', '-30,0']);
+        o.drill.optimizeOrder = true;
+        const optimized = order();
+        expect(optimized[0]).toBe('0,0');
+        expect(new Set(optimized.slice(1, 3))).toEqual(new Set(['10,0', '-10,0']));
+        expect(new Set(optimized.slice(3, 5))).toEqual(new Set(['0,20', '0,-20']));
+        expect(new Set(optimized.slice(5))).toEqual(new Set(['30,0', '-30,0']));
+    });
+
+    it('plans an operation saved before the later settings as before', () => {
+        for (const cycle of ['drilling', 'counterboring', 'chip breaking', 'deep drilling'] as const) {
+            const { o, holes } = op(3);
+            Object.assign(o.drill, { cycle, dwell: true, dwellSeconds: 0.3, peckDepth: 2, minPeck: 1, peckReduction: 0.5, orderByDepth: true });
+            holes[1].bottom = -6;
+            const now = drillToolpath(o, g, picked(holes));
+            const { mergeSegments: _m, insideOut: _i, pitch: _p, breakThroughLength: _l, breakThroughFeed: _f, ...old } = o.drill;
+            const { retract: _r, ...feeds } = o.feeds;
+            const before = drillToolpath({ ...o, feeds, drill: old }, g, picked(holes));
+            expect(before).toEqual(now);
+            expect(now.warnings).toBeUndefined();
+            expect(now.moves.some((m) => m.spindle)).toBe(false);
+        }
+    });
+
+    it('refuses a tapping cycle with no pitch', () => {
+        const o = tapOp('drill');
+        o.tool.body = { ...o.tool.body, 'thread-pitch': 0 };
+        o.drill.cycle = 'tapping';
+        o.drill.pitch = 0;
+        expect(() => drillToolpath(o, g, picked([hole(0, 0, -5, 6)]))).toThrow('The pitch must be more than 0');
+        o.drill.pitch = 0.8;
+        const path = drillToolpath(o, g, picked([hole(0, 0, -5, 6)]));
+        expect(path.moves.find((m) => m.kind === 'plunge')!.feed).toBeCloseTo(0.8 * o.feeds.rpm, 9);
+        expect(path.warnings).toContain('The tool is not a tap');
     });
 });

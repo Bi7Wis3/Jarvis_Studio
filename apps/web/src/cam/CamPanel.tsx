@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { effectivePart, type Part } from '@jarvis/core';
 import {
-    AXES, defaultTurning, DRILL_CYCLES, feedPerTooth, isTurnOperation, isTurnType, num, FILLET_TYPES, hasPassOptions, newPassShaping, onFaces, onLines, onSurface, OPERATION_KINDS, ownSettings, rpmForSurfaceSpeed, surfaceSpeed, unitScale,
+    AXES, defaultTurning, DRILL_CYCLES, DRILL_LATER, isTapping, tapPitch, tapsRightHand, feedPerTooth, isTurnOperation, isTurnType, num, FILLET_TYPES, hasPassOptions, newPassShaping, onFaces, onLines, onSurface, OPERATION_KINDS, ownSettings, rpmForSurfaceSpeed, surfaceSpeed, unitScale,
     type MillOperation, type MillOperationType, newBoundary, newRest, newSlope, takesBoundary, takesRest, takesSlope, type MachiningBoundary, type RestMachining, type SlopeLimit,
     type CamJob, type CamOperation, type ContourLead, type ContourOperation, type DrillOperation, type FaceOperation, type Height, type HeightName,
     type AdaptiveOperation, type BoreOperation, type CircularOperation, type ChamferOperation, type SlotOperation, type ThreadOperation, type TraceOperation, type ProjectOperation, type MorphOperation, type FlowOperation, type Machine, newMachine, type PocketOperation, type Side,
@@ -595,6 +595,7 @@ function OperationForm({ editing }: { editing: Editing }) {
                         {leads && rate('Lead-in feedrate', f.leadIn, (leadIn) => feeds({ leadIn }))}
                         {leads && rate('Lead-out feedrate', f.leadOut, (leadOut) => feeds({ leadOut }))}
                         {rate(op.type === 'pocket2d' || op.type === 'adaptive2d' ? 'Ramp and plunge feedrate' : 'Plunge feedrate', f.plunge, (plunge) => feeds({ plunge }))}
+                        {op.type === 'drill' && rate('Retract feedrate', f.retract ?? f.plunge, (retract) => feeds({ retract }))}
                         <NumberField label="Feed per revolution" unit="mm" decimals={7} value={f.rpm > 0 ? f.plunge / f.rpm : 0} onChange={(v) => feeds({ plunge: v * f.rpm })} />
                     </Section>
                 </>
@@ -612,7 +613,10 @@ function OperationForm({ editing }: { editing: Editing }) {
                     <Section title={holes ? 'Holes' : op.type === 'trace' || onLines(op) ? 'Contours' : onFaces(op) ? 'Faces' : 'Model'}>
                         <GeometryPicks editing={editing} op={op} set={set} />
                         {op.type === 'drill' && (
-                            <CheckField label="Select same diameter" value={op.drill.sameDiameter} onChange={(sameDiameter) => set({ drill: { ...op.drill, sameDiameter } })} />
+                            <>
+                                <CheckField label="Select same diameter" value={op.drill.sameDiameter} onChange={(sameDiameter) => set({ drill: { ...op.drill, sameDiameter } })} />
+                                <CheckField label="Auto-merge hole segments" value={op.drill.mergeSegments ?? DRILL_LATER.mergeSegments} onChange={(mergeSegments) => set({ drill: { ...op.drill, mergeSegments } })} />
+                            </>
                         )}
                     </Section>
                     {(op.type === 'trace' || op.type === 'project3d' || op.type === 'morph3d') && <SketchPicks editing={editing} op={op} set={set} />}
@@ -638,6 +642,7 @@ function OperationForm({ editing }: { editing: Editing }) {
                         <Section title="Order">
                             <CheckField label="Order by depth" value={op.drill.orderByDepth} onChange={(orderByDepth) => set({ drill: { ...op.drill, orderByDepth } })} />
                             <CheckField label="Optimize order" value={op.drill.optimizeOrder} onChange={(optimizeOrder) => set({ drill: { ...op.drill, optimizeOrder } })} />
+                            <CheckField label="Order inside-out" value={op.drill.insideOut ?? DRILL_LATER.insideOut} onChange={(insideOut) => set({ drill: { ...op.drill, insideOut } })} />
                         </Section>
                     )}
                     <Section title="Tool orientation" soon />
@@ -1023,24 +1028,43 @@ function OperationForm({ editing }: { editing: Editing }) {
 
 const CYCLES: Record<typeof DRILL_CYCLES[number], string> = {
     drilling: 'Drilling - rapid out', counterboring: 'Counterboring - dwell and rapid out', 'chip breaking': 'Chip breaking - partial retract',
-    'deep drilling': 'Deep drilling - full retract',
+    'deep drilling': 'Deep drilling - full retract', 'break through': 'Break through drilling', tapping: 'Tapping', 'left tapping': 'Left tapping',
+    'right tapping': 'Right tapping', 'tapping chip breaking': 'Tapping with chip breaking', reaming: 'Reaming - feed out',
+    boring: 'Boring - dwell and feed out', 'stop boring': 'Stop boring - stop and rapid out',
 };
 
 function DrillCycle({ op, set }: { op: DrillOperation; set: (change: Partial<CamOperation>) => void }) {
     const p = op.drill;
     const put = (change: Partial<typeof p>) => set({ drill: { ...p, ...change } });
     const mm = (label: string, value: number, change: (v: number) => void, unit = 'mm') => <NumberField label={label} unit={unit} value={value} onChange={change} />;
-    const pecks = p.cycle === 'chip breaking' || p.cycle === 'deep drilling';
+    const tapping = isTapping(p.cycle);
+    const pecks = p.cycle === 'chip breaking' || p.cycle === 'deep drilling' || p.cycle === 'tapping chip breaking';
+    const dwells = p.cycle === 'counterboring' || p.cycle === 'boring';
+    const toolPitch = num(op.tool.body, 'thread-pitch') * unitScale(op.tool);
+    const show = (v: number) => Number(v.toFixed(4));
     return (
         <Section title="Cycle">
             <SelectField label="Cycle type" value={p.cycle} options={DRILL_CYCLES.map((c) => [c, CYCLES[c]])} onChange={(v) => put({ cycle: v as typeof p.cycle })} />
+            {tapping && (toolPitch > 0
+                ? <p className="tb-note">Pitch {show(toolPitch)} mm, from the tool.</p>
+                : mm('Pitch', p.pitch ?? DRILL_LATER.pitch, (pitch) => put({ pitch })))}
             {pecks && mm('Pecking depth', p.peckDepth, (peckDepth) => put({ peckDepth }))}
             {pecks && mm('Pecking depth reduction', p.peckReduction, (peckReduction) => put({ peckReduction }))}
             {pecks && mm('Minimum pecking depth', p.minPeck, (minPeck) => put({ minPeck }))}
-            {p.cycle === 'chip breaking' && mm('Accumulated pecking depth', p.accumulatedPeck, (accumulatedPeck) => put({ accumulatedPeck }))}
+            {(p.cycle === 'chip breaking' || p.cycle === 'tapping chip breaking') && mm('Accumulated pecking depth', p.accumulatedPeck, (accumulatedPeck) => put({ accumulatedPeck }))}
             {pecks && mm('Chip break distance', p.chipBreak, (chipBreak) => put({ chipBreak }))}
-            {p.cycle !== 'counterboring' && <CheckField label="Dwell before retract" value={p.dwell} onChange={(dwell) => put({ dwell })} />}
-            {(p.dwell || p.cycle === 'counterboring') && mm('Dwelling period', p.dwellSeconds, (dwellSeconds) => put({ dwellSeconds }), 's')}
+            {p.cycle === 'break through' && mm('Break-through distance', p.breakThroughLength ?? DRILL_LATER.breakThroughLength, (breakThroughLength) => put({ breakThroughLength }))}
+            {p.cycle === 'break through' && mm('Break-through feedrate', p.breakThroughFeed ?? DRILL_LATER.breakThroughFeed, (breakThroughFeed) => put({ breakThroughFeed }), 'mm/min')}
+            {!dwells && <CheckField label="Dwell before retract" value={p.dwell} onChange={(dwell) => put({ dwell })} />}
+            {(p.dwell || dwells) && mm('Dwelling period', p.dwellSeconds, (dwellSeconds) => put({ dwellSeconds }), 's')}
+            {tapping && (
+                <p className="tb-note">
+                    Taps a {tapsRightHand(op) ? 'right' : 'left'} hand thread at {show(tapPitch(op) * op.feeds.rpm)} mm/min (pitch times spindle speed), reversing the spindle
+                    to come out. The feed is not tied to the spindle: use a floating tap holder.
+                </p>
+            )}
+            {p.cycle === 'break through' && <p className="tb-note">The drill slows to the break-through feedrate this far above the hole's bottom.</p>}
+            {(p.cycle === 'reaming' || p.cycle === 'boring') && <p className="tb-note">Feeds out at the retract feedrate (Tool tab).</p>}
             <p className="tb-note">The cycle is written out as plain moves, so it runs the same on any controller.</p>
         </Section>
     );

@@ -11,6 +11,11 @@ import { arcSteps, joinPieces, offSegment, sampleCurve } from '../cam/chains.js'
 export interface CamGeometryOptions {
     /** Also every other hole along the tool of the same diameter as a picked one. */
     sameDiameter: boolean;
+    /**
+     * Drilling's auto-merge of hole segments: a hole starts at the top of the coaxial holes, each at least as wide as
+     * the one below it, that stand one on another on top of it (a counterbore over a hole, a clearance hole over a tapped one).
+     */
+    mergeSegments?: boolean;
     /** Most a straight piece of a loop may stray from the true curve (mm). */
     tolerance: number;
     /**
@@ -840,6 +845,21 @@ export function camGeometry(shape: Shape3D, frame: Frame, picks: OperationPicks,
             }
         }
     }
-    out.holes = chosen.map((hole) => holeOut(hole, all, allEdges(), frame));
+    out.holes = chosen.map((hole) => {
+        const made = holeOut(hole, all, allEdges(), frame);
+        if (options.mergeSegments) {
+            let below = hole;
+            for (let n = 0; n < 1000; n++) {
+                const above = holes().find((h) => h !== below && Math.abs(h.x - below.x) <= SAME && Math.abs(h.y - below.y) <= SAME
+                    && h.radius >= below.radius - SAME && Math.abs(h.bottom - below.top) <= SAME);
+                if (!above) {
+                    break;
+                }
+                below = above;
+            }
+            made.top = below.top;
+        }
+        return made;
+    });
     return out;
 }

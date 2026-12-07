@@ -7,7 +7,7 @@ import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { DEFAULT_PRINT, effectivePart, type Part, type Project } from '@jarvis/core';
 import {
-    AXES, contourToolpath, defaultStock, defaultWcs, DRILL_CYCLES, drillToolpath, faceToolpath, HEIGHT_MODES, jobGeometry, newContourOperation,
+    AXES, contourToolpath, defaultStock, defaultWcs, DRILL_CYCLES, DRILL_LATER, drillFeed, drillToolpath, faceToolpath, HEIGHT_MODES, jobGeometry, newContourOperation,
     newAdaptiveOperation, adaptiveToolpath, newParallelOperation, parallelToolpath, newContour3dOperation, contour3dToolpath, newPocket3dOperation, pocket3dToolpath,
     takesFinishTolerance, newHorizontalOperation, horizontalToolpath, newRadialOperation, radialToolpath, newSpiralOperation, spiralToolpath, newScallopOperation, scallopToolpath, newPencilOperation, pencilToolpath, newRampOperation, rampToolpath, newProjectOperation, projectToolpath, newMorphOperation, morphToolpath, newFlowOperation, flowToolpath, ISO_DIRECTIONS, onLines, onFaces, UP_DOWN, newMorphedSpiralOperation, morphedSpiralToolpath, newAdaptive3dOperation, adaptive3dToolpath, surfaceFromMesh, type Surface3d, newChamferOperation, chamferToolpath, newSlotOperation, slotToolpath, newThreadOperation, threadToolpath, newTraceOperation, traceToolpath, newBoreOperation, newCircularOperation, boreToolpath, circularToolpath, newDrillOperation, newFaceOperation, newPocketOperation, OPERATION_KINDS, ownSettings, fitToMachine, machineWarnings, pocketToolpath, postGrbl, RAMP_TYPES, RAPID_MODES, TAB_SHAPES, TRANSITIONS, wcsProblem, withTool,
     defaultTurning, isManualOperation, manualLines, newManualOperation, MANUAL_COMMANDS, type CuttingOperation, isTurning, isTurnOperation, isTurnType, newTurnOperation, operationMismatch, postLatheGrbl, profilingToolFor, turnJobMachine, turnJobProfile, turnJobStock,
@@ -39,7 +39,7 @@ const height = z.object({
 });
 const feeds = z.object({
     rpm: n.positive(), clockwise: z.boolean(), cutting: n.positive(), leadIn: n.positive(), leadOut: n.positive(), plunge: n.positive(),
-    coolant: z.string(),
+    retract: n.positive().optional(), coolant: z.string(),
 });
 const linking = z.object({
     rapidMode: z.enum(RAPID_MODES), highFeed: n.positive(), rapidRetract: z.boolean(), keepDown: z.boolean(), stayDown: n.min(0),
@@ -57,6 +57,10 @@ const drill = z.object({
     cycle: z.enum(DRILL_CYCLES), sameDiameter: z.boolean(), optimizeOrder: z.boolean(), orderByDepth: z.boolean(), tipThroughBottom: z.boolean(),
     breakThrough: n.min(0), peckDepth: n.positive(), peckReduction: n.min(0), minPeck: n.positive(), accumulatedPeck: n.min(0), chipBreak: n.min(0),
     dwell: z.boolean(), dwellSeconds: n.min(0),
+    // Operations saved before these existed have them off or at these values.
+    mergeSegments: z.boolean().default(DRILL_LATER.mergeSegments), insideOut: z.boolean().default(DRILL_LATER.insideOut),
+    pitch: n.positive().default(DRILL_LATER.pitch), breakThroughLength: n.min(0).default(DRILL_LATER.breakThroughLength),
+    breakThroughFeed: n.positive().default(DRILL_LATER.breakThroughFeed),
 });
 const lead = z.object({ on: z.boolean(), radius: n.min(0), sweep: n.min(0).max(180), length: n.min(0) });
 const contour = z.object({
@@ -671,7 +675,7 @@ export class CamJobs {
                 const tolerance = op.type === 'drill' ? 0.01 : Math.max(own(op).tolerance as number, 0.0001);
                 let picked = 'geometry' in op && op.geometry.faces.length + (op.geometry.edges?.length ?? 0) > 0
                     ? await this.kernel.camGeometry(effectivePart(part, project.parts), project.print ?? DEFAULT_PRINT, geometry.frame, op.geometry,
-                        { sameDiameter: op.type === 'drill' && op.drill.sameDiameter, pocket: onFloors(op), drill: onHoles(op), chains: lines, flow: onFaces(op), tolerance },
+                        { sameDiameter: op.type === 'drill' && op.drill.sameDiameter, ...(op.type === 'drill' && op.drill.mergeSegments ? { mergeSegments: true } : {}), pocket: onFloors(op), drill: onHoles(op), chains: lines, flow: onFaces(op), tolerance },
                         combineContext(part, project.parts))
                     : null;
                 const sketches = lines && 'geometry' in op ? op.geometry.sketches ?? [] : [];
@@ -709,7 +713,7 @@ export class CamJobs {
         const machine = this.machines.find(job.machine);
         const warnings = job.machine && !machine ? ['The machine of this job is no longer in the machine list']
             : machine ? machineWarnings(machine, geometry, job.operations.filter((o): o is MillOperation => !o.suppressed && !isTurnOperation(o) && !isManualOperation(o))
-                .map((o) => ({ name: o.name, rpm: o.feeds.rpm, feed: o.type === 'drill' ? o.feeds.plunge : o.feeds.cutting, path: operations.find((p) => p.id === o.id)?.path ?? null }))) : [];
+                .map((o) => ({ name: o.name, rpm: o.feeds.rpm, feed: o.type === 'drill' ? drillFeed(o) : o.feeds.cutting, path: operations.find((p) => p.id === o.id)?.path ?? null }))) : [];
         // A cut below the stock goes into whatever the stock lies on.
         const floor = geometry.stock.min[2];
         for (const op of job.operations) {
@@ -888,13 +892,17 @@ export function camJobTools(jobs: CamJobs): AnyTool[] {
                 + 'middle of edges of the part in its own frame: walls or round edges of holes along the tool for drill; for contour2d flat faces square '
                 + 'to the tool (all their outlines are cut around) or edges (the closed outline each belongs to); for pocket2d pocket floors or edges of their outline. '
                 + 'drill also takes geometry.points [[x,y,z]]: a hole is drilled at each, its depth from the bottom height. '
-                + 'feeds: rpm, clockwise, cutting, leadIn, leadOut, plunge (mm/min), coolant. heights: clearance, retract, feed, top, bottom, each {mode, offset} '
+                + 'feeds: rpm, clockwise, cutting, leadIn, leadOut, plunge, retract (mm/min; drill only: feeding out in reaming and boring, the plunge feedrate when absent), coolant. heights: clearance, retract, feed, top, bottom, each {mode, offset} '
                 + `with mode ${HEIGHT_MODES.join(', ')}. face: stepover, passAngle, passExtension, stockOffset, direction climb|conventional|both, `
                 + 'fromOtherSide, multipleDepths, maxStepdown, finishingStep, finishStepdown, finishFeed, stockToLeave, axialStock, tolerance. '
                 + `linking: rapidMode ${RAPID_MODES.join('|')}, highFeed, rapidRetract, keepDown, stayDown, leadIn, leadRadius, leadOut, `
                 + `sameAsLeadIn, leadOutRadius, transition ${TRANSITIONS.join('|')}. `
                 + `drill: cycle ${DRILL_CYCLES.join('|')}, sameDiameter, optimizeOrder, orderByDepth, tipThroughBottom, breakThrough, peckDepth, peckReduction, `
-                + 'minPeck, accumulatedPeck, chipBreak, dwell, dwellSeconds. contour: tolerance, direction climb|conventional, roughingPasses, roughingCount, '
+                + 'minPeck, accumulatedPeck, chipBreak, dwell, dwellSeconds, mergeSegments (auto-merge: a picked hole starts at the top of the coaxial wider segments over it), '
+                + 'insideOut (holes nearest the middle first), pitch (tapping, mm, when the tool has no thread-pitch), breakThroughLength and breakThroughFeed '
+                + '(break through: from that far above the hole bottom the drill feeds at breakThroughFeed). Cycles: drilling rapids out; counterboring and boring '
+                + 'always dwell dwellSeconds; chip breaking, deep drilling and tapping chip breaking peck; tapping (hand from the tap), left tapping and right tapping '
+                + 'feed pitch x rpm in, reverse the spindle and feed out; reaming and boring feed out at feeds.retract; stop boring stops the spindle and rapids out. contour: tolerance, direction climb|conventional, roughingPasses, roughingCount, '
                 + 'roughingStepover, multipleDepths, maxStepdown, stockToLeave, radialStock, axialStock, leadIn and leadOut {on, radius, sweep, length}, sameAsLeadIn, tabs (bridges left at the bottom so a cut-out part stays held), tabShape '
                 + 'rectangular|triangular, tabWidth, tabHeight, tabDistance. '
                 + `pocket: tolerance, stepover, direction, finishingPass, finishingStepover, multipleDepths, maxStepdown, stockToLeave, radialStock, axialStock, `

@@ -89,6 +89,47 @@ full one), deep drilling (full retract). Select same diameter, order by depth, o
 bottom with break-through depth, dwell. Heights can refer to the hole's top and bottom. Cycles are written as plain
 moves, since GRBL has no canned cycles; a dwell is G4 P in seconds.
 
+**Drill, the rest of the cycle list (2026-12-08).** The installed manual names the cycles (G81 to G86 styles, tapping
+"G84/G74, synchronous spindle speed and feed") and gives behaviour text only for drilling, counterboring, chip
+breaking, deep drilling and the tapping hands; for the others the moves below are our reading of the standard canned
+cycles. Every cycle starts at the feed height over the hole (the manual: the feed height is the drilling cycle's
+initial and peck height) and ends with a rapid to the retract height.
+- Break through drilling (owner's version only; its fields are not in the manual). Our reading: drills at the plunge
+  feedrate to the break-through distance above the hole's bottom, then on at the break-through feedrate to the
+  final depth (past the bottom when the drill tip goes through). Fields: break-through distance (1 mm), break-through
+  feedrate (half the plunge feedrate), dwell before retract.
+- Tapping, Left tapping, Right tapping: in at pitch times spindle speed, dwell if asked, spindle reversed (M4 for a
+  right-hand thread, M3 for a left), out at the same feed to the feed height, spindle back (M3 / M4). Left tapping
+  goes in counter-clockwise, right tapping clockwise; plain Tapping takes the hand from the tool (tap left hand or
+  tap right hand; other tools by the spindle direction of the operation). The pitch is the tool's thread pitch; a
+  Pitch field shows on the Cycle tab only when the tool has none. Any tool may be used, with a warning when it is not
+  a tap or its hand differs from the cycle's (the manual does not refuse). A tap is allowed wider than the hole. A new
+  operation with a tap starts on Tapping at no more than 300 rpm.
+- Tapping with chip breaking: the tap goes in by the pecking depth (with reduction and minimum), backs off the chip
+  break distance with the spindle reversed, and feeds right out to the feed height each accumulated pecking depth;
+  every move in the hole is at the tapping feed.
+- Reaming - feed out (G85 style): in at the plunge feedrate, dwell if asked, out at the retract feedrate to the feed
+  height.
+- Boring - dwell and feed out (G89 style): as reaming, always dwelling the dwelling period at the bottom.
+- Stop boring - stop and rapid out (G86 style): in at the plunge feedrate, dwell if asked, spindle stopped (M5),
+  rapid out to the retract height, spindle started again.
+- Retract feedrate on the Tool tab (starts at the plunge feedrate; an operation saved before it feeds out at its
+  plunge feedrate). Used by reaming and boring; tapping feeds out at the tapping feed.
+- Auto-merge hole segments (Geometry tab). The manual: "to have neighbouring segments included automatically" so that
+  "the drilling starts over the upper segment". Our reading: a picked hole starts at the top of the coaxial hole
+  segments, each at least as wide as the one below, that stand on it one on another (a counterbore over a hole, a
+  clearance hole over a tapped one); its diameter and bottom stay the picked hole's. Segments of one diameter were
+  already one hole.
+- Order inside-out (Geometry tab; no text in the manual). Our reading: holes nearest the middle of all the holes' box
+  first, out ring by ring (holes the same distance out to 0.0001 mm form a ring); with Optimize order each ring goes
+  the shortest way on from the last hole, otherwise in the order picked. With Order by depth it orders within each
+  depth.
+- G-code: a spindle change inside a cycle is written as `S.. M3`, `S.. M4` or `M5` between the moves, and the
+  program ends with the spindle as the operation set it. GRBL does not tie the feed to the spindle and does not wait
+  for a spindle to stop or come up to speed, so tapping assumes a tension-compression (floating) tap holder, a
+  spindle that reverses on M4 (not laser mode) and no feed or speed override while it runs; the toolpath and the
+  NC output both warn of this. The machine's maximum feedrate is checked against the tapping feed.
+
 **2D Contour.** Around the outside of picked outlines and inside openings, climb or conventional, roughing passes,
 multiple depths, radial and axial stock to leave, horizontal lead-in and lead-out (radius, sweep, straight piece).
 Compensation is worked out in the toolpath (GRBL has none).
@@ -338,8 +379,12 @@ start within its speed and feed whatever the tool's library entry says.
 **Our own choices.** Multiple depths is on from the start for contour and pocket (the reference starts with it
 off). Pocket tolerance 0.01 mm. The pocket's finishing pass runs at every depth. Offsets use the Clipper library.
 
-**Not built, and limits to know.** Drill: the other cycles of the list (tapping, boring, reaming, thread milling and
-the rest), retract feedrate, tool orientation, auto-merge and inside-out ordering. Contour and pocket: sketches as
+**Not built, and limits to know.** Drill: tool orientation (3-axis only). Fine boring - shift and Back-boring need
+an oriented spindle stop and a shift away from the wall, which GRBL and our machine profile cannot express. Guided
+deep drilling (gun drilling) needs a gun drill and through-tool coolant that the tool library does not describe, and
+its fields are not in the manual. Probe is a probing cycle, not a cut, and its fields are not known. Circular pocket
+milling, Bore milling and Thread milling are not in the drill list: the Circular, Bore and Thread operations make the
+same motion with their full options. No rigid tapping (GRBL has no spindle-synchronised feed). Contour and pocket: sketches as
 geometry, open contours, tabs placed at picked points, rest machining, feed optimization, smoothing, finishing overlap, ramp types other than
 helix and plunge, lead-in for pockets, wall and floor finishing strategies. A pocket follows the floor's outline, so
 walls must be vertical. Contour leads are checked against their own outline only. A straight plunge is not checked

@@ -10,6 +10,8 @@ export interface PathWriter {
     rapid(to: Vec3): void;
     feed(kind: 'plunge' | 'lead' | 'cut', to: Vec3, feed: number): void;
     dwell(seconds: number): void;
+    /** Sets the spindle turning (or stopped) where the tool is, then waits the seconds. */
+    spindle(state: 'cw' | 'ccw' | 'off', seconds?: number): void;
     /** Straight up (or wherever `to` is) as a rapid, or at the feed when rapid retract is off. */
     retract(to: Vec3, feed: number): void;
     done(): Toolpath;
@@ -53,6 +55,12 @@ export function pathWriter(link: Linking): PathWriter {
             const from = at();
             if (from && seconds > 0) {
                 moves.push({ kind: 'dwell', to: from, seconds });
+            }
+        },
+        spindle: (state: 'cw' | 'ccw' | 'off', seconds = 0) => {
+            const from = at();
+            if (from) {
+                moves.push({ kind: 'dwell', to: from, seconds: Math.max(0, seconds), spindle: state });
             }
         },
         retract: (to: Vec3, f: number) => link.rapidRetract ? rapid(to) : feed('lead', to, f),
