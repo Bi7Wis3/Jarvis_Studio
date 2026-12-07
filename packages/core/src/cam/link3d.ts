@@ -65,10 +65,10 @@ export const round4 = (v: number): number => Number(v.toFixed(4));
  */
 /** The exact tip height behind a field made from triangles, for the points between its cell centres. */
 const EXACT = new WeakMap<object, (x: number, y: number) => number>();
-/** The sharpest the tip height behind a field can turn: the radius of the tool's end. */
+/** The sharpest the tip height behind a field can turn: the radius of the tool's rounded end (0 for one with a sharp edge, which carries the part's own ridges over unrounded). */
 const ROUND = new WeakMap<object, number>();
 
-export const endRound = (profile: ToolProfile): number => profile.kind === 'bull' && profile.corner > 0 ? profile.corner : profile.radius;
+export const endRound = (profile: ToolProfile): number => profile.kind === 'bull' ? profile.corner : 0;
 
 export function fieldFor(surface: Surface3d, profile: ToolProfile, radial: number, axial: number, fillet = 0): { field: Float32Array; grid: Grid; floor: number; surface: Surface3d; steps: StepRefine } {
     if (!hasModel(surface)) {
@@ -107,7 +107,8 @@ export function fieldFor(surface: Surface3d, profile: ToolProfile, radial: numbe
             }
         }
         EXACT.set(field, exact);
-        ROUND.set(field, endRound(profile));
+        // With fillets the tool's centre turns round an inside corner at the fillet's radius less its own.
+        ROUND.set(field, rounded ? Math.min(endRound(profile), Math.max(0, fillet - profile.radius)) : endRound(profile));
         // A wall stands in the same place at every level, so the halving asks for the same points level after level.
         const asked = new Map<string, number>();
         const again = (x: number, y: number): number => {
