@@ -41,4 +41,5 @@ assistant. The aim is a full CAD program in the class of SolidWorks and Fusion, 
 - The dev server (`npm run dev`: web 4719, server 4720) hot-reloads and is usually in use by the owner with a real
   project open. Do not stop it, and do not change the open project except through a clearly named throwaway part
   that is removed again.
-- Do not commit or push unless the owner asks.
+- Commit and push finished, checked work after every big step, without asking the owner (standing order,
+  2026-12-07). Stage only your own changes; never commit secrets or files someone else is editing.
