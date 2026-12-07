@@ -30,6 +30,19 @@ export function newId(prefix: 'p' | 'c' | 'k', g: SketchGeometry): string {
     return id;
 }
 
+/** Fresh ids for many new entities of one sketch (newId looks through the whole sketch each time). */
+export function idMaker(g: SketchGeometry): (prefix: 'p' | 'c' | 'k') => string {
+    const used = new Set([...g.points.map((p) => p.id), ...g.curves.map((c) => c.id), ...g.constraints.map((c) => c.id)]);
+    return (prefix) => {
+        let id = `${prefix}${counter++}`;
+        while (used.has(id)) {
+            id = `${prefix}${counter++}`;
+        }
+        used.add(id);
+        return id;
+    };
+}
+
 const at = (p: SketchPoint): Pt => [p.u, p.v];
 
 /** Angle-wise middle of a counter-clockwise arc, used as its "through" point. */

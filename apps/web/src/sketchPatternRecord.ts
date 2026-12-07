@@ -21,7 +21,8 @@ function freeId(g: SketchGeometry): string {
 }
 
 /** The pattern just made (`after`, from `before`) recorded with its seed and options. */
-export function withRecord(before: SketchGeometry, after: SketchGeometry, kind: Kind, seed: string[], options: object): SketchGeometry {
+export function withRecord(before: SketchGeometry, after: SketchGeometry, kind: Kind, seed: string[], options: object,
+    frame?: SketchPatternRecord['frame'], placed?: SketchPatternRecord['placed']): SketchGeometry {
     const had = new Set([...before.points.map((p) => p.id), ...before.curves.map((c) => c.id), ...before.constraints.map((k) => k.id)]);
     const record: SketchPatternRecord = {
         id: freeId(after),
@@ -32,6 +33,7 @@ export function withRecord(before: SketchGeometry, after: SketchGeometry, kind: 
         points: after.points.filter((p) => !had.has(p.id)).map((p) => p.id),
         constraints: after.constraints.filter((k) => !had.has(k.id)).map((k) => k.id),
         ...((options as { showCount?: boolean }).showCount ? { showCount: true } : {}),
+        ...(frame && placed ? { frame, placed } : {}),
     };
     return { ...after, patterns: [...(after.patterns ?? []), record] };
 }
@@ -54,6 +56,12 @@ export function syncPatterns(g: SketchGeometry): SketchGeometry {
         const next = { ...r, curves: r.curves.filter((id) => curves.has(id)), points: r.points.filter((id) => points.has(id)), constraints: r.constraints.filter((id) => constraints.has(id)) };
         if (next.curves.length !== r.curves.length || next.points.length !== r.points.length || next.constraints.length !== r.constraints.length) {
             changed = true;
+            if (r.placed) {
+                // Deleted copies leave their instances; an instance with nothing left is gone.
+                next.placed = r.placed
+                    .map((x) => ({ ...x, points: x.points.filter(([, copy]) => points.has(copy)), curves: x.curves.filter(([, copy]) => curves.has(copy)) }))
+                    .filter((x) => x.curves.length);
+            }
         }
         kept.push(next);
     }

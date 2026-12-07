@@ -1,11 +1,12 @@
-// Linear and circular sketch patterns that stay tied to the original, as in SolidWorks: construction lines join the
-// instances (the pattern's skeleton) with one spacing dimension and one angle, and each instance is held to the
-// original by relations (equal, parallel), so the instances follow every change to the original and a fully
-// defined original gives a fully defined pattern.
+// Linear and circular sketch patterns that stay tied to the original, as in SolidWorks. A small skeleton of
+// construction lines carries the pattern's step (one spacing dimension and one angle); the instances are not
+// unknowns of the solver but are placed from the original by that step after every solve (sketchPatternPlace.ts),
+// so they follow every change to the original, a fully defined original gives a fully defined pattern, and a
+// long pattern costs the solver nothing.
 
-import type { SketchCurve, SketchGeometry } from '@jarvis/core';
-import { AXIS_U, ORIGIN, curveOf, pointOf, solveGeometry, solverReady } from './solver';
-import { addConstraint, newId, type NewConstraint } from './sketchGeometry';
+import type { SketchCurve, SketchGeometry, SketchPatternRecord } from '@jarvis/core';
+import { AXIS_U, ORIGIN, curveOf, pointOf } from './solver';
+import { addConstraint, idMaker, type NewConstraint } from './sketchGeometry';
 import { curvePoints, type EditResult } from './sketchEdit';
 import { mapCurvePoints } from './sketchCurves';
 import { withRecord } from './sketchPatternRecord';
@@ -19,78 +20,58 @@ const P = (g: SketchGeometry, id: string): Pt => {
     return p ? [p.u, p.v] : [0, 0];
 };
 
-/**
- * The pattern without the relations that repeat what an instance's curves hold already: a point of an ellipse or a
- * parabola sits on its curve, so one more relation places it, not two (the solver would call the sketch over
- * defined). Each repeat the solver finds goes, an equal length before a direction.
- */
-function withoutRepeats(before: SketchGeometry, after: SketchGeometry, curves: SketchCurve[]): SketchGeometry {
-    if (!solverReady() || !curves.some((c) => c.kind === 'ellipse' || c.kind === 'ellipseArc' || c.kind === 'parabola')) {
-        return after;
-    }
-    const old = new Set(before.constraints.map((c) => c.id));
-    const known = new Set(solveGeometry(before).redundant);
-    let out = after;
-    for (let round = 0; round < out.constraints.length; round++) {
-        const r = solveGeometry(out);
-        const repeated = [...r.redundant, ...(r.ok ? [] : r.conflicting)].filter((id) => !old.has(id) && !known.has(id));
-        if (!repeated.length) {
-            break;
-        }
-        const at = repeated.map((id) => out.constraints.findIndex((c) => c.id === id)).filter((i) => i >= 0).sort((x, y) => y - x);
-        if (!at.length) {
-            break;
-        }
-        const drop = at.find((i) => out.constraints[i].kind === 'equal') ?? at[0];
-        out = { ...out, constraints: out.constraints.filter((_, i) => i !== drop) };
-    }
-    return out;
-}
-
 /** Builds up the new geometry: points, curves and relations. */
 class Builder {
-    constructor(public g: SketchGeometry) {}
+    private readonly points: SketchGeometry['points'];
+    private readonly curves: SketchCurve[];
+    private rest: SketchGeometry;
+    readonly id: ReturnType<typeof idMaker>;
+
+    constructor(g: SketchGeometry) {
+        this.points = [...g.points];
+        this.curves = [...g.curves];
+        this.rest = g;
+        this.id = idMaker(g);
+    }
+
+    /** The sketch so far. */
+    get g(): SketchGeometry {
+        return { ...this.rest, points: [...this.points], curves: [...this.curves] };
+    }
 
     point(at: Pt): string {
-        const id = newId('p', this.g);
-        this.g = { ...this.g, points: [...this.g.points, { id, u: at[0], v: at[1] }] };
+        const id = this.id('p');
+        this.points.push({ id, u: at[0], v: at[1] });
         return id;
     }
 
     curve(curve: SketchCurve): string {
-        this.g = { ...this.g, curves: [...this.g.curves, curve] };
+        this.curves.push(curve);
         return curve.id;
     }
 
     /** A construction line between two existing points. */
     line(a: string, b: string): string {
-        return this.curve({ id: newId('c', this.g), kind: 'line', a, b, construction: true });
+        return this.curve({ id: this.id('c'), kind: 'line', a, b, construction: true });
     }
 
     add(...list: NewConstraint[]): void {
         for (const c of list) {
-            this.g = addConstraint(this.g, c).g;
+            this.rest = { ...this.rest, constraints: addConstraint(this.g, c).g.constraints };
         }
     }
 }
 
-/** How one instance is held to the original: by translation (linear) or by turning about a centre (circular). */
-interface Ties {
-    /** q is reached along line L from a point already held: L's copy matches L. */
-    byLine(b: Builder, lineCopy: string, line: string, q: string, qCopy: string): void;
-    /** q held by its offset from the instance's anchor. */
-    rigid(b: Builder, q: string, qCopy: string): void;
-    /** An arc's last free point: one relation, as the arc already keeps it on its circle. */
-    arcEnd(b: Builder, arc: SketchCurve & { kind: 'arc' }, arcCopy: string, q: string, qCopy: string): void;
-}
+type Placed = NonNullable<SketchPatternRecord['placed']>[number];
 
 /**
- * Copies the curves to the instance (already placed by `place`) and holds every point of the copy to the original:
- * through lines where it can (each line's copy matches it), else by `ties`. The anchor of the copy is held already.
+ * Copies the curves to an instance at `place`. `given` are points of the copy that exist already (the instance's
+ * anchor, when the skeleton made it). The copy is not tied by relations: placePatterns() puts it where the original
+ * and the pattern's step say, after every solve.
  */
-function instance(b: Builder, seed: SketchGeometry, curves: SketchCurve[], anchor: string, anchorCopy: string,
-    place: (p: Pt) => Pt, ties: Ties): string[] {
-    const map = new Map<string, string>([[anchor, anchorCopy]]);
+function instance(b: Builder, seed: SketchGeometry, curves: SketchCurve[], at: [number, number], place: (p: Pt) => Pt,
+    given: [string, string][] = []): Placed {
+    const map = new Map<string, string>(given);
     const image = (id: string) => {
         let to = map.get(id);
         if (!to) {
@@ -99,61 +80,14 @@ function instance(b: Builder, seed: SketchGeometry, curves: SketchCurve[], ancho
         }
         return to;
     };
-    const created: string[] = [];
-    const copyOf = new Map<string, string>();
+    const copies: [string, string][] = [];
     for (const c of curves) {
-        const id = newId('c', b.g);
-        const copy: SketchCurve = { ...mapCurvePoints(c, image), id };
-        b.curve(copy);
-        copyOf.set(c.id, id);
-        created.push(id);
+        const id = b.id('c');
+        b.curve({ ...mapCurvePoints(c, image), id });
+        copies.push([c.id, id]);
     }
-    const held = new Set([anchor]);
-    const points = [...new Set(curves.flatMap(curvePoints))];
-    for (let guard = 0; guard < points.length + 2 && held.size < points.length; guard++) {
-        // Along lines from held points.
-        let grew = true;
-        while (grew) {
-            grew = false;
-            for (const c of curves) {
-                if (c.kind !== 'line' || held.has(c.a) === held.has(c.b)) {
-                    continue;
-                }
-                const q = held.has(c.a) ? c.b : c.a;
-                ties.byLine(b, copyOf.get(c.id)!, c.id, q, map.get(q)!);
-                held.add(q);
-                grew = true;
-            }
-            for (const c of curves) {
-                if (c.kind !== 'arc') {
-                    continue;
-                }
-                const free = [c.center, c.start, c.end].filter((p) => !held.has(p));
-                if (free.length === 1 && free[0] === c.center) {
-                    // Both ends held: the same radius finds the centre.
-                    b.add({ kind: 'equal', a: copyOf.get(c.id)!, b: c.id });
-                    held.add(c.center);
-                    grew = true;
-                } else if (free.length === 1) {
-                    ties.arcEnd(b, c, copyOf.get(c.id)!, free[0], map.get(free[0])!);
-                    held.add(free[0]);
-                    grew = true;
-                }
-            }
-        }
-        // A point nothing reaches (another curve's centre, a separate piece): held by its offset from the anchor.
-        const next = points.find((p) => !held.has(p));
-        if (next) {
-            ties.rigid(b, next, map.get(next)!);
-            held.add(next);
-        }
-    }
-    for (const c of curves) {
-        if (c.kind === 'circle') {
-            b.add({ kind: 'equal', a: copyOf.get(c.id)!, b: c.id });
-        }
-    }
-    return created;
+    // The anchor comes first, so a copy with nothing else still has its place.
+    return { at, points: [...map], curves: copies };
 }
 
 function seedOf(g: SketchGeometry, curveIds: string[]): { curves: SketchCurve[]; anchor: string } | { error: string } {
@@ -206,9 +140,9 @@ function holdDirection(b: Builder, line: string, angle: number): void {
 
 /**
  * Linear sketch pattern: `count` instances along direction 1 and `count2` along direction 2. The anchors of the
- * instances (the first point of the first curve) are joined by construction lines: the first of each direction
- * carries the spacing dimension and the direction, the others are parallel and equal to it. Each instance is held
- * to the original by equal and parallel relations.
+ * original's anchor (the first point of the first curve) is joined to the next instance's along each direction by a
+ * construction line that carries the spacing dimension and the direction: the pattern's step. Every instance is
+ * placed from the original by that step (placePatterns), not by relations.
  */
 export function linearSketchPattern(g: SketchGeometry, curveIds: string[], o: LinearPatternOptions): EditResult & { created?: string[] } {
     const seed = seedOf(g, curveIds);
@@ -241,18 +175,20 @@ export function linearSketchPattern(g: SketchGeometry, curveIds: string[], o: Li
     const { curves, anchor } = seed;
     const a0 = P(g, anchor);
     const skip = new Set((o.skip ?? []).map(([i, j]) => `${i},${j}`));
-    // Skeleton: anchor points of every instance (skipped ones too, so the spacing chain stays whole).
-    const anchors: string[][] = [];
+    // Skeleton: the anchors of the next instance along each direction (made even where that instance is skipped):
+    // the pattern's step is read from them.
+    const anchors: (string | null)[][] = [];
     for (let j = 0; j < n2; j++) {
         anchors.push([]);
         for (let i = 0; i < n1; i++) {
-            anchors[j].push(i === 0 && j === 0 ? anchor : b.point([a0[0] + d1[0] * i + d2[0] * j, a0[1] + d1[1] * i + d2[1] * j]));
+            const skeleton = (i === 1 && j === 0) || (i === 0 && j === 1);
+            anchors[j].push(i === 0 && j === 0 ? anchor : skeleton ? b.point([a0[0] + d1[0] * i + d2[0] * j, a0[1] + d1[1] * i + d2[1] * j]) : null);
         }
     }
     let first1: string | null = null;
     let first2: string | null = null;
     if (n1 > 1) {
-        first1 = b.line(anchors[0][0], anchors[0][1]);
+        first1 = b.line(anchor, anchors[0][1]!);
         if (o.dimension !== false) {
             b.add({ kind: 'length', line: first1, value: Math.abs(o.spacing) });
         }
@@ -263,7 +199,7 @@ export function linearSketchPattern(g: SketchGeometry, curveIds: string[], o: Li
         }
     }
     if (n2 > 1) {
-        first2 = b.line(anchors[0][0], anchors[1][0]);
+        first2 = b.line(anchor, anchors[1][0]!);
         if (o.dimension2 !== false) {
             b.add({ kind: 'length', line: first2, value: Math.abs(o.spacing2!) });
         }
@@ -276,50 +212,19 @@ export function linearSketchPattern(g: SketchGeometry, curveIds: string[], o: Li
             holdDirection(b, first2, o.angle2 ?? 90);
         }
     }
-    for (let j = 0; j < n2; j++) {
-        for (let i = 0; i < n1; i++) {
-            if ((i === 0 && j === 0) || (i === 1 && j === 0) || (i === 0 && j === 1)) {
-                continue;
-            }
-            // Down the first column along direction 2, then along each row in direction 1.
-            const [from, ref] = i === 0 ? [anchors[j - 1][0], first2!] : [anchors[j][i - 1], first1!];
-            const step = b.line(from, anchors[j][i]);
-            b.add({ kind: 'parallel', a: step, b: ref }, { kind: 'equal', a: step, b: ref });
-        }
-    }
-    const rigid = new Map<string, string>();
-    const ties = (anchorCopy: string): Ties => ({
-        byLine: (bb, lineCopy, line) => bb.add({ kind: 'parallel', a: lineCopy, b: line }, { kind: 'equal', a: lineCopy, b: line }),
-        rigid: (bb, q, qCopy) => {
-            if (dist(P(g, q), a0) < SAME) {
-                bb.add({ kind: 'coincident', a: qCopy, b: anchorCopy });
-                return;
-            }
-            const ref = rigid.get(q) ?? bb.line(anchor, q);
-            rigid.set(q, ref);
-            const tie = bb.line(anchorCopy, qCopy);
-            bb.add({ kind: 'parallel', a: tie, b: ref }, { kind: 'equal', a: tie, b: ref });
-        },
-        arcEnd: (bb, arc, arcCopy, q, qCopy) => {
-            // The direction from the arc's centre to the end, as on the original.
-            const key = `${arc.id}:${q}`;
-            const ref = rigid.get(key) ?? bb.line(arc.center, q);
-            rigid.set(key, ref);
-            const copy = curveOf(bb.g, arcCopy) as SketchCurve & { kind: 'arc' };
-            bb.add({ kind: 'parallel', a: bb.line(copy.center, qCopy), b: ref });
-        },
-    });
-    const created: string[] = [];
+    const placed: Placed[] = [];
     for (let j = 0; j < n2; j++) {
         for (let i = 0; i < n1; i++) {
             if ((i === 0 && j === 0) || skip.has(`${i},${j}`)) {
                 continue;
             }
             const by: Pt = [d1[0] * i + d2[0] * j, d1[1] * i + d2[1] * j];
-            created.push(...instance(b, g, curves, anchor, anchors[j][i], (p) => [p[0] + by[0], p[1] + by[1]], ties(anchors[j][i])));
+            const made = anchors[j][i];
+            placed.push(instance(b, g, curves, [i, j], (p) => [p[0] + by[0], p[1] + by[1]], made ? [[anchor, made]] : []));
         }
     }
-    return { g: withRecord(g, withoutRepeats(g, b.g, curves), 'linear', curveIds, o), created };
+    const frame = { anchor, ...(n1 > 1 ? { next: anchors[0][1]! } : {}), ...(n2 > 1 ? { next2: anchors[1][0]! } : {}) };
+    return { g: withRecord(g, b.g, 'linear', curveIds, o, frame, placed), created: placed.flatMap((c) => c.curves.map(([, copy]) => copy)) };
 }
 
 // ---- Circular -----------------------------------------------------------------------------------------
@@ -342,9 +247,9 @@ export interface CircularPatternOptions {
 }
 
 /**
- * Circular sketch pattern about a centre. Construction spokes join the centre to each instance's anchor, all equal,
- * with equal chords between neighbours and one angle dimension between the first two, so the spacing is one value.
- * Each point of an instance keeps its distances from the centre and from the instance's anchor.
+ * Circular sketch pattern about a centre. Construction spokes join the centre to the original's anchor and to the
+ * next instance's, equal, with one angle dimension between them: the pattern's step. Every instance is placed from
+ * the original by that step (placePatterns), not by relations.
  */
 export function circularSketchPattern(g: SketchGeometry, curveIds: string[], o: CircularPatternOptions): EditResult & { created?: string[] } {
     const seed = seedOf(g, curveIds);
@@ -391,8 +296,11 @@ export function circularSketchPattern(g: SketchGeometry, curveIds: string[], o: 
         const [x, y] = [p[0] - c[0], p[1] - c[1]];
         return [c[0] + x * Math.cos(a) - y * Math.sin(a), c[1] + x * Math.sin(a) + y * Math.cos(a)];
     };
-    const anchors = [anchor, ...Array.from({ length: n - 1 }, (_, k) => b.point(turn(k + 1)(P(g, anchor))))];
-    const spokes = anchors.map((a) => b.line(centre, a));
+    // Skeleton: spokes from the centre to the original's anchor and to the next instance's, as long as each other,
+    // with the angle between them: the pattern's step.
+    const next = b.point(turn(1)(P(g, anchor)));
+    const spokes = [b.line(centre, anchor), b.line(centre, next)];
+    b.add({ kind: 'equal', a: spokes[1], b: spokes[0] });
     if (o.dimensionRadius) {
         b.add({ kind: 'length', line: spokes[0], value: dist(c, P(g, anchor)) });
     }
@@ -401,77 +309,13 @@ export function circularSketchPattern(g: SketchGeometry, curveIds: string[], o: 
         const a = angleValue > 180 ? 360 - angleValue : angleValue;
         b.add({ kind: 'angle', a: spokes[0], b: spokes[1], value: a });
     }
-    let chord: string | null = null;
-    for (let k = 1; k < n; k++) {
-        b.add({ kind: 'equal', a: spokes[k], b: spokes[0] });
-        const link = b.line(anchors[k - 1], anchors[k]);
-        if (chord) {
-            b.add({ kind: 'equal', a: link, b: chord });
-        }
-        chord ??= link;
-    }
-    // Each instance turns with a frame: its spoke and a construction line square to it at the anchor, as long. A point
-    // is held by its distances from two of the centre, the anchor and the frame's end (whichever two it is not in line
-    // with), or from the point it is reached from along a line and one of those.
-    const a0 = P(g, anchor);
-    const across: Pt = [-(a0[1] - c[1]), a0[0] - c[0]];
-    const frames = anchors.map((a, k) => {
-        const f = b.point(turn(k)([a0[0] + across[0], a0[1] + across[1]]));
-        const line = b.line(a, f);
-        b.add({ kind: 'perpendicular', a: line, b: spokes[k] }, { kind: 'equal', a: line, b: spokes[0] });
-        return f;
-    });
-    const seedLine = new Map<string, string>();
-    /** q held at its original distance from the reference point (`ref` on the original, `refCopy` on the instance). */
-    const distance = (ref: string, refCopy: string, q: string, qCopy: string) => {
-        if (dist(P(b.g, ref), P(g, q)) < SAME) {
-            b.add({ kind: 'coincident', a: qCopy, b: refCopy });
-            return;
-        }
-        const key = `${ref}>${q}`;
-        const original = seedLine.get(key) ?? b.line(ref, q);
-        seedLine.set(key, original);
-        b.add({ kind: 'equal', a: b.line(refCopy, qCopy), b: original });
-    };
-    /** How far q is from being in line with the two references (larger is better). */
-    const spread = (q: Pt, x: Pt, y: Pt) => Math.abs((x[0] - q[0]) * (y[1] - q[1]) - (x[1] - q[1]) * (y[0] - q[0])) / ((dist(q, x) * dist(q, y)) || 1);
-    const refs = (k: number) => [{ ref: centre, copy: centre }, { ref: anchor, copy: anchors[k] }, { ref: frames[0], copy: frames[k] }];
-    /** q held by its distance from `held` (already done, unless null) and from the best other reference. */
-    const hold = (k: number, held: string | null, q: string, qCopy: string) => {
-        const at = P(g, q);
-        const options = refs(k);
-        if (held) {
-            const best = options.reduce((x, y) => (spread(at, P(b.g, y.ref), P(g, held)) > spread(at, P(b.g, x.ref), P(g, held)) ? y : x));
-            distance(best.ref, best.copy, q, qCopy);
-            return;
-        }
-        const coincident = options.find((r) => dist(P(b.g, r.ref), at) < SAME);
-        if (coincident) {
-            b.add({ kind: 'coincident', a: qCopy, b: coincident.copy });
-            return;
-        }
-        const pairs = [[0, 1], [0, 2], [1, 2]].map(([i, j]) => [options[i], options[j]]);
-        const [x, y] = pairs.reduce((p, r) => (spread(at, P(b.g, r[0].ref), P(b.g, r[1].ref)) > spread(at, P(b.g, p[0].ref), P(b.g, p[1].ref)) ? r : p));
-        distance(x.ref, x.copy, q, qCopy);
-        distance(y.ref, y.copy, q, qCopy);
-    };
     const skip = new Set(o.skip ?? []);
-    const created: string[] = [];
+    const placed: Placed[] = [];
     for (let k = 1; k < n; k++) {
-        if (skip.has(k)) {
-            continue;
+        if (!skip.has(k)) {
+            placed.push(instance(b, g, curves, [k, 0], turn(k), k === 1 ? [[anchor, next]] : []));
         }
-        const ties: Ties = {
-            byLine: (bb, lineCopy, line, q, qCopy) => {
-                bb.add({ kind: 'equal', a: lineCopy, b: line });
-                const l = curveOf(g, line) as SketchCurve & { kind: 'line' };
-                hold(k, l.a === q ? l.b : l.a, q, qCopy);
-            },
-            rigid: (_bb, q, qCopy) => hold(k, null, q, qCopy),
-            // The arc keeps the end at its radius from its centre.
-            arcEnd: (_bb, arc, _arcCopy, q, qCopy) => hold(k, arc.center, q, qCopy),
-        };
-        created.push(...instance(b, g, curves, anchor, anchors[k], turn(k), ties));
     }
-    return { g: withRecord(g, withoutRepeats(g, b.g, curves), 'circular', curveIds, o), created };
+    const frame = { anchor, next, centre };
+    return { g: withRecord(g, b.g, 'circular', curveIds, o, frame, placed), created: placed.flatMap((x) => x.curves.map(([, copy]) => copy)) };
 }

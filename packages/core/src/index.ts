@@ -669,6 +669,16 @@ export interface SketchPatternRecord {
     constraints: string[];
     /** Display instance count: the count is shown in the view, where a double-click changes it. */
     showCount?: boolean;
+    /**
+     * The points the pattern's step is read from: the original's first point, the same point of the next instance
+     * along direction 1 (circular: the next one round) and along direction 2, and a circular pattern's centre.
+     */
+    frame?: { anchor: string; next?: string; next2?: string; centre?: string };
+    /**
+     * The instances, each placed from the original after every solve (the solver does not see their points as
+     * unknowns): its place in the pattern, and its points and curves as [original, copy] pairs.
+     */
+    placed?: { at: [number, number]; points: [string, string][]; curves: [string, string][] }[];
 }
 
 /**

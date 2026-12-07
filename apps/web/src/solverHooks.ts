@@ -12,9 +12,9 @@ export function afterSolve(g: SketchGeometry): SketchGeometry {
 
 /**
  * Whether a drag must be solved with the whole sketch: equation driven curves (held rigid through the sketch's
- * equation items) and Constrained fit splines (fitted again to curves they share no point with) are not joined to
- * what moves them by points and relations alone.
+ * equation items), pattern instances (placed from their original) and Constrained fit splines (fitted again to
+ * curves they share no point with) are not joined to what moves them by points and relations alone.
  */
 export function solvesWhole(g: SketchGeometry): boolean {
-    return !!g.equations?.length || g.curves.some((c) => c.kind === 'spline' && !!c.fit);
+    return !!g.equations?.length || !!g.patterns?.some((r) => r.placed?.length) || g.curves.some((c) => c.kind === 'spline' && !!c.fit);
 }

@@ -13,6 +13,7 @@ import { holdSplineLengths, measureSplineLength } from './sketchSplineLength';
 import { equationDistances, holdEquations } from './sketchEquationCurve';
 import { afterSolve } from './solverHooks';
 import { roomyStart } from './solverMemory';
+import { forSolver, instancesReferred, placePatterns, pullOnOriginal } from './sketchPatternPlace';
 
 /** Reserved ids: the fixed origin and the two sketch axes (lines through it). */
 export const ORIGIN = 'origin';
@@ -904,6 +905,10 @@ export function solveGeometry(g0: SketchGeometry, drag?: Drag): SolveResult {
     // A driving Rho dimension sets its conic's Rho.
     // A free point held on a conic starts on it (the solver could not reach it from far away).
     const g = withConicPointsPlaced(withDimensionedRho(g0));
+    // A pull on a pattern instance pulls the original (the instances are placed from it).
+    if (drag) {
+        drag = { ...drag, targets: pullOnOriginal(g, drag.targets) };
+    }
     let result = solveOnce(g, drag);
     // A path tangent whose follower moved on to another member of the path is solved again, held by that one.
     let from = g;
@@ -915,7 +920,31 @@ export function solveGeometry(g0: SketchGeometry, drag?: Drag): SolveResult {
         }
         result = next;
     }
-    return result;
+    return result.ok ? withPatternsPlaced(result, drag) : result;
+}
+
+/**
+ * Pattern instances put where the solved original and the pattern's step have them. Where relations hang on an
+ * instance, the sketch is solved again with the instances in their new places, until they stay.
+ */
+function withPatternsPlaced(result: SolveResult, drag?: Drag): SolveResult {
+    let placed = placePatterns(result.geometry);
+    if (placed === result.geometry) {
+        return result;
+    }
+    let out = { ...result, geometry: placed };
+    for (let i = 0; i < 4 && instancesReferred(placed); i++) {
+        const next = solveOnce(placed, drag);
+        if (!next.ok) {
+            return { ...next, geometry: result.geometry };
+        }
+        placed = placePatterns(next.geometry);
+        out = { ...next, geometry: placed };
+        if (placed === next.geometry) {
+            break;
+        }
+    }
+    return out;
 }
 
 /** The solver ran out of memory: it cannot be used again, so a fresh one is started. */
@@ -943,7 +972,9 @@ function solveWith(gcs: GcsWrapper, g: SketchGeometry, drag?: Drag): SolveResult
     const pulled = new Map(drag?.targets.map((t) => [t.point, t]));
     // Block instances are rigid bodies: their points are solved, held together by their frame (sketchBlockRigid.ts).
     const bodies = rigidBodies(g);
-    const base = unfixBodies(g, bodies);
+    // Pattern instances are placed after the solve, not solved: the solver sees only those a relation names, held.
+    const seen = forSolver(unfixBodies(g, bodies), curvePointIds);
+    const base = seen.g;
     const start = drag
         ? {
             ...base,
@@ -954,6 +985,8 @@ function solveWith(gcs: GcsWrapper, g: SketchGeometry, drag?: Drag): SolveResult
         }
         : base;
     gcs.push_primitives_and_params(primitives(start));
+    gcs.push_primitives_and_params(seen.circles.map((id) => (
+        { id: `${cid(id)}:placed`, type: 'circle_radius' as const, c_id: cid(id), radius: (curveOf(g, id) as { radius: number }).radius })));
     const rigid = rigidPrimitives(start, bodies);
     gcs.push_primitives_and_params(rigid.primitives);
     for (const path of g.paths ?? []) {
