@@ -566,6 +566,10 @@ export function constraintRefs(c: SketchConstraint): string[] {
             return [c.curve];
         case 'symmetric':
             return [c.a, c.b, c.about];
+        case 'offset':
+            return [c.a, c.b, c.rib];
+        case 'equidistant':
+            return c.centre ? [...c.points, c.centre] : c.points;
         default:
             return [c.a, c.b];
     }

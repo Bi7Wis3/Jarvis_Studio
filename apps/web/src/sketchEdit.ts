@@ -754,9 +754,9 @@ function chainsOf(g: SketchGeometry, curveIds: string[], chain: boolean): { segm
 
 /**
  * Offsets the picked curves (or their chains) by `o.distance`, tied to the originals as SolidWorks' offset relation
- * does: lines stay parallel, arcs and circles share the original's centre, and a construction rib from each original
- * to its offset keeps the distance, all ribs equal to the first, which carries the one offset dimension. Open chains
- * also have their ends held square across from the original's ends.
+ * does: each offset piece has an Offset relation to its original (lines parallel, arcs round the same centre) at the
+ * length of one construction rib, which carries the one offset dimension. Open chains have a rib at each end, square
+ * across from the original's ends (the start one equal to the first rib); closed chains share the first rib.
  */
 export function offsetEntities(g: SketchGeometry, curveIds: string[], o: OffsetOptions): EditResult & { created?: string[] } {
     if (Math.abs(o.distance) < 1e-6) {
@@ -870,38 +870,45 @@ export function offsetEntities(g: SketchGeometry, curveIds: string[], o: OffsetO
             if (closed) {
                 starts[0] = stops[n - 1];
             }
+            // The side's rib: across the first piece of an open chain from the original's end, or of the first
+            // closed chain from a point on it. Other closed chains and sides share the first rib.
+            let sideRib = firstRib as string | null;
             segments.forEach((s, i) => {
                 const flag = construction(s.curve);
+                let made = '';
                 if (s.curve.kind === 'line') {
-                    const id = curve({ kind: 'line', a: starts[i], b: stops[i] }, flag);
-                    created.push(id);
-                    extra.push({ kind: 'parallel', a: id, b: s.curve.id });
+                    made = curve({ kind: 'line', a: starts[i], b: stops[i] }, flag);
                 } else if (s.curve.kind === 'arc') {
                     const ccw = s.from === s.curve.start;
-                    created.push(curve({ kind: 'arc', center: s.curve.center, start: ccw ? starts[i] : stops[i], end: ccw ? stops[i] : starts[i] }, flag));
+                    made = curve({ kind: 'arc', center: s.curve.center, start: ccw ? starts[i] : stops[i], end: ccw ? stops[i] : starts[i] }, flag);
                 }
-                // The rib: from the original's end for the first piece of an open chain, else from a point on it.
-                let from: string;
-                if (!closed && i === 0) {
-                    from = s.from;
-                } else {
-                    const at = P(out, starts[i]);
-                    const shape = shapeOf(g, s.curve);
-                    const foot: Pt = shape.kind === 'line'
-                        ? (() => {
-                            const t = paramOf(shape, at);
-                            return [shape.a[0] + (shape.b[0] - shape.a[0]) * t, shape.a[1] + (shape.b[1] - shape.a[1]) * t] as Pt;
-                        })()
-                        : polar(shape.c, shape.r, angleOf(shape.c, at));
-                    from = point(foot);
-                    extra.push({ kind: 'pointOnCurve', point: from, curve: s.curve.id });
+                created.push(made);
+                if (i === 0 && (!closed || !firstRib)) {
+                    let from: string;
+                    if (!closed) {
+                        from = s.from;
+                    } else {
+                        const at = P(out, starts[i]);
+                        const shape = shapeOf(g, s.curve);
+                        const foot: Pt = shape.kind === 'line'
+                            ? (() => {
+                                const t = paramOf(shape, at);
+                                return [shape.a[0] + (shape.b[0] - shape.a[0]) * t, shape.a[1] + (shape.b[1] - shape.a[1]) * t] as Pt;
+                            })()
+                            : polar(shape.c, shape.r, angleOf(shape.c, at));
+                        from = point(foot);
+                        extra.push({ kind: 'pointOnCurve', point: from, curve: s.curve.id });
+                    }
+                    const k = rib(from, starts[i]);
+                    across(k, s);
+                    tie(k);
+                    sideRib = k;
+                    if (!closed) {
+                        ends.push({ start: starts[0], end: stops[n - 1], startRib: k, endRib: '' });
+                    }
                 }
-                const k = rib(from, starts[i]);
-                across(k, s);
-                tie(k);
-                if (!closed && i === 0) {
-                    ends.push({ start: starts[0], end: stops[n - 1], startRib: k, endRib: '' });
-                }
+                // One Offset relation per piece; the rib's own piece takes only its direction from it.
+                extra.push({ kind: 'offset', a: s.curve.id, b: made, rib: sideRib! });
             });
             if (!closed) {
                 // The far end square across from the original's end.

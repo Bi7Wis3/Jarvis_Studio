@@ -525,7 +525,7 @@ const GLYPHS: Partial<Record<SketchConstraint['kind'], string>> = {
     horizontal: 'H', vertical: 'V', parallel: '∥', perpendicular: '⊥', equal: '=', tangent: 'T', coincident: '●',
     pointOnCurve: '⊙', midpoint: 'M', symmetric: '⇋', fix: '🔒', fixRadius: '🔒', horizontalPoints: 'H', verticalPoints: 'V',
     concentric: '◎', coradial: '◎=', collinear: '⋯', intersection: '✕',
-    pathTangent: 'T', equalSweep: '=',
+    pathTangent: 'T', equalSweep: '=', offset: '⫽', equidistant: '⋮',
 };
 
 /** Where to draw a constraint's glyph(s). */
@@ -588,6 +588,10 @@ function glyphSpots(g: SketchGeometry, c: SketchConstraint, offset: number): Pt[
             return [curveMid(c.curve)].filter(Boolean) as Pt[];
         case 'equalSweep':
             return [c.a, c.b].map((id) => curveMid(id)).filter(Boolean) as Pt[];
+        case 'offset':
+            return [curveMid(c.b)].filter(Boolean) as Pt[];
+        case 'equidistant':
+            return c.points.length > 1 ? [near(c.points[1])] : [];
         default:
             return [];
     }
@@ -615,6 +619,8 @@ const GLYPH_MEANING: Partial<Record<SketchConstraint['kind'], string>> = {
     intersection: 'Intersection: this point stays where the two lines cross',
     pathTangent: 'Tangent to path: this stays touching whichever entity of the path it meets',
     equalSweep: 'Equal angle: these arcs sweep the same angle',
+    offset: 'Offset: this stays as far from the original as the offset dimension says',
+    equidistant: 'Equidistant: these points stay equally spaced',
 };
 
 /** One relation marker; redrawn only when its own place or look changes. */

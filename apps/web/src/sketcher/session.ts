@@ -15,6 +15,8 @@ import { withoutLooseReferences } from '../sketchModel';
 import { savedFinishOptions } from '../options';
 import { loadSolver, solverReady } from '../solver';
 import { isOldPattern, linesHeldByFeatures, rebuildOldPatterns, upgradeNotice } from '../sketchPatternUpgrade';
+import { hasOldOffsets, offsetUpgradeNotice, rebuildOldOffsets } from '../sketchOffsetUpgrade';
+import { hasOldSegments, rebuildOldSegments, segmentUpgradeNotice } from '../sketchSegmentUpgrade';
 import { type SketchIntent, type FinishOp, IDLE, commit, get, set, resolve } from './state';
 import { changedSinceOpen, markUnchanged, restoreSketchUndo, sketchItemId } from './undoKeep';
 
@@ -49,7 +51,7 @@ export function startSketch(partId: string | null, intent: SketchIntent = 'extru
     if (edit) {
         // Undo and redo from the last time this sketch was open, if it is as it was saved then.
         restoreSketchUndo(edit.partId, sketchItemId(features, edit.featureId), edit.sketch);
-        if (geometry.patterns?.some(isOldPattern)) {
+        if (geometry.patterns?.some(isOldPattern) || hasOldOffsets(geometry) || hasOldSegments(geometry)) {
             const token = get().edit!;
             const held = linesHeldByFeatures(features);
             const run = () => rebuildPatternsOnOpen(token, held);
@@ -63,21 +65,26 @@ export function startSketch(partId: string | null, intent: SketchIntent = 'extru
     }
 }
 
-/** Patterns of the old form in the sketch just opened are made again in the current form, as one undoable step. */
+/**
+ * Patterns, offsets and segment groups of the old form in the sketch just opened are made again in the current form
+ * (without their helper lines), as one undoable step.
+ */
 function rebuildPatternsOnOpen(token: object, held: Set<string>): void {
     const s = get();
     if (!s.active || s.edit !== token || changedSinceOpen()) {
         return;
     }
     const u = rebuildOldPatterns(s.geometry, held);
-    if (!u.rebuilt && !u.left.length) {
+    const o = rebuildOldOffsets(u.g, held);
+    const sg = rebuildOldSegments(o.g, held);
+    if (!u.rebuilt && !u.left.length && !o.rebuilt && !o.left.length && !sg.rebuilt && !sg.left.length) {
         return;
     }
-    if (u.rebuilt && !commit(u.g)) {
-        set({ message: upgradeNotice(u, true), conflicting: [] });
+    if ((u.rebuilt || o.rebuilt || sg.rebuilt) && !commit(sg.g)) {
+        set({ message: [upgradeNotice(u, true), offsetUpgradeNotice(o, true), segmentUpgradeNotice(sg, true)].filter(Boolean).join(' ') || null, conflicting: [] });
         return;
     }
-    set({ message: [upgradeNotice(u), get().message].filter(Boolean).join(' ') || null });
+    set({ message: [upgradeNotice(u), offsetUpgradeNotice(o), segmentUpgradeNotice(sg), get().message].filter(Boolean).join(' ') || null });
     // Leaving without saving loses nothing the user did: the rebuild is made again next time.
     markUnchanged();
 }

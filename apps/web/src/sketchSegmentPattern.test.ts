@@ -37,7 +37,10 @@ describe('segment groups', () => {
         if ('error' in r) {
             throw new Error(r.error);
         }
-        expect(r.g.segments).toEqual([{ id: 'seg1', curve: l.id, mode: 'points', points: r.points, chords: r.curves }]);
+        expect(r.g.segments).toEqual([{ id: 'seg1', curve: l.id, mode: 'points', points: r.points, chords: [], relation: expect.any(String) }]);
+        // One Equidistant relation, no construction chords.
+        expect(r.g.curves.filter((c) => c.construction)).toHaveLength(0);
+        expect(r.g.constraints.filter((k) => k.kind === 'equidistant')).toHaveLength(1);
         begin(r.g);
         useSketcher.setState({ selection: [{ type: 'point', id: r.points[0] }] });
         deleteSelected();
@@ -46,7 +49,7 @@ describe('segment groups', () => {
         // Two points left on a 12 long line: at 4 and 8.
         expect(P(g, r.points[1])[0]).toBeCloseTo(4, 9);
         expect(P(g, r.points[2])[0]).toBeCloseTo(8, 9);
-        expect(g.segments![0].chords).toHaveLength(3);
+        expect(g.constraints.filter((k) => k.kind === 'equidistant')).toEqual([expect.objectContaining({ id: g.segments![0].relation, points: [(l.g.curves[0] as { a: string }).a, ...r.points.slice(1), (l.g.curves[0] as { b: string }).b] })]);
         solvesCleanly();
         noDangling();
         undoSketch();
@@ -68,11 +71,11 @@ describe('segment groups', () => {
         solvesCleanly();
     });
 
-    it('deleting one of its chords ends the group: the points stay on the entity where they are', () => {
+    it('deleting its Equidistant relation ends the group: the points stay on the entity where they are', () => {
         const l = addLine(EMPTY_GEOMETRY, { at: [0, 0] }, { at: [12, 0] });
         const r = segmentEntity(l.g, l.id, 3, 'points') as Exclude<ReturnType<typeof segmentEntity>, { error: string }>;
         begin(r.g);
-        useSketcher.setState({ selection: [{ type: 'curve', id: r.curves[1] }] });
+        useSketcher.setState({ selection: [{ type: 'constraint', id: r.group.relation! }] });
         deleteSelected();
         const g = geo();
         expect(g.segments).toEqual([]);

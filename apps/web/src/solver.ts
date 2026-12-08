@@ -14,6 +14,8 @@ import { equationDistances, holdEquations } from './sketchEquationCurve';
 import { afterSolve } from './solverHooks';
 import { roomyStart } from './solverMemory';
 import { forSolver, instancesReferred, placePatterns, pullOnOriginal } from './sketchPatternPlace';
+import { offsetPrimitives } from './sketchOffsetRelation';
+import { equidistantPrimitives } from './sketchEquidistant';
 
 /** Reserved ids: the fixed origin and the two sketch axes (lines through it). */
 export const ORIGIN = 'origin';
@@ -391,6 +393,10 @@ function translate(g: SketchGeometry, c: SketchConstraint, temporary = false): S
         }
         case 'equalSweep':
             return equalSweepPrimitives(g, c, base);
+        case 'offset':
+            return offsetPrimitives(g, c, base);
+        case 'equidistant':
+            return equidistantPrimitives(c, base);
         case 'rho':
             // The conic takes a driving Rho before the solve (withDimensionedRho); nothing to solve.
             return [];

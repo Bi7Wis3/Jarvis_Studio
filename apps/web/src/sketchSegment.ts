@@ -1,12 +1,11 @@
 // Segment (SolidWorks Tools > Sketch Tools > Segment): equally spaced sketch points on a line, arc or circle, or the
-// entity cut into equal pieces. SolidWorks ties the points with an Equidistant relation; this sketch has no such
-// relation, so the spacing is held by construction chords between neighbouring points, all made Equal (equal
-// chords on one circle are equal arcs). The points follow when the entity is dragged or resized.
+// entity cut into equal pieces. As in SolidWorks the points are tied by one Equidistant relation (equal chords on one
+// circle are equal arcs); they follow when the entity is dragged or resized.
 //
 // Each use is kept as a segment group (SketchGeometry.segments): deleting one of its points re-spaces the others
-// (SolidWorks: Deleting Sketch Points); deleting one of its chords or their Equal relations ends the group, the
-// points staying on the entity where they are (SolidWorks: deleting an Equidistant relation); and the number of
-// instances can be changed later.
+// (SolidWorks: Deleting Sketch Points); deleting its Equidistant relation ends the group, the points staying on the
+// entity where they are; and the number of instances can be changed later. Groups made before the relation have
+// construction chords, all Equal, instead: deleting one of those ends the group the same way.
 
 import type { SketchConstraint, SketchCurve, SketchGeometry, SketchSegmentGroup } from '@jarvis/core';
 import { curveOf, pointOf } from './solver';
@@ -21,7 +20,7 @@ export interface SegmentResult {
     g: SketchGeometry;
     /** The new points (in order along the entity). */
     points: string[];
-    /** The pieces (segments mode) or the construction chords (points mode). */
+    /** The pieces (segments mode). */
     curves: string[];
     /** Relations and dimensions of the whole entity that no longer hold (a line's length, middle). */
     dropped: number;
@@ -49,26 +48,12 @@ function withAll(g: SketchGeometry, list: NewConstraint[]): SketchGeometry {
 }
 
 /**
- * Construction lines through the points in order, all equal to the first. Two points round a circle (its `centre`)
- * are opposite each other: their one chord goes through the centre.
+ * The Equidistant relation over the points in order (round a closed entity, back to the first). Two points round a
+ * circle (its `centre`) are opposite each other.
  */
-function chords(g: SketchGeometry, ids: string[], closed: boolean, centre?: string): { g: SketchGeometry; ids: string[] } {
-    let out = g;
-    const made: string[] = [];
-    const pairs = ids.slice(1).map((id, i): [string, string] => [ids[i], id]);
-    if (closed && ids.length > 2) {
-        pairs.push([ids[ids.length - 1], ids[0]]);
-    }
-    for (const [a, b] of pairs) {
-        const r = addCurve(out, { kind: 'line', a, b, construction: true });
-        out = r.g;
-        made.push(r.id);
-    }
-    out = withAll(out, made.slice(1).map((id): NewConstraint => ({ kind: 'equal', a: made[0], b: id })));
-    if (closed && ids.length === 2 && centre) {
-        out = withAll(out, [{ kind: 'pointOnCurve', point: centre, curve: made[0] }]);
-    }
-    return { g: out, ids: made };
+function spacing(g: SketchGeometry, ids: string[], closed: boolean, centre?: string): { g: SketchGeometry; relation: string } {
+    const r = addConstraint(g, { kind: 'equidistant', points: ids, ...(closed ? { closed: true } : {}), ...(closed && ids.length === 2 && centre ? { centre } : {}) });
+    return { g: r.g, relation: r.id };
 }
 
 function groupId(g: SketchGeometry): string {
@@ -132,9 +117,9 @@ export function segmentEntity(g: SketchGeometry, curveId: string, count: number,
     const record = (geometry: SketchGeometry, group: SketchSegmentGroup): SketchGeometry => ({ ...geometry, segments: [...(geometry.segments ?? []), group] });
     if (mode === 'points') {
         out = withAll(out, points.map((p): NewConstraint => ({ kind: 'pointOnCurve', point: p, curve: c.id })));
-        const r = n === 1 && closed ? { g: out, ids: [] } : chords(out, chain(c, points), closed, c.kind === 'circle' ? c.center : undefined);
-        const group: SketchSegmentGroup = { id, curve: c.id, mode, points, chords: r.ids };
-        return { g: record(r.g, group), points, curves: r.ids, dropped: 0, group };
+        const r = n === 1 && closed ? null : spacing(out, chain(c, points), closed, c.kind === 'circle' ? c.center : undefined);
+        const group: SketchSegmentGroup = { id, curve: c.id, mode, points, chords: [], ...(r ? { relation: r.relation } : {}) };
+        return { g: record(r?.g ?? out, group), points, curves: [], dropped: 0, group };
     }
     if (c.kind === 'line') {
         // The line keeps its id as the first piece; the far end and every split point stay on its line.
@@ -156,7 +141,7 @@ export function segmentEntity(g: SketchGeometry, curveId: string, count: number,
         const group: SketchSegmentGroup = { id, curve: c.id, mode, points, chords: [], pieces: ids };
         return { g: record(out, group), points, curves: ids, dropped, group };
     }
-    // Arcs and circles: pieces round the same centre, equal chords keep them equal in length.
+    // Arcs and circles: pieces round the same centre, their ends equally spaced (equal arcs).
     const ends = c.kind === 'arc' ? [c.start, ...points, c.end] : [...points, points[0]];
     const construction = c.construction ? { construction: true } : {};
     out = { ...out, curves: out.curves.map((x) => (x.id === c.id ? { id: c.id, kind: 'arc', center: c.center, start: ends[0], end: ends[1], ...construction } : x)) };
@@ -166,8 +151,8 @@ export function segmentEntity(g: SketchGeometry, curveId: string, count: number,
         out = r.g;
         ids.push(r.id);
     }
-    const r = chords(out, ends.slice(0, c.kind === 'arc' ? ends.length : ends.length - 1), closed, c.center);
-    const group: SketchSegmentGroup = { id, curve: c.id, mode, points, chords: r.ids, pieces: ids };
+    const r = spacing(out, ends.slice(0, c.kind === 'arc' ? ends.length : ends.length - 1), closed, c.center);
+    const group: SketchSegmentGroup = { id, curve: c.id, mode, points, chords: [], relation: r.relation, pieces: ids };
     return { g: record(r.g, group), points, curves: ids, dropped: 0, group };
 }
 
@@ -202,18 +187,21 @@ function spread(g: SketchGeometry, c: SketchCurve, ids: string[]): SketchGeometr
     return { ...g, points: g.points.map((p) => (place.has(p.id) ? { ...p, u: place.get(p.id)![0] + 0, v: place.get(p.id)![1] + 0 } : p)) };
 }
 
-/** The group's chords and their Equal relations taken out (the points and their place on the entity stay). */
+/** The group's spacing taken out: its Equidistant relation, or its chords and their Equal relations (the points and their place on the entity stay). */
 function withoutChords(g: SketchGeometry, group: SketchSegmentGroup): SketchGeometry {
     const gone = new Set(group.chords);
     return {
         ...g,
         curves: g.curves.filter((c) => !gone.has(c.id)),
-        constraints: g.constraints.filter((k) => !constraintRefs(k).some((r) => gone.has(r))),
+        constraints: g.constraints.filter((k) => k.id !== group.relation && !constraintRefs(k).some((r) => gone.has(r))),
     };
 }
 
-/** Whether the group's chords and their Equal relations are all still there. */
+/** Whether what spaces the group is all still there: its Equidistant relation, or its chords and their Equal relations. */
 function chordsWhole(g: SketchGeometry, group: SketchSegmentGroup): boolean {
+    if (group.relation) {
+        return g.constraints.some((k) => k.id === group.relation);
+    }
     const set = new Set(group.chords);
     if (!group.chords.every((id) => curveOf(g, id))) {
         return false;
@@ -238,7 +226,7 @@ export function syncSegments(g: SketchGeometry): SketchGeometry {
         const alive = group.points.filter((id) => !!pointOf(out, id));
         if (group.mode === 'segments') {
             const whole = !!entity && alive.length === group.points.length && (group.pieces ?? []).every((id) => curveOf(out, id))
-                && (group.chords.length === 0 || chordsWhole(out, group));
+                && ((group.chords.length === 0 && !group.relation) || chordsWhole(out, group));
             if (whole) {
                 kept.push(group);
             } else {
@@ -255,24 +243,28 @@ export function syncSegments(g: SketchGeometry): SketchGeometry {
             if (chordsWhole(out, group)) {
                 kept.push(group);
             } else {
-                // A chord or one of their relations deleted: the spacing is no longer held.
+                // The relation (or a chord or one of their relations) deleted: the spacing is no longer held.
                 out = withoutChords(out, group);
                 changed = true;
             }
             continue;
         }
         // A point deleted: the others are spaced equally again (placed there, so the solve moves nothing else).
-        const r = chords(spread(withoutChords(out, group), entity, alive), chain(entity, alive), entity.kind === 'circle', entity.kind === 'circle' ? entity.center : undefined);
-        out = r.g;
-        kept.push({ ...group, points: alive, chords: r.ids });
+        const spaced = spread(withoutChords(out, group), entity, alive);
+        const r = entity.kind === 'circle' && alive.length === 1 ? null
+            : spacing(spaced, chain(entity, alive), entity.kind === 'circle', entity.kind === 'circle' ? entity.center : undefined);
+        out = r?.g ?? spaced;
+        const { relation: _, ...rest } = group;
+        kept.push({ ...rest, points: alive, chords: [], ...(r ? { relation: r.relation } : {}) });
         changed = true;
     }
     return changed ? { ...out, segments: kept } : g;
 }
 
-/** The group a selected point, chord or piece belongs to. */
+/** The group a selected point, chord, piece or its relation belongs to. */
 export function segmentGroupOf(g: SketchGeometry, id: string): SketchSegmentGroup | null {
-    return g.segments?.find((s) => s.points.includes(id) || s.chords.includes(id) || (s.pieces ?? []).includes(id) || (s.mode === 'points' && s.curve === id)) ?? null;
+    return g.segments?.find((s) => s.points.includes(id) || s.chords.includes(id) || s.relation === id || (s.pieces ?? []).includes(id)
+        || (s.mode === 'points' && s.curve === id)) ?? null;
 }
 
 /**

@@ -5,6 +5,8 @@
 import type { SketchConstraint, SketchGeometry } from '@jarvis/core';
 import { AXIS_U, AXIS_V, curveOf, curveRadius, measure, pointOf } from './solver';
 import type { Pt } from './sketchMath';
+import { offsetResidual } from './sketchOffsetRelation';
+import { equidistantResidual } from './sketchEquidistant';
 
 /** How far off (mm, or degrees for angles) a relation may be and still count as holding. */
 export const RESIDUAL_TOLERANCE = 1e-3;
@@ -175,6 +177,10 @@ export function residual(g: SketchGeometry, k: SketchConstraint): number | null 
             const [a, b] = [sweep(k.a), sweep(k.b)];
             return a !== null && b !== null ? Math.abs(a - b) : null;
         }
+        case 'offset':
+            return offsetResidual(g, k);
+        case 'equidistant':
+            return equidistantResidual(g, k);
         case 'fix':
         case 'fixRadius':
             // A lock holds the point or size where it is; nothing to compare against.

@@ -10,7 +10,7 @@ export const RELATION_NAMES: Record<SketchConstraint['kind'], string> = {
     collinear: 'Collinear', intersection: 'Intersection',
     distance: 'Distance', length: 'Length', angle: 'Angle', radius: 'Radius', diameter: 'Diameter',
     arcLength: 'Arc length', pointAngle: 'Angle', pathLength: 'Path length',
-    pathTangent: 'Tangent to path', equalSweep: 'Equal angle', rho: 'Rho',
+    pathTangent: 'Tangent to path', equalSweep: 'Equal angle', rho: 'Rho', offset: 'Offset', equidistant: 'Equidistant',
 };
 
 /**

@@ -441,6 +441,17 @@ export type SketchConstraint = { id: string; suppressed?: boolean } & (
     | { kind: 'pathTangent'; path: string; curves: string[]; curve: string }
     /** Arcs a and b sweep the same angle (part of Equal slots for arc slots). */
     | { kind: 'equalSweep'; a: string; b: string }
+    /**
+     * Offset Entities: curve b is the offset of line, arc or circle a, as far from it as construction line `rib`
+     * (the offset's one rib, which carries its dimension) is long: a line parallel at that distance, an arc or
+     * circle round the same centre with its radius that much more or less.
+     */
+    | { kind: 'offset'; a: string; b: string; rib: string }
+    /**
+     * Segment's Equidistant relation: the points, in order, each as far from the next as the next is from the one
+     * after (closed: round to the first again; two points round a circle `centre` are opposite each other).
+     */
+    | { kind: 'equidistant'; points: string[]; closed?: boolean; centre?: string }
     /** The Rho of a conic as a dimension: driving, it sets the conic's rho. */
     | ({ kind: 'rho'; curve: string; value: number; at?: [number, number] } & Driven)
 );
@@ -649,8 +660,10 @@ export interface SketchSegmentGroup {
     mode: 'points' | 'segments';
     /** The new points, in order along the entity. */
     points: string[];
-    /** The construction chords between neighbours, all equal (points mode). */
+    /** Groups made before the Equidistant relation: construction chords between neighbours, all equal. */
     chords: string[];
+    /** The Equidistant relation that spaces the points (or the pieces of an arc or circle) equally. */
+    relation?: string;
     /** The pieces, in order (segments mode; the first is `curve`). */
     pieces?: string[];
 }

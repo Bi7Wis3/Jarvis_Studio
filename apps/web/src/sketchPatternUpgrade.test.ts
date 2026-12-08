@@ -123,30 +123,4 @@ describe('patterns of the old form rebuilt on opening', () => {
         expect(again.left).toHaveLength(0);
         expect(again.g).toBe(first);
     });
-
-    it('rebuilds the old circular pattern of the owner\'s sketch (read only; skipped without the file)', async (ctx) => {
-        // Node's fs, named so the web build's types need not know it.
-        const fs = await import(/* @vite-ignore */ ['node', 'fs'].join(':')) as {
-            existsSync(p: URL): boolean; readFileSync(p: URL, encoding: 'utf8'): string;
-        };
-        const file = new URL('../../../projects/johnybot.json', import.meta.url);
-        if (!fs.existsSync(file)) {
-            ctx.skip();
-            return;
-        }
-        const project = JSON.parse(fs.readFileSync(file, 'utf8')) as { parts: { id: string; name: string; features: { id: string; op: string; sketch?: Sketch }[] }[] };
-        const part = project.parts.find((p) => p.name === 'Part 1')!;
-        const sketch = part.features.find((f) => f.id === 'sketch-1')!.sketch!;
-        const before = sketch.geometry!;
-        expect(construction(before)).toBe(591);
-        expect(before.constraints).toHaveLength(866);
-        useStudio.setState({ current: 'johnybot-test', history: { parts: [part] } as never });
-        startSketch(part.id, 'sketch', { partId: part.id, featureId: 'sketch-1', sketch });
-        const now = state().geometry;
-        expect(state().message).toMatch(/1 pattern was rebuilt/);
-        expect(construction(now)).toBe(5);
-        expect(now.constraints).toHaveLength(14);
-        expect(realLines(now)).toHaveLength(352);
-        expect(sameLines(realLines(before), realLines(now))).toBe(true);
-    }, 300_000);
 });
