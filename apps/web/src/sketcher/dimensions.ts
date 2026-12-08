@@ -156,6 +156,12 @@ export function dimensionClick(raw: Pt, tolerance: number, shift = false): void 
     if (pick && s.picks.length >= 2 && pick.id.startsWith('axis-')) {
         pick = null;
     }
+    const [only] = s.picks;
+    if (pick && s.picks.length === 1 && only.id === pick.id && pick.type === 'curve' && pick.edge && !(only.type === 'curve' && only.edge)) {
+        // Shift-click on the arc or circle already picked: it is taken by its edge instead.
+        set({ picks: [pick], message: null });
+        return;
+    }
     if (pick && !(s.picks.length === 1 && s.picks[0].id === pick.id)) {
         const picks = s.picks.length >= 2 && !takesThird(s.geometry, s.picks, pick) ? [pick] : [...s.picks, pick];
         set({ picks, message: null });

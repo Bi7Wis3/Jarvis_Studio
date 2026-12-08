@@ -3,7 +3,7 @@
 
 import type { SketchConstraint, SketchGeometry } from '@jarvis/core';
 import { ORIGIN, curveOf, isDimension, pointOf, solveGeometry, solverReady } from '../solver';
-import { tangentAt, curveAt, dimensionFromPicks, pickAt, type ConstraintTool } from '../sketchGeometry';
+import { tangentAt, curveAt, dimensionFromPicks, pickAt, type ConstraintTool, type Pick } from '../sketchGeometry';
 import { curvePoints } from '../sketchEdit';
 import { powerTrim } from '../sketchTrim';
 import { solveDrag } from '../sketchDragSolve';
@@ -201,6 +201,12 @@ function dragTo(g: SketchGeometry, drag: NonNullable<SketcherState['drag']>, raw
     return best;
 }
 
+/** An arc or circle pick as Shift takes it: by its edge. Any other pick as it is. */
+function edgePick(g: SketchGeometry, pick: Pick): Pick {
+    const kind = pick.type === 'curve' ? curveOf(g, pick.id)?.kind : undefined;
+    return pick.type === 'curve' && (kind === 'circle' || kind === 'arc') ? { ...pick, edge: true } : pick;
+}
+
 /** A draw tool with nothing begun: a press on a point or curve drags it, as with the select tool. */
 function idleDrawTool(s: SketcherState): boolean {
     const t = s.tool;
@@ -230,7 +236,8 @@ export function sketchDown(raw: Pt, tolerance: number, screenX?: number): boolea
     }
     if (s.tool === 'dimension') {
         // Ordinate and path length dimensions are placed by clicks only.
-        const pick = s.dimDraft || s.dimSpecial ? null : dimensionPick(s.geometry, raw, tolerance);
+        // Shift takes an arc or circle by its edge, here as on a click: a press that moves drags the dimension out.
+        const pick = s.dimDraft || s.dimSpecial ? null : dimensionPick(s.geometry, raw, tolerance, modifiers.shift);
         if (!pick) {
             return false;
         }
@@ -354,12 +361,15 @@ export function sketchUp(mods: { shift?: boolean; ctrl?: boolean } = {}): void {
         }
     }
     if (s.dimDrag) {
-        const { picks, from, slop } = s.dimDrag;
+        const { from, slop } = s.dimDrag;
         // Released where it was pressed: a plain click, which picks as usual.
         if (!s.cursor || dist(s.cursor, from) <= slop) {
             set({ dimDrag: null });
             return;
         }
+        // Shift held at the release counts for the pick the press made.
+        const byEdge = mods.shift ? s.dimDrag.picks.map((pick, i, all) => (i === all.length - 1 ? edgePick(s.geometry, pick) : pick)) : null;
+        const picks = byEdge && dimensionFromPicks(s.geometry, byEdge, s.cursor, s.dimLock) ? byEdge : s.dimDrag.picks;
         set({ dimDrag: null, picks });
         placeDimension(picks, s.cursor);
     }
