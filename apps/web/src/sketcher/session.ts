@@ -39,7 +39,8 @@ export function startSketch(partId: string | null, intent: SketchIntent = 'extru
         labels: Object.fromEntries(geometry.constraints.flatMap((c) => (isDimension(c) && c.at ? [[c.id, c.at]] : []))),
         edit: edit ? { partId: edit.partId, featureId: edit.featureId } : null,
         tool: edit ? 'select' : 'line',
-        look: get().look + (edit ? 1 : 0),
+        // The camera turns to face the sketch only when the option asks for it; otherwise the view stays as it is.
+        look: get().look + (edit && get().settings.autoRotateView ? 1 : 0),
         fitToSketch: !!edit,
         context,
     });
@@ -82,7 +83,7 @@ function rebuildPatternsOnOpen(token: object, held: Set<string>): void {
 }
 
 export function choosePlane(plane: SketchPlane, offset = 0, notice: string | null = null, anchor: Pt = [0, 0]): void {
-    set((s) => ({ plane, offset: round(offset), stage: 'draw', tool: 'line', look: s.look + 1, fitToSketch: false, notice, anchor }));
+    set((s) => ({ plane, offset: round(offset), stage: 'draw', tool: 'line', look: s.look + (s.settings.autoRotateView ? 1 : 0), fitToSketch: false, notice, anchor }));
 }
 
 /** Sketch on the planar face under the cursor: its axis-aligned plane and offset, in the part frame. */

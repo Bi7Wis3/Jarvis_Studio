@@ -43,6 +43,8 @@ export interface SketchSettings {
     /** Turn off Automatic Solve and Undo when the sketch has more than `solveLimit` entities. */
     solveLimitOn: boolean;
     solveLimit: number;
+    /** Auto-rotate view normal to sketch plane on sketch creation and sketch edit; off: the camera stays as it is. */
+    autoRotateView: boolean;
 }
 
 export const DEFAULT_SKETCH_SETTINGS: SketchSettings = {
@@ -50,7 +52,7 @@ export const DEFAULT_SKETCH_SETTINGS: SketchSettings = {
     noSolveMove: false, useFullyDefined: false, displayPlane: false, previewDims: false, ghostOnDrag: true,
     overDefPrompt: true, overDefDriven: true, drivenOnCreate: false, relationsOnError: false,
     gridDisplay: true, gridDash: false, gridAutoScale: true, gridMajor: 10, gridMinorPerMajor: 10, gridSnapPerMinor: 1, gridSnapOnlyShown: true,
-    solveLimitOn: false, solveLimit: 1000,
+    solveLimitOn: false, solveLimit: 1000, autoRotateView: false,
 };
 
 const KEY = 'jarvis.sketch.settings';

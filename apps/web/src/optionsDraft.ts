@@ -60,7 +60,7 @@ export function draftOf(saved: StudioSettingsView): Draft {
 
 /** The sketch form keys on each sketch page, for Reset on that page. */
 export const SKETCH_PAGE_KEYS: Record<'sketch' | 'relations' | 'grid', string[]> = {
-    sketch: ['autoSolve', 'noSolveMove', 'detachOnDrag', 'overrideDims', 'showRelations', 'useFullyDefined', 'displayPlane', 'previewDims',
+    sketch: ['autoRotateView', 'autoSolve', 'noSolveMove', 'detachOnDrag', 'overrideDims', 'showRelations', 'useFullyDefined', 'displayPlane', 'previewDims',
         'ghostOnDrag', 'drivenOnCreate', 'relationsOnError', 'solveLimitOn', 'solveLimit', 'overDefPrompt', 'overDefDriven',
         'splineHandles', 'splinePolygon', 'splineBounding'],
     relations: ['snap', 'snapModel', 'autoRelations', 'snapAngle'],
