@@ -66,8 +66,7 @@ output: G0/G1 only, work offset, spindle, coolant (M8 for every coolant kind), a
 smooth transitions are written as short lines within the tolerance, not as arcs. The toolpath is our own and will not
 match HSMWorks line for line.
 
-**Not built.** Job: stock from a solid or sketch, fixtures, machine, picking the origin or axes in
-the view, multiple work offsets. Face: stock contours, tool orientation, contour and selection heights, ramp feed and
+**Not built.** Job: see "Job setup" below for what came later. Face: stock contours, tool orientation, contour and selection heights, ramp feed and
 ramp spindle speed, use chip thinning, both sides, extend before retract. Operation manager: Optional, Create from
 template (see "Operation manager" below). The simulation came later (see "Simulation" below).
 
@@ -489,7 +488,65 @@ radial stock; its ends take their own stock (top and bottom for Z, an amount at 
 list does not apply to a cylinder. Heights, origins and machine travel use the box around the cylinder. The
 simulation starts from the cylinder seen from the tool's side, so rapids into stock follow its round surface. Pocket
 Clearing still enters "from outside the stock" by the box, so with round stock it may cut some air beside the
-cylinder. Not built: a tube (inner diameter) for milling (turning jobs have one, see Turning), stock from a solid.
+cylinder. Not built: a tube (inner diameter) for milling (turning jobs have one, see Turning). Stock from a solid or a
+sketch came later (see "Job setup").
+
+## Job setup (2026-12-08)
+
+Sources: the installed manual (Job Setup, Job WCS from Model & Orientation, Stock and Part Configurations, the
+tutorials' job and stock pages) and its pictures of the Stock, WCS and Post Processing sections.
+
+**Stock.** The list is named Stock definition as in the reference: Automatic (box), Cylindrical, From solid, From
+extruded sketch.
+- Automatic keeps its three offset modes (no additional stock, sides and top-bottom, all six sides).
+- Cylindrical: its diameter fixed or, at 0, from the part (the reference's Use stock radius), radial stock and stock at
+  both ends, as before.
+- From solid: another part of the project is the stock, as it is placed against the job's part (both parts' position
+  and rotation; the placed copies of a patterned part are not used). The reference takes a solid body of a multi-body
+  part or a part of an assembly; here every component is a part, so a part is chosen from a list (the other parts are
+  not shown in the part's view to be clicked). No offsets apply.
+- From extruded sketch: the closed outlines of a sketch step of the job's part, extruded. The manual pictures a Stock
+  offset (how far over the model's top the stock begins) and a Stock thickness, plus Reverse direction. Our reading:
+  the extrusion runs against the sketch's normal (into the part, for a sketch on its top), starting the stock offset out
+  from the sketch's plane on the other side, as thick as the stock thickness; 0 reaches to the far side of the part.
+  Reverse direction extrudes along the normal. An open line in the sketch is refused.
+- For a solid or a sketch the stock box (heights, origin, facing, machine travel) is the body's box; its top seen along
+  the tool is kept on a grid of at most 40000 cells (finest 0.1 mm), drawn see-through in the view in place of the box
+  and used by the simulation as the fresh stock, so rest machining from earlier operations sees it too. The roughing
+  strategies still start from the stock's box, as with round stock.
+
+**Work coordinate system.** The reference's list (Use Origin & Orientation, Use Coordinate System, Use Stock &
+Orientation, and Model & Orientation in the R3 help) is split in two lists here: Orientation and Origin.
+- Orientation: Model axes (Z and X chosen among the model's axes, as before), or Selected face or edge: the tool axis
+  from a click on a flat face (Z out of it, towards the tool), a straight edge, or a round edge or cylinder (Z along its
+  axis); an optional X axis from a straight edge or a flat face, laid square to Z (without one, the chosen model axis
+  laid square to Z). Flip Z and Flip X turn them round (ours: an edge has no side, so a flip is needed to choose it).
+- Origin: a point of the stock box (Stock & Orientation), a point of the model box (Model & Orientation), the part's
+  own origin, or a selected point: a vertex or a round edge's centre (Origin & Orientation).
+- Picks are clicked in the view in selection boxes, as in operations, and kept by value in the part's own frame: they
+  do not follow later changes to the model (pick again), as the heights' picks.
+
+**Fixture.** Other parts of the project ticked as fixtures (vices, clamps), as placed against the part. They are drawn
+see-through in the view and in the simulation. The preview warns, per operation and fixture, where the tool reaches
+into one: the fixture taken as its top seen along the tool (anything under an overhang counts as fixture) on a grid
+of at most 40000 cells (finest 0.5 mm), the tool as its tip widened to its radius. The simulation does not check them.
+
+**Post processing.** WCS offset 0 to 6: 0 writes no work offset (the control's own stays active), 1 to 6 are G54 to
+G59, all GRBL has; more is refused in plain words. Multiple WCS offsets (milling) reveals Work duplicates (the total
+number of pieces), WCS offset increment and Operation order: Preserve order (the whole job at each offset in turn),
+Order by operation (each operation at every offset), Order by tool (each tool's operations at every offset before the
+tool is changed). The manual names the orders "by job, by operation, or by tool" and pictures "Preserve order"; the
+other two labels are ours. A program whose last offset would pass G59 is refused. As in the reference, the duplicates
+are not simulated (only the first piece is shown). Each operation's moves start at the offset it is cut at, going up
+first, then across; the program warns that each offset's zero must be set on its piece, that the tool goes across at
+the next operation's first height in the new offset, and that after a tool change Z zero must be set in every offset
+used. The cutting time counts every duplicate. Manual NC steps before an operation are written each time it is cut.
+
+**Not built.** Use Coordinate System (there is no coordinate system feature in the modelling yet). Home position
+(along Z: what GRBL output should do with it is not described). Workpiece selection, model unit and scale (a job
+machines its own part). Continue machining from previous job. Chuck (turning). Stock from a sketch or a solid for
+turning jobs. A per-operation work offset (not in the reference). Picking sketch points, reference planes or axes for
+the WCS (only the part's faces, edges and vertices). Fixture collisions in the simulation, and fixtures for turning.
 
 ## Turning (first version, 2026-12-05)
 

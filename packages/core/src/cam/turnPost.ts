@@ -54,8 +54,8 @@ export function postLatheGrbl(header: TurnPostHeader, ops: TurnPostOperation[], 
     if (!ops.length) {
         throw new Error('There is no toolpath to post');
     }
-    if (!Number.isInteger(header.workOffset) || header.workOffset < 1 || header.workOffset > 6) {
-        throw new Error('GRBL has work offsets 1 to 6 (G54 to G59)');
+    if (!Number.isInteger(header.workOffset) || header.workOffset < 0 || header.workOffset > 6) {
+        throw new Error('GRBL has six work offsets: 1 to 6 (G54 to G59), or 0 to write none');
     }
     const delay = header.spindleDelay ?? 2;
     if (!(delay >= 0)) {
@@ -141,7 +141,9 @@ export function postLatheGrbl(header: TurnPostHeader, ops: TurnPostOperation[], 
             throw new Error(`${op.name} has no spindle speed`);
         }
         setSpeed(first.rpm!);
-        lines.push(`G${53 + header.workOffset}`);
+        if (header.workOffset > 0) {
+            lines.push(`G${53 + header.workOffset}`);
+        }
         const wet = !!op.path.coolant && op.path.coolant !== 'disabled';
         if (wet !== coolant) {
             lines.push(wet ? 'M8' : 'M9');

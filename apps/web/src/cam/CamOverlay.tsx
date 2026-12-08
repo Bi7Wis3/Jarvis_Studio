@@ -1,14 +1,15 @@
 // What CAM draws in the view: the stock as a ghost box (a turning job: the bar's half section and the part's outline),
 // the machine zero and the toolpaths.
 
-import { useMemo } from 'react';
+import { useEffect, useMemo } from 'react';
 import { Line } from '@react-three/drei';
-import { BoxGeometry, DoubleSide, EdgesGeometry, Matrix4, Vector3 } from 'three';
-import type { Project } from '@jarvis/core';
-import { turnStockSection, type MoveKind, type Vec3 } from '@jarvis/core/cam';
+import { BoxGeometry, BufferAttribute, BufferGeometry, DoubleSide, EdgesGeometry, Matrix4, Vector3 } from 'three';
+import type { Part, Project } from '@jarvis/core';
+import { turnStockSection, type MoveKind, type StockTop, type Vec3 } from '@jarvis/core/cam';
 import { partMatrix } from '../toolHandles';
+import { useKernelMesh } from '../meshes';
 import { useStudio } from '../state';
-import { useJobs, type Preview } from './camJobs';
+import { draftJob, jobsOfPart, useJobs, type Preview } from './camJobs';
 import { useCam } from './camState';
 import { useSim } from './simState';
 import { SimView } from './SimView';
@@ -24,10 +25,64 @@ export function CamOverlay({ project }: { project: Project }) {
     const preview = useJobs((s) => s.preview);
     const found = project.parts.find((p) => p.id === part);
     const simulating = useSim((s) => s.open);
+    const jobId = useJobs((s) => s.jobId);
+    const editing = useJobs((s) => s.editing);
+    const job = active && found ? draftJob(jobsOfPart(project.cam?.jobs, found.id), { jobId, editing: editing?.job.part === found.id ? editing : null }) : null;
+    // The job's fixtures (and a stock part), see-through where they are placed against the part.
+    const others = job && job.type !== 'turning' ? project.parts.filter((p) => job.fixtures?.includes(p.id)) : [];
+    const ghosts = others.map((p) => <Ghost key={p.id} part={p} />);
     if (active && simulating && found) {
-        return <SimView placed={partMatrix(found)} />;
+        return <>{ghosts}<SimView placed={partMatrix(found)} /></>;
     }
-    return active && preview && found && preview.part === part ? <Job preview={preview} placed={partMatrix(found)} /> : null;
+    return active && preview && found && preview.part === part ? <>{ghosts}<Job preview={preview} placed={partMatrix(found)} /></> : null;
+}
+
+/** Another part drawn see-through where it is placed: a fixture. */
+function Ghost({ part }: { part: Part }) {
+    const mesh = useKernelMesh(part.id);
+    const matrix = useMemo(() => partMatrix(part), [part.position.join(), part.rotation.join()]);
+    if (!mesh) {
+        return null;
+    }
+    return (
+        <mesh geometry={mesh.surface} matrixAutoUpdate={false} matrix={matrix} raycast={none} renderOrder={2} dispose={null}>
+            <meshBasicMaterial color="#f59e0b" transparent opacity={0.18} depthWrite={false} side={DoubleSide} toneMapped={false} />
+        </mesh>
+    );
+}
+
+/** The top of stock from a solid or a sketch, see-through, as the simulation starts from it (cells without stock left out). */
+function StockTopSurface({ top, bottom }: { top: StockTop; bottom: number }) {
+    const geometry = useMemo(() => {
+        const { nx, ny, x0, y0, cellX, cellY, z } = top;
+        const positions = new Float32Array(nx * ny * 3);
+        for (let j = 0; j < ny; j++) {
+            for (let i = 0; i < nx; i++) {
+                const k = j * nx + i;
+                positions.set([x0 + (i + 0.5) * cellX, y0 + (j + 0.5) * cellY, z[k]], k * 3);
+            }
+        }
+        const index: number[] = [];
+        const solid = (k: number) => z[k] > bottom + 1e-6;
+        for (let j = 0; j + 1 < ny; j++) {
+            for (let i = 0; i + 1 < nx; i++) {
+                const a = j * nx + i;
+                if (solid(a) && solid(a + 1) && solid(a + nx) && solid(a + nx + 1)) {
+                    index.push(a, a + 1, a + nx + 1, a, a + nx + 1, a + nx);
+                }
+            }
+        }
+        const g = new BufferGeometry();
+        g.setAttribute('position', new BufferAttribute(positions, 3));
+        g.setIndex(index);
+        return g;
+    }, [top, bottom]);
+    useEffect(() => () => geometry.dispose(), [geometry]);
+    return (
+        <mesh geometry={geometry} raycast={none} renderOrder={2}>
+            <meshBasicMaterial color="#6ee7b7" transparent opacity={0.22} depthWrite={false} side={DoubleSide} toneMapped={false} />
+        </mesh>
+    );
 }
 
 function Job({ preview, placed }: { preview: Preview; placed: Matrix4 }) {
@@ -86,12 +141,15 @@ function Job({ preview, placed }: { preview: Preview; placed: Matrix4 }) {
             </group>
         );
     }
+    const stockTop = preview.geometry.stockTop;
     return (
         <group matrixAutoUpdate={false} matrix={matrix}>
-            <mesh position={centre} raycast={none}>
-                <boxGeometry args={size} />
-                <meshBasicMaterial color="#6ee7b7" transparent opacity={0.08} depthWrite={false} side={DoubleSide} toneMapped={false} />
-            </mesh>
+            {stockTop ? <StockTopSurface top={stockTop} bottom={stock.min[2]} /> : (
+                <mesh position={centre} raycast={none}>
+                    <boxGeometry args={size} />
+                    <meshBasicMaterial color="#6ee7b7" transparent opacity={0.08} depthWrite={false} side={DoubleSide} toneMapped={false} />
+                </mesh>
+            )}
             <Line points={edges} segments color="#6ee7b7" lineWidth={1} transparent opacity={0.6} raycast={none} />
             {(['x', 'y', 'z'] as const).map((axis, k) => (
                 <Line key={axis} points={[[0, 0, 0], [k === 0 ? reach : 0, k === 1 ? reach : 0, k === 2 ? reach : 0]]}

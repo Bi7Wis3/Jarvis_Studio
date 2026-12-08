@@ -16,6 +16,8 @@ import {
     turnOperationPath, turnToolpath, TURN_INFEED_MODES, TURN_OPERATION_TYPES, BOUNDARY_CONTAINMENTS, BOUNDARY_MODES, loopArea, newBoundary, newRest, newSlope, num, takesBoundary, unitScale, type P2,
     REST_SOURCES, restFromPrevious, Simulation, takesRestSource, type StandingStock,
     inFolderOrder, noteComments, pasteOperations, stepRows, type CamFolder,
+    DUPLICATE_ORDERS, fixtureWarnings, jobWorkOffsets, placedPositions, sketchStockBody, STOCK_SHAPES, stockTopOf, WCS_ORIGINS, workOffsetCode, workOffsetProblem,
+    type FixtureBody, type StockBody,
     type CamJob, type CamOperation, type CamTool, type JobGeometry, type MillOperation, type MillOperationType, type OperationGeometry, type OperationType, type Toolpath,
     type TurnOperation, type TurnPath, type TurnProfile, type TurnStock,
 } from '@jarvis/core/cam';
@@ -26,7 +28,7 @@ import type { AnyTool } from '../tools.js';
 import type { MachineStore } from './machineStore.js';
 import { toolSchema, type ToolStore } from './toolStore.js';
 import { joinPieces } from './chains.js';
-import { sketchPieces } from './sketchChains.js';
+import { sketchOutlines, sketchPieces } from './sketchChains.js';
 
 const n = z.number().finite();
 const side = z.enum(['min', 'center', 'max']);
@@ -34,9 +36,15 @@ const stock = z.object({
     mode: z.enum(['none', 'sides', 'all']),
     side: n.min(0), top: n.min(0), bottom: n.min(0),
     all: z.tuple([n.min(0), n.min(0), n.min(0), n.min(0), n.min(0), n.min(0)]),
-    shape: z.enum(['box', 'cylinder']).optional(), axis: z.enum(['x', 'y', 'z']).optional(), diameter: n.min(0).optional(),
+    shape: z.enum(STOCK_SHAPES).optional(), axis: z.enum(['x', 'y', 'z']).optional(), diameter: n.min(0).optional(),
+    solid: z.string().optional(), sketch: z.string().optional(), sketchOffset: n.optional(), thickness: n.min(0).optional(), reverse: z.boolean().optional(),
 });
-const wcs = z.object({ z: z.enum(AXES), x: z.enum(AXES), from: z.enum(['stock', 'model']), point: z.tuple([side, side, side]) });
+const wcsPick = z.object({ kind: z.enum(['face', 'edge', 'vertex']), at: z.tuple([n, n, n]), dir: z.tuple([n, n, n]).optional(), point: z.tuple([n, n, n]).optional() });
+const wcs = z.object({
+    z: z.enum(AXES), x: z.enum(AXES), from: z.enum(WCS_ORIGINS), point: z.tuple([side, side, side]),
+    orientation: z.enum(['axes', 'selection']).optional(), zPick: wcsPick.optional(), xPick: wcsPick.optional(), flipZ: z.boolean().optional(), flipX: z.boolean().optional(),
+    originPick: wcsPick.optional(),
+});
 const height = z.object({
     mode: z.enum(HEIGHT_MODES), offset: n,
     pick: z.object({ kind: z.enum(['face', 'edge', 'vertex']), at: z.tuple([n, n, n]), normal: z.tuple([n, n, n]).optional() }).optional(),
@@ -240,7 +248,9 @@ const turning = z.object({
 });
 const jobSchema = z.object({
     id: z.string().min(1), name: z.string(), type: z.enum(['milling', 'turning']), comment: z.string(), part: z.string().min(1),
-    stock, wcs, program: z.string(), programComment: z.string(), workOffset: n.int().min(1).max(6), machine: z.string().optional(),
+    stock, wcs, program: z.string(), programComment: z.string(), workOffset: n.int().min(0), machine: z.string().optional(),
+    multipleOffsets: z.object({ count: n.int().min(1), increment: n.int().min(1), order: z.enum(DUPLICATE_ORDERS) }).optional(),
+    fixtures: z.array(z.string().min(1)).optional(),
     turning: turning.optional(), notes: z.string().max(4000).optional(),
     folders: z.array(z.object({ id: z.string().min(1), name: z.string().trim().min(1).max(80) })).optional(), defaultFolder: z.string().optional(),
     operations: z.array(operationSchema),
@@ -270,16 +280,51 @@ function withFlags(base: CamOperation, change: Record<string, unknown>): Record<
     return { ...rest, ...(nextNotes ? { notes: nextNotes } : {}), ...(nextFolder ? { folder: nextFolder } : {}), ...(nextProtected ? { protected: true } : {}) };
 }
 
+/** Keys set to null are taken away (a form clearing a pick or a tick), at the top and in the stock and WCS. */
+function withoutNulls(input: unknown): unknown {
+    if (!input || typeof input !== 'object' || Array.isArray(input)) {
+        return input;
+    }
+    const strip = (o: Record<string, unknown>) => Object.fromEntries(Object.entries(o).filter(([, v]) => v !== null));
+    const job = strip(input as Record<string, unknown>);
+    for (const key of ['stock', 'wcs']) {
+        const inner = job[key];
+        if (inner && typeof inner === 'object' && !Array.isArray(inner)) {
+            job[key] = strip(inner as Record<string, unknown>);
+        }
+    }
+    return job;
+}
+
 function checkedJob(input: unknown): CamJob {
-    const parsed = jobSchema.safeParse(input);
+    const parsed = jobSchema.safeParse(withoutNulls(input));
     if (!parsed.success) {
         const issue = parsed.error.issues[0];
         throw new Error(`${issue.path.join(' ')}: ${issue.message}`);
     }
     const job = parsed.data as CamJob;
-    const problem = wcsProblem(job.wcs);
+    const problem = job.type === 'turning' ? null : wcsProblem(job.wcs);
     if (problem) {
         throw new Error(problem);
+    }
+    const offsets = workOffsetProblem(job);
+    if (offsets) {
+        throw new Error(offsets);
+    }
+    if (job.type === 'turning' && job.multipleOffsets) {
+        throw new Error('Multiple work offsets are built for milling jobs only');
+    }
+    if (job.fixtures && new Set(job.fixtures).size !== job.fixtures.length) {
+        throw new Error('A fixture is chosen twice');
+    }
+    if (job.fixtures?.includes(job.part)) {
+        throw new Error('The part machined cannot be its own fixture');
+    }
+    if (job.stock.shape === 'solid' && job.stock.solid === job.part) {
+        throw new Error('The part machined cannot be its own stock: choose another part');
+    }
+    if (job.stock.shape === 'solid' && job.stock.solid && job.fixtures?.includes(job.stock.solid)) {
+        throw new Error('The stock part cannot also be a fixture');
     }
     if (job.type === 'turning') {
         job.turning ??= defaultTurning();
@@ -948,11 +993,60 @@ export class CamJobs {
         return { stock, profile, paths, warnings };
     }
 
+    /** Another part of the project as the job's part sees it: its mesh points in the job's part's own frame. */
+    private async otherPart(job: CamJob, id: string, what: string): Promise<{ name: string; positions: Float64Array; indices: ArrayLike<number> }> {
+        const project = this.store.get();
+        const own = jobPart(project, job);
+        const other = project.parts.find((p) => p.id === id);
+        if (!other) {
+            throw new Error(`The ${what} part is no longer in the project`);
+        }
+        await this.meshes.ready(project, this.quality(), [other.id]);
+        const mesh = this.meshes.meshFor(other, project, this.quality());
+        if (!mesh) {
+            throw new Error(`"${other.name}" (the ${what}) could not be built`);
+        }
+        return { name: other.name, positions: placedPositions(mesh.positions, other, own), indices: mesh.indices };
+    }
+
+    /** The job's frame and boxes, with the stock body's top when the stock is a solid or a sketch. */
+    private async geometryOf(job: CamJob, mesh: { positions: ArrayLike<number> }): Promise<JobGeometry> {
+        if (job.type === 'turning' || (job.stock.shape !== 'solid' && job.stock.shape !== 'sketch')) {
+            return jobGeometry(job, mesh.positions);
+        }
+        let body: StockBody;
+        if (job.stock.shape === 'solid') {
+            if (!job.stock.solid) {
+                throw new Error('Choose the part that is the stock');
+            }
+            const found = await this.otherPart(job, job.stock.solid, 'stock');
+            body = { kind: 'mesh', positions: found.positions, indices: found.indices };
+        } else {
+            if (!job.stock.sketch) {
+                throw new Error('Choose the sketch the stock is extruded from');
+            }
+            const project = this.store.get();
+            const { loops, plane } = sketchOutlines(effectivePart(jobPart(project, job), project.parts).features ?? [], job.stock.sketch, 0.01);
+            body = sketchStockBody(loops, plane, job.stock, mesh.positions);
+        }
+        const geometry = jobGeometry(job, mesh.positions, body);
+        return { ...geometry, stockTop: stockTopOf(geometry, body) };
+    }
+
+    /** The job's fixtures, as the job's part sees them. */
+    private async fixturesOf(job: CamJob): Promise<FixtureBody[]> {
+        const out: FixtureBody[] = [];
+        for (const id of job.fixtures ?? []) {
+            out.push(await this.otherPart(job, id, 'fixture'));
+        }
+        return out;
+    }
+
     async preview(input: unknown): Promise<{ geometry: JobGeometry; operations: OperationPath[]; warnings: string[]; turning?: { profile: TurnProfile; stock: TurnStock } }> {
         const job = checkedJob(input);
         const project = this.store.get();
         const mesh = await modelMesh(project, this.meshes, job, this.quality());
-        const geometry = jobGeometry(job, mesh.positions);
+        const geometry = await this.geometryOf(job, mesh);
         if (job.type === 'turning') {
             const { stock, profile, paths, warnings } = this.turnPaths(job, mesh, geometry);
             return {
@@ -970,6 +1064,8 @@ export class CamJobs {
         const earlier: { op: MillOperation; path: Toolpath | null; made: string }[] = [];
         // What protected operations' kept toolpaths are checked against: the model and the job's stock and frame.
         const context = sha1(meshHash(mesh.positions) + canonical(geometry));
+        // Each operation's toolpath depends on the geometry: hashed once, as a stock top can be large.
+        const geometryKey = geometry.stockTop ? sha1(JSON.stringify(geometry)) : geometry;
         const keptWarnings: string[] = [];
         for (const op of job.operations) {
             if (!op.suppressed && isManualOperation(op)) {
@@ -1031,7 +1127,7 @@ export class CamJobs {
                 // Rest machining from the earlier operations also needs them unchanged.
                 const settings = settingsOf(op);
                 const fromEarlier = takesRestSource(op) && restFromPrevious(op);
-                const key = JSON.stringify([settings, geometry, picked, boundary ?? null, ...(fromEarlier ? [earlier.map((e) => e.made)] : [])]);
+                const key = JSON.stringify([settings, geometryKey, picked, boundary ?? null, ...(fromEarlier ? [earlier.map((e) => e.made)] : [])]);
                 made = sha1(key);
                 const last = this.paths.get(op.id);
                 const path = last && last.key === key && last.mesh === mesh.positions ? last.path
@@ -1063,6 +1159,11 @@ export class CamJobs {
             for (const told of path?.warnings ?? []) {
                 warnings.push(`${op.name}: ${told}`);
             }
+        }
+        if (job.fixtures?.length) {
+            const fixtures = await this.fixturesOf(job);
+            warnings.push(...fixtureWarnings(geometry.frame, fixtures, job.operations.filter((o): o is MillOperation => !o.suppressed && !isTurnOperation(o) && !isManualOperation(o))
+                .map((o) => ({ name: o.name, tool: o.tool, path: operations.find((p) => p.id === o.id)?.path ?? null }))));
         }
         warnings.push(...keptWarnings);
         return { geometry, operations, warnings };
@@ -1114,7 +1215,8 @@ export class CamJobs {
         }
         const paths = wanted.filter((o): o is MillOperation => !isTurnOperation(o)).map((operation) => ({ operation, path: operations.find((p) => p.id === operation.id)!.path!, before: before.get(operation.id) }));
         const out = postGrbl(job, paths, tail);
-        return { ...out, warnings: [...warnings, ...out.warnings], fileName: `${name}.nc`, minutes: paths.reduce((sum, p) => sum + p.path.cuttingMinutes, 0) };
+        const copies = jobWorkOffsets(job).length;
+        return { ...out, warnings: [...warnings, ...out.warnings], fileName: `${name}.nc`, minutes: copies * paths.reduce((sum, p) => sum + p.path.cuttingMinutes, 0) };
     }
 }
 
@@ -1159,7 +1261,8 @@ const some = z.record(z.string(), z.unknown()).optional();
 
 export function camJobTools(jobs: CamJobs): AnyTool[] {
     const folderName = (job: CamJob, id?: string) => job.folders?.find((f) => f.id === id)?.name;
-    const describe = (job: CamJob) => [`${job.name} (${job.type}, id ${job.id}, G${53 + job.workOffset})${job.notes ? `, notes: ${job.notes}` : ''}`,
+    const offsets = (job: CamJob) => job.workOffset > 0 ? jobWorkOffsets(job).map(workOffsetCode).join(' ') : 'no work offset written';
+    const describe = (job: CamJob) => [`${job.name} (${job.type}, id ${job.id}, ${offsets(job)})${job.notes ? `, notes: ${job.notes}` : ''}`,
         ...(job.folders?.length ? [`  folders: ${job.folders.map((f) => `${f.name} (id ${f.id})${f.id === job.defaultFolder ? ' default' : ''}`).join(', ')}`] : []),
         ...job.operations.map((o) => `  ${o.name} (${o.type}, id ${o.id})${o.suppressed ? ' suppressed' : ''}${o.protected ? ' protected' : ''}`
             + `${o.folder ? ` in folder ${folderName(job, o.folder)}` : ''}${o.notes ? ` notes: ${o.notes}` : ''}: ` + (isManualOperation(o) ? `${o.manual.command} ${o.manual.command === 'dwell' ? o.manual.seconds : o.manual.text}`
@@ -1178,8 +1281,15 @@ export function camJobTools(jobs: CamJobs): AnyTool[] {
                 + 'type: milling (default) or turning, set only when the job is made. '
                 + 'Milling: stock: mode none|sides|all, side, top, bottom, all [-X,+X,-Y,+Y,-Z,+Z]; shape box (default) or cylinder: a cylinder lies along axis x|y|z '
                 + '(machining axes, default z) through the middle of the part, diameter (0: the part\'s own plus 2 x side), side is its radial stock, its ends take '
-                + 'bottom and top (axis z) or that axis\'s two entries of all (x or y), and the mode does not apply. wcs: z and x as model axes (+x -x +y -y +z -z; '
-                + 'the model is Y-up), from stock|model, point [x,y,z] each min|center|max. machine: id of a machine profile (the user manages them in the job form). '
+                + 'bottom and top (axis z) or that axis\'s two entries of all (x or y), and the mode does not apply; shape solid: solid (id of another part of the project, '
+                + 'as placed against the job\'s part, is the stock); shape sketch: sketch (id of a sketch step of the part whose closed outlines are extruded), sketchOffset '
+                + '(how far out from the sketch plane the stock starts), thickness (0: through the part), reverse (extrude along the sketch normal instead of against it). '
+                + 'wcs: z and x as model axes (+x -x +y -y +z -z; the model is Y-up), orientation axes (default) or selection: zPick and optional xPick '
+                + '{kind face|edge|vertex, at [x,y,z], dir [x,y,z]} (dir: a flat face\'s outward normal, an edge\'s direction or axis), flipZ, flipX; '
+                + 'from stock|model (point [x,y,z] each min|center|max on that box), origin (the part\'s origin) or selection (originPick {kind, at, point [x,y,z]}). '
+                + 'workOffset 0 (none written) or 1 to 6 (G54 to G59). multipleOffsets {count, increment, order preserve|operation|tool} (milling): the job cut again at further offsets; '
+                + 'null takes it away. fixtures: ids of other parts that hold the part (milling; toolpaths reaching into them are warned of). '
+                + 'machine: id of a machine profile (the user manages them in the job form). '
                 + 'Turning: turning: axis (the model axis from the chuck towards the part\'s free front end), stockDiameter (0: the part\'s largest '
                 + 'diameter plus 2 x sideStock), sideStock (radial), frontStock, backStock, innerDiameter (a tube or a drilled bar; 0 or absent: solid), holeDepth '
                 + '(from the stock\'s front; 0 or absent: through), maxRpm, minRpm, maxThreadingRpm. The spindle line runs through '
@@ -1188,6 +1298,7 @@ export function camJobTools(jobs: CamJobs): AnyTool[] {
                 id: z.string().optional(), name: z.string().optional(), comment: z.string().optional(), part: z.string().optional(),
                 type: z.enum(['milling', 'turning']).optional(), turning: some,
                 stock: some, wcs: some, program: z.string().optional(), programComment: z.string().optional(), workOffset: z.number().optional(),
+                multipleOffsets: z.record(z.string(), z.unknown()).nullish(), fixtures: z.array(z.string()).nullish(),
                 machine: z.string().optional(), notes: z.string().optional(),
                 folders: z.array(z.object({ id: z.string(), name: z.string() })).optional(), defaultFolder: z.string().optional(),
             },

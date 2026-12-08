@@ -48,11 +48,23 @@ export interface Stock {
      * on the other two; `side` is its radial stock, and its ends take `bottom` and `top` (axis z) or the two
      * entries of `all` for that axis (x or y). The mode does not apply to a cylinder.
      */
-    shape?: 'box' | 'cylinder';
+    shape?: StockShape;
     axis?: 'x' | 'y' | 'z';
     /** 0 or absent: the smallest circle about the axis holding the part, plus twice the side stock. */
     diameter?: number;
+    /** Shape 'solid': the id of another part of the project, as it is placed against the job's part. */
+    solid?: string;
+    /** Shape 'sketch': the id of a sketch step of the job's part whose closed outlines are extruded. */
+    sketch?: string;
+    /** Shape 'sketch': how far the stock starts out from the sketch's plane, and its whole thickness (0: through the part). */
+    sketchOffset?: number;
+    thickness?: number;
+    /** Shape 'sketch': extruded along the sketch's normal, in place of against it. */
+    reverse?: boolean;
 }
+
+export const STOCK_SHAPES = ['box', 'cylinder', 'solid', 'sketch'] as const;
+export type StockShape = typeof STOCK_SHAPES[number];
 
 /** Round stock in machining coordinates: its axis, radius and a point on the axis. */
 export interface RoundStock {
@@ -63,13 +75,51 @@ export interface RoundStock {
 
 export type Side = 'min' | 'center' | 'max';
 
+/**
+ * A face, edge or vertex clicked on the part for the work coordinates, kept by value in the part's own frame. `dir`:
+ * a flat face's outward normal, a straight edge's direction, a round edge's or a cylinder's axis. `point`: a vertex,
+ * or a round edge's centre.
+ */
+export interface WcsPick {
+    kind: 'face' | 'edge' | 'vertex';
+    at: Vec3;
+    dir?: Vec3;
+    point?: Vec3;
+}
+
+export const WCS_ORIGINS = ['stock', 'model', 'origin', 'selection'] as const;
+
 export interface Wcs {
     /** Model directions of the machining Z (tool axis, away from the part) and X. */
     z: Axis;
     x: Axis;
-    /** Which box the origin sits on, and where on it. */
-    from: 'stock' | 'model';
+    /**
+     * Where the origin is: on a point of the stock or model box (`point`), at the part's own origin, or at the picked
+     * point (`originPick`).
+     */
+    from: typeof WCS_ORIGINS[number];
     point: [Side, Side, Side];
+    // Added later: absent on jobs saved before them, which keep the model axes above.
+    /** 'selection': Z along `zPick`, X along `xPick` (or the model axis `x` laid square to Z). */
+    orientation?: 'axes' | 'selection';
+    zPick?: WcsPick;
+    xPick?: WcsPick;
+    flipZ?: boolean;
+    flipX?: boolean;
+    originPick?: WcsPick;
+}
+
+export const DUPLICATE_ORDERS = ['preserve', 'operation', 'tool'] as const;
+
+/**
+ * The job cut again at further work offsets (pieces held side by side): `count` in all, the offset number going up by
+ * `increment` each time. 'preserve': the whole job at each offset in turn; 'operation': each operation at every offset
+ * before the next; 'tool': each tool's operations at every offset before the tool is changed.
+ */
+export interface MultipleOffsets {
+    count: number;
+    increment: number;
+    order: typeof DUPLICATE_ORDERS[number];
 }
 
 export type JobType = 'milling' | 'turning';
@@ -112,8 +162,12 @@ export interface CamJob {
     wcs: Wcs;
     program: string;
     programComment: string;
-    /** 1 is the first work offset (G54). */
+    /** 1 is the first work offset (G54); 0 writes none, so the control's own stays active. */
     workOffset: number;
+    /** Milling only: the job repeated at further work offsets; absent: once. */
+    multipleOffsets?: MultipleOffsets;
+    /** Milling only: ids of other parts of the project that hold the part (vices, clamps), as placed against it. */
+    fixtures?: string[];
     /** The machine it runs on (a profile on this computer), if one is chosen. */
     machine?: string;
     /** Turning jobs only: their stock and spindle (stock and wcs above are then not used). */
@@ -715,11 +769,143 @@ export interface JobGeometry {
     /** For round stock, the box around the cylinder. */
     stock: Box;
     round?: RoundStock;
+    /** Stock from a solid or a sketch: its top seen along the tool, on a grid over the stock box (stockSolid.ts). */
+    stockTop?: StockTop;
+}
+
+/**
+ * The top of the stock per cell (at each cell's centre), row by row (index j * nx + i), in machining coordinates over
+ * the stock box's X and Y; cells without stock hold the box's bottom.
+ */
+export interface StockTop {
+    x0: number;
+    y0: number;
+    cellX: number;
+    cellY: number;
+    nx: number;
+    ny: number;
+    z: number[];
+}
+
+/**
+ * The body of a stock from a solid or a sketch, in the job's part's own frame: a mesh (vertices with indices, or 9
+ * numbers per triangle), or closed outlines of a sketch (u, v on its plane) extruded along its normal from `from` to
+ * `to` (signed distances from the plane).
+ */
+export type StockBody =
+    | { kind: 'mesh'; positions: ArrayLike<number>; indices?: ArrayLike<number> | null }
+    | { kind: 'prism'; loops: [number, number][][]; origin: Vec3; u: Vec3; v: Vec3; normal: Vec3; from: number; to: number };
+
+/** The corners of a stock body's outline at both ends of its extrusion, or its mesh's points. */
+export function stockBodyPoints(b: StockBody): ArrayLike<number> {
+    if (b.kind === 'mesh') {
+        return b.positions;
+    }
+    const out: number[] = [];
+    for (const loop of b.loops) {
+        for (const [a, c] of loop) {
+            for (const w of [b.from, b.to]) {
+                for (let k = 0; k < 3; k++) {
+                    out.push(b.origin[k] + a * b.u[k] + c * b.v[k] + w * b.normal[k]);
+                }
+            }
+        }
+    }
+    return out;
+}
+
+const unitOf = (v: Vec3): Vec3 | null => {
+    const l = Math.hypot(v[0], v[1], v[2]);
+    return l > 1e-9 ? v.map((c) => c / l) as Vec3 : null;
+};
+
+/** The machining axes of a WCS in model directions, or an error in plain words. */
+export function wcsAxes(w: Wcs): { x: Vec3; y: Vec3; z: Vec3 } {
+    if (w.orientation !== 'selection') {
+        if (w.x[1] === w.z[1]) {
+            throw new Error('The X axis cannot lie along the Z axis');
+        }
+        const z = VECTORS[w.z];
+        const x = VECTORS[w.x];
+        return { x, y: cross(z, x), z };
+    }
+    const along = w.zPick?.dir ? unitOf(w.zPick.dir) : null;
+    if (!along) {
+        throw new Error(w.zPick ? 'The face or edge picked for the tool axis has no direction: pick a flat face, a straight or round edge, or a cylinder'
+            : 'Click a flat face or an edge on the part for the tool axis (Z)');
+    }
+    const z = w.flipZ ? along.map((c) => -c + 0) as Vec3 : along;
+    let toward: Vec3;
+    if (w.xPick) {
+        if (!w.xPick.dir) {
+            throw new Error('The face or edge picked for the X axis has no direction: pick a straight edge or a flat face');
+        }
+        toward = w.xPick.dir;
+    } else {
+        // The model axis chosen, or the one most square to Z when it lies along Z.
+        toward = VECTORS[w.x];
+        if (Math.abs(dot(toward, z)) > 1 - 1e-6) {
+            toward = ([[1, 0, 0], [0, 1, 0], [0, 0, 1]] as Vec3[]).reduce((best, a) => Math.abs(dot(a, z)) < Math.abs(dot(best, z)) ? a : best);
+        }
+    }
+    const unitToward = unitOf(toward);
+    const d = unitToward ? dot(unitToward, z) : 1;
+    const square = unitToward ? unitOf(unitToward.map((c, k) => c - d * z[k]) as Vec3) : null;
+    if (!square || Math.abs(d) > 1 - 1e-6) {
+        throw new Error('The X axis cannot lie along the Z axis');
+    }
+    const x = (w.flipX ? square.map((c) => -c) : square).map(clean) as Vec3;
+    const zc = z.map(clean) as Vec3;
+    return { x, y: cross(zc, x).map(clean) as Vec3, z: zc };
 }
 
 export function wcsProblem(w: Wcs): string | null {
-    return w.x[1] === w.z[1] ? 'The X axis cannot lie along the Z axis' : null;
+    try {
+        wcsAxes(w);
+    } catch (error) {
+        return error instanceof Error ? error.message : String(error);
+    }
+    if (w.from === 'selection' && !w.originPick?.point) {
+        return w.originPick ? 'The origin needs a point: pick a vertex or a round edge (its centre)' : 'Click a vertex or a round edge on the part for the origin';
+    }
+    return null;
 }
+
+/** GRBL's work offsets are G54 to G59 (1 to 6); 0 is none written. */
+export const MAX_WORK_OFFSET = 6;
+
+/** The work offsets a milling job is cut at, in order (one unless it has multiple offsets). */
+export function jobWorkOffsets(job: Pick<CamJob, 'workOffset' | 'multipleOffsets'>): number[] {
+    const m = job.multipleOffsets;
+    const count = m ? Math.max(1, Math.round(m.count)) : 1;
+    return Array.from({ length: count }, (_, i) => job.workOffset + i * (m ? m.increment : 0));
+}
+
+/** Why the job's work offsets cannot be written for GRBL, or null. */
+export function workOffsetProblem(job: Pick<CamJob, 'workOffset' | 'multipleOffsets'>): string | null {
+    const w = job.workOffset;
+    if (!Number.isInteger(w) || w < 0 || w > MAX_WORK_OFFSET) {
+        return 'GRBL has six work offsets: 1 to 6 (G54 to G59), or 0 to write none';
+    }
+    const m = job.multipleOffsets;
+    if (!m) {
+        return null;
+    }
+    if (!Number.isInteger(m.count) || m.count < 1 || !Number.isInteger(m.increment) || m.increment < 1) {
+        return 'Work duplicates and the WCS offset increment must be whole numbers of 1 or more';
+    }
+    if (w === 0 && m.count > 1) {
+        return 'Multiple work offsets need a first work offset of 1 or more';
+    }
+    const last = w + (m.count - 1) * m.increment;
+    if (last > MAX_WORK_OFFSET) {
+        return `The last of ${m.count} duplicates would be work offset ${last}: GRBL has G54 to G59 (1 to 6) only`;
+    }
+    return null;
+}
+
+/** 'G54' for work offset 1; '' for 0. */
+export const workOffsetCode = (n: number): string => n > 0 ? `G${53 + n}` : '';
 
 /**
  * A turning job's frame and boxes. Z is the spindle axis towards the front, X a fixed model axis square to it (model
@@ -778,8 +964,11 @@ export function turnJobGeometry(t: TurnJobSettings, points: ArrayLike<number>): 
     };
 }
 
-/** The frame and boxes of a job, from the model's points (x, y, z, x, y, z, ... in model coordinates). */
-export function jobGeometry(job: Pick<CamJob, 'stock' | 'wcs'> & Partial<Pick<CamJob, 'type' | 'turning'>>, points: ArrayLike<number>): JobGeometry {
+/**
+ * The frame and boxes of a job, from the model's points (x, y, z, x, y, z, ... in model coordinates). Stock from a
+ * solid or a sketch needs its body (`body`); its box is the body's.
+ */
+export function jobGeometry(job: Pick<CamJob, 'stock' | 'wcs'> & Partial<Pick<CamJob, 'type' | 'turning'>>, points: ArrayLike<number>, body?: StockBody | null): JobGeometry {
     if (job.type === 'turning') {
         return turnJobGeometry(job.turning ?? defaultTurning(), points);
     }
@@ -790,20 +979,22 @@ export function jobGeometry(job: Pick<CamJob, 'stock' | 'wcs'> & Partial<Pick<Ca
     if (points.length < 3) {
         throw new Error('There is no model to machine');
     }
-    const z = VECTORS[job.wcs.z];
-    const x = VECTORS[job.wcs.x];
-    const y = cross(z, x);
+    const { x, y, z } = wcsAxes(job.wcs);
     const axes = [x, y, z];
-    const lo: Vec3 = [Infinity, Infinity, Infinity];
-    const hi: Vec3 = [-Infinity, -Infinity, -Infinity];
-    for (let i = 0; i + 2 < points.length; i += 3) {
-        const p: Vec3 = [points[i], points[i + 1], points[i + 2]];
-        axes.forEach((a, k) => {
-            const v = dot(p, a);
-            lo[k] = Math.min(lo[k], v);
-            hi[k] = Math.max(hi[k], v);
-        });
-    }
+    const boxOf = (pts: ArrayLike<number>): [Vec3, Vec3] => {
+        const lo: Vec3 = [Infinity, Infinity, Infinity];
+        const hi: Vec3 = [-Infinity, -Infinity, -Infinity];
+        for (let i = 0; i + 2 < pts.length; i += 3) {
+            const p: Vec3 = [pts[i], pts[i + 1], pts[i + 2]];
+            axes.forEach((a, k) => {
+                const v = dot(p, a);
+                lo[k] = Math.min(lo[k], v);
+                hi[k] = Math.max(hi[k], v);
+            });
+        }
+        return [lo, hi];
+    };
+    const [lo, hi] = boxOf(points);
     const s = job.stock;
     const [xn, xp, yn, yp, zn, zp] = s.mode === 'none' ? [0, 0, 0, 0, 0, 0]
         : s.mode === 'sides' ? [s.side, s.side, s.side, s.side, s.bottom, s.top]
@@ -811,7 +1002,19 @@ export function jobGeometry(job: Pick<CamJob, 'stock' | 'wcs'> & Partial<Pick<Ca
     let stockLo: Vec3 = [lo[0] - xn, lo[1] - yn, lo[2] - zn];
     let stockHi: Vec3 = [hi[0] + xp, hi[1] + yp, hi[2] + zp];
     let round: RoundStock | null = null;
-    if (s.shape === 'cylinder') {
+    if (s.shape === 'solid' || s.shape === 'sketch') {
+        if (!body) {
+            throw new Error(s.shape === 'solid' ? 'Choose the part that is the stock' : 'Choose the sketch the stock is extruded from');
+        }
+        const pts = stockBodyPoints(body);
+        if (pts.length < 3) {
+            throw new Error(s.shape === 'solid' ? 'The stock part has no solid to take' : 'The stock sketch has no closed outline');
+        }
+        [stockLo, stockHi] = boxOf(pts);
+        if (!(stockHi[0] - stockLo[0] > 1e-9 && stockHi[1] - stockLo[1] > 1e-9 && stockHi[2] - stockLo[2] > 1e-9)) {
+            throw new Error('The stock has no volume');
+        }
+    } else if (s.shape === 'cylinder') {
         const axis = s.axis ?? 'z';
         const k = 'xyz'.indexOf(axis);
         const [a, b] = [0, 1, 2].filter((i) => i !== k);
@@ -845,7 +1048,9 @@ export function jobGeometry(job: Pick<CamJob, 'stock' | 'wcs'> & Partial<Pick<Ca
         round = { axis, radius, centre };
     }
     const [a, b] = job.wcs.from === 'stock' ? [stockLo, stockHi] : [lo, hi];
-    const at = job.wcs.point.map((side, k) => side === 'min' ? a[k] : side === 'max' ? b[k] : (a[k] + b[k]) / 2) as Vec3;
+    const picked = job.wcs.from === 'origin' ? [0, 0, 0] as Vec3 : job.wcs.from === 'selection' ? job.wcs.originPick!.point! : null;
+    const at = picked ? axes.map((axis) => dot(picked, axis)) as Vec3
+        : job.wcs.point.map((side, k) => side === 'min' ? a[k] : side === 'max' ? b[k] : (a[k] + b[k]) / 2) as Vec3;
     const origin = [0, 1, 2].map((k) => clean(at[0] * x[k] + at[1] * y[k] + at[2] * z[k])) as Vec3;
     const local = (v: Vec3): Vec3 => v.map((n, k) => clean(n - at[k])) as Vec3;
     return {

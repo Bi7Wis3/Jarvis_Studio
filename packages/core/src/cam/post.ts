@@ -1,6 +1,6 @@
 // NC output for GRBL milling machines: plain G0/G1, millimetres, work offsets, spindle and coolant.
 
-import type { CamJob, MillOperation, Vec3 } from './job';
+import { jobWorkOffsets, workOffsetCode, workOffsetProblem, type CamJob, type MillOperation, type Vec3 } from './job';
 import type { Toolpath } from './toolpath';
 import { noteComments } from './manager';
 import { num } from './tools';
@@ -21,15 +21,49 @@ const comment = (s: string): string => `(${s.replace(/[()]/g, ' ').replace(/[^\x
 const SPINDLE_IN_CYCLE = 'The program stops or reverses the spindle within drilling cycles (M5, M4, M3): the spindle must reverse on M4, '
     + 'and GRBL goes on without waiting for it to stop or come up to speed';
 
+type PostEntry = { operation: MillOperation; path: Toolpath; before?: string[] };
+
+/** The operations in the order they are cut at the job's work offsets (see `MultipleOffsets`). */
+export function offsetOrder<T extends { operation: MillOperation }>(job: Pick<CamJob, 'workOffset' | 'multipleOffsets'>, paths: T[]): { entry: T; offset: number }[] {
+    const offsets = jobWorkOffsets(job);
+    const order = job.multipleOffsets?.order ?? 'preserve';
+    if (offsets.length < 2 || order === 'preserve') {
+        return offsets.flatMap((offset) => paths.map((entry) => ({ entry, offset })));
+    }
+    if (order === 'operation') {
+        return paths.flatMap((entry) => offsets.map((offset) => ({ entry, offset })));
+    }
+    // By tool: the tools in the order first used, each tool's operations at every offset in turn.
+    const tools: number[] = [];
+    for (const p of paths) {
+        const n = num(p.operation.tool.nc, 'number');
+        if (!tools.includes(n)) {
+            tools.push(n);
+        }
+    }
+    return tools.flatMap((n) => {
+        const group = paths.filter((p) => num(p.operation.tool.nc, 'number') === n);
+        return offsets.flatMap((offset) => group.map((entry) => ({ entry, offset })));
+    });
+}
+
 /** `before`: lines of manual NC steps that come before an operation; `tail`: those after the last one. */
-export function postGrbl(job: CamJob, paths: { operation: MillOperation; path: Toolpath; before?: string[] }[], tail: string[] = []): PostResult {
+export function postGrbl(job: CamJob, paths: PostEntry[], tail: string[] = []): PostResult {
     if (!paths.length) {
         throw new Error('There is no toolpath to post');
     }
-    if (!Number.isInteger(job.workOffset) || job.workOffset < 1 || job.workOffset > 6) {
-        throw new Error('GRBL has work offsets 1 to 6 (G54 to G59)');
+    const offsetProblem = workOffsetProblem(job);
+    if (offsetProblem) {
+        throw new Error(offsetProblem);
     }
+    const offsets = jobWorkOffsets(job);
+    const several = offsets.length > 1;
+    const codes = offsets.map(workOffsetCode).join(', ');
     const warnings: string[] = [];
+    if (several) {
+        warnings.push(`The job is cut ${offsets.length} times, at ${codes}: set each work offset's zero on its own piece before running. `
+            + 'Between offsets the tool goes up and across at the next operation\'s first height in the new offset, so keep their Z zeros about level');
+    }
     const lines = ['%', comment(job.program || job.name)];
     if (job.programComment) {
         lines.push(comment(job.programComment));
@@ -56,19 +90,20 @@ export function postGrbl(job: CamJob, paths: { operation: MillOperation; path: T
     let spindle = '';
     let coolant = false;
     let feed = '';
-    for (const { operation: op, path, before } of paths) {
+    for (const { entry: { operation: op, path, before }, offset } of offsetOrder(job, paths)) {
         const n = num(op.tool.nc, 'number');
         if (before?.length) {
             lines.push(...before);
             // A line of the user's own may have changed the feedrate.
             feed = '';
         }
-        lines.push(comment(op.name), ...noteComments(op.notes));
+        lines.push(comment(several ? `${op.name} - ${workOffsetCode(offset)}` : op.name), ...noteComments(op.notes));
         if (tool !== null && tool !== n) {
-            lines.push('M5', 'M9', comment(`Change to T${n}, set Z zero again, then resume`), 'M0');
+            lines.push('M5', 'M9', comment(several ? `Change to T${n}, set Z zero again in ${codes}, then resume` : `Change to T${n}, set Z zero again, then resume`), 'M0');
             spindle = '';
             coolant = false;
-            const warning = 'The program stops at each tool change: change the tool and set Z zero for it before resuming';
+            const warning = several ? `The program stops at each tool change: change the tool and set Z zero for it in every work offset used (${codes}) before resuming`
+                : 'The program stops at each tool change: change the tool and set Z zero for it before resuming';
             if (!warnings.includes(warning)) {
                 warnings.push(warning);
             }
@@ -79,7 +114,9 @@ export function postGrbl(job: CamJob, paths: { operation: MillOperation; path: T
             lines.push(s);
             spindle = s;
         }
-        lines.push(`G${53 + job.workOffset}`);
+        if (offset > 0) {
+            lines.push(workOffsetCode(offset));
+        }
         const wet = !!op.feeds.coolant && op.feeds.coolant !== 'disabled';
         if (wet !== coolant) {
             lines.push(wet ? 'M8' : 'M9');

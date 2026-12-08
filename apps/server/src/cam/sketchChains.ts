@@ -12,7 +12,7 @@ import { resolvedSketch } from '@jarvis/core/derived';
 import { nurbsAt } from '@jarvis/core/splines';
 import { sketchFrameOf, type SketchFrame } from '@jarvis/core/reference';
 import { profilePieces } from '../export/freecadSketch.js';
-import { arcSteps, sampleCurve } from './chains.js';
+import { arcSteps, joinPieces, sampleCurve } from './chains.js';
 
 const TAU = 2 * Math.PI;
 const dist = (p: P2, q: P2): number => Math.hypot(q[0] - p[0], q[1] - p[1]);
@@ -303,4 +303,32 @@ export function sketchPieces(features: readonly Feature[], ids: readonly string[
         }
     });
     return { pieces, problems };
+}
+
+/**
+ * The closed outlines of one sketch step on its own plane (u, v), with the plane, for stock extruded from a sketch.
+ * An open line, or a sketch that is gone, is refused in plain words.
+ */
+export function sketchOutlines(features: readonly Feature[], id: string, tolerance: number): { loops: [number, number][][]; plane: SketchFrame } {
+    const index = features.findIndex((f) => f.id === id && f.op === 'sketch');
+    const sketch = index >= 0 ? resolvedSketch(features, index) : null;
+    if (!sketch) {
+        throw new Error('The stock sketch is no longer in the part');
+    }
+    let plane: SketchFrame;
+    try {
+        plane = sketchFrameOf(sketch, features.slice(0, index));
+    } catch {
+        throw new Error('The plane the stock sketch is drawn on could not be found');
+    }
+    const own: Frame = { origin: plane.origin, x: plane.u, y: plane.v, z: plane.normal };
+    const drawn = sketchPieces(features, [id], own, tolerance);
+    if (drawn.problems.length) {
+        throw new Error(`Stock sketch: ${drawn.problems.join('. ')}`);
+    }
+    const chains = joinPieces(drawn.pieces);
+    if (!chains.length || chains.some((c) => !c.closed)) {
+        throw new Error('The stock sketch has an open line: only closed outlines can be extruded into stock');
+    }
+    return { loops: chains.map((c) => c.points.map((q): [number, number] => [q[0], q[1]])), plane };
 }

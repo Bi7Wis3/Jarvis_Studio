@@ -3,10 +3,10 @@
 import { useEffect, useMemo, useState } from 'react';
 import { effectivePart, type Part } from '@jarvis/core';
 import {
-    AXES, defaultTurning, DRILL_CYCLES, DRILL_LATER, isTapping, tapPitch, tapsRightHand, feedPerTooth, isTurnOperation, isTurnType, num, FILLET_TYPES, hasPassOptions, newPassShaping, onFaces, onLines, onSurface, OPERATION_KINDS, ownSettings, rpmForSurfaceSpeed, surfaceSpeed, unitScale,
+    defaultTurning, DRILL_CYCLES, DRILL_LATER, isTapping, tapPitch, tapsRightHand, feedPerTooth, isTurnOperation, isTurnType, num, FILLET_TYPES, hasPassOptions, newPassShaping, onFaces, onLines, onSurface, OPERATION_KINDS, ownSettings, rpmForSurfaceSpeed, surfaceSpeed, unitScale,
     type MillOperation, type MillOperationType, newBoundary, newRest, newSlope, takesBoundary, takesRest, takesRestSource, takesSlope, type MachiningBoundary, type RestMachining, type SlopeLimit,
     type CamJob, type CamOperation, type ContourLead, type ContourOperation, type DrillOperation, type FaceOperation, type Height, type HeightName,
-    type AdaptiveOperation, type BoreOperation, type CircularOperation, type ChamferOperation, type SlotOperation, type ThreadOperation, type TraceOperation, type ProjectOperation, type MorphOperation, type FlowOperation, type Machine, newMachine, type PocketOperation, type Side,
+    type AdaptiveOperation, type BoreOperation, type CircularOperation, type ChamferOperation, type SlotOperation, type ThreadOperation, type TraceOperation, type ProjectOperation, type MorphOperation, type FlowOperation, type Machine, newMachine, type PocketOperation,
 } from '@jarvis/core/cam';
 import { PickList, usePickBoxes } from '../PickList';
 import { edgePoints, faceRefs, itemsOf, type PickItem } from '../pickField';
@@ -22,6 +22,7 @@ import { ManualForm } from './ManualForm';
 import { CamTree } from './CamTree';
 import { CheckField, NumberField, SelectField, TextField } from './fields';
 import { ToolPreview } from './ToolPreview';
+import { AXIS_NAMES, FixtureSection, OffsetFields, StockSection, WcsSection } from './JobSetup';
 import './cam.css';
 
 /** Keeps the toolpath preview in step with the job in the panel. */
@@ -88,17 +89,16 @@ export function CamPanel({ part }: { part: Part }) {
     );
 }
 
-const AXIS_NAMES: [string, string][] = AXES.map((a) => [a, `Model ${a.toUpperCase()}`]);
-const SIDES: [string, string][] = [['min', 'Lowest'], ['center', 'Middle'], ['max', 'Highest']];
 
 function JobForm({ editing, part }: { editing: Editing; part: Part }) {
     const job = editing.job;
     const preview = useJobs((s) => s.preview);
-    const set = (change: Partial<CamJob>) => useJobs.setState({ editing: { ...editing, job: { ...job, ...change } } });
-    const stock = (change: Partial<CamJob['stock']>) => set({ stock: { ...job.stock, ...change } });
-    const wcs = (change: Partial<CamJob['wcs']>) => set({ wcs: { ...job.wcs, ...change } });
-    const size = preview ? [0, 1, 2].map((k) => Number((preview.geometry.stock.max[k] - preview.geometry.stock.min[k]).toFixed(4))) : null;
-    const number = (label: string, value: number, change: (v: number) => void) => <NumberField label={label} unit="mm" value={value} onChange={change} />;
+    // Read the latest form state: pick boxes call this from the view, after the form last rendered.
+    const set = (change: Partial<CamJob>) => {
+        const now = useJobs.getState().editing;
+        const base = now && now.kind === 'job' && now.job.id === job.id ? now : editing;
+        useJobs.setState({ editing: { ...base, job: { ...base.job, ...change } } });
+    };
     const turning = job.type === 'turning';
     return (
         <Form name={job.name} kind={`${turning ? 'Turning' : 'Milling'} job · ${part.name}`}>
@@ -111,68 +111,15 @@ function JobForm({ editing, part }: { editing: Editing; part: Part }) {
                 </fieldset>
             </Section>
             {turning && <TurnJobSections job={job} set={set} />}
-            {!turning && <Section title="Stock">
-                <SelectField label="Stock shape" value={job.stock.shape ?? 'box'} options={[['box', 'Box'], ['cylinder', 'Cylinder']]}
-                    onChange={(shape) => stock(shape === 'cylinder' ? { shape, axis: job.stock.axis ?? 'z', diameter: job.stock.diameter ?? 0 } : { shape: 'box' })} />
-                {job.stock.shape === 'cylinder' ? (() => {
-                    const axis = job.stock.axis ?? 'z';
-                    const k = 'xyz'.indexOf(axis);
-                    const end = (i: number) => (v: number) => stock({ all: job.stock.all.map((old, n) => n === i ? v : old) as CamJob['stock']['all'] });
-                    return (
-                        <>
-                            <SelectField label="Cylinder axis" value={axis} options={[['x', 'X (work coordinates)'], ['y', 'Y (work coordinates)'], ['z', 'Z (work coordinates, along the tool)']]}
-                                onChange={(v) => stock({ axis: v as 'x' | 'y' | 'z' })} />
-                            {number('Diameter (0: from the part)', job.stock.diameter ?? 0, (diameter) => stock({ diameter }))}
-                            {number('Radial stock', job.stock.side, (side) => stock({ side }))}
-                            {axis === 'z' ? (
-                                <>
-                                    {number('Stock at the top end', job.stock.top, (top) => stock({ top }))}
-                                    {number('Stock at the bottom end', job.stock.bottom, (bottom) => stock({ bottom }))}
-                                </>
-                            ) : (
-                                <>
-                                    {number(`Stock at the -${axis.toUpperCase()} end`, job.stock.all[2 * k], end(2 * k))}
-                                    {number(`Stock at the +${axis.toUpperCase()} end`, job.stock.all[2 * k + 1], end(2 * k + 1))}
-                                </>
-                            )}
-                            {preview?.geometry.round && <p className="tb-note">Cylinder {Number((2 * preview.geometry.round.radius).toFixed(4))} mm across, through the middle of the part.</p>}
-                        </>
-                    );
-                })() : (
-                    <>
-                    <SelectField label="Stock offset mode" value={job.stock.mode} onChange={(mode) => stock({ mode: mode as CamJob['stock']['mode'] })}
-                        options={[['none', 'No additional stock'], ['sides', 'Add stock to sides and top-bottom'], ['all', 'Add stock to all sides']]} />
-                    {job.stock.mode === 'sides' && (
-                        <>
-                            {number('Stock side offset', job.stock.side, (side) => stock({ side }))}
-                            {number('Stock top offset', job.stock.top, (top) => stock({ top }))}
-                            {number('Stock bottom offset', job.stock.bottom, (bottom) => stock({ bottom }))}
-                        </>
-                    )}
-                    {job.stock.mode === 'all' && ['-X', '+X', '-Y', '+Y', '-Z', '+Z'].map((axis, i) => (
-                        <NumberField key={axis} label={`Stock ${axis} offset`} unit="mm" value={job.stock.all[i]}
-                            onChange={(v) => stock({ all: job.stock.all.map((old, k) => k === i ? v : old) as CamJob['stock']['all'] })} />
-                    ))}
-                    </>
-                )}
-                {size && <p className="tb-note">Stock {size.join(' × ')} mm</p>}
-            </Section>}
-            {!turning && <Section title="Work coordinate system (WCS)">
-                <SelectField label="Z axis (tool)" value={job.wcs.z} options={AXIS_NAMES} onChange={(z) => wcs({ z: z as CamJob['wcs']['z'] })} />
-                <SelectField label="X axis" value={job.wcs.x} options={AXIS_NAMES} onChange={(x) => wcs({ x: x as CamJob['wcs']['x'] })} />
-                <SelectField label="Origin on" value={job.wcs.from} options={[['stock', 'Stock box'], ['model', 'Model box']]} onChange={(from) => wcs({ from: from as 'stock' | 'model' })} />
-                {['X', 'Y', 'Z'].map((axis, i) => (
-                    <SelectField key={axis} label={`Origin ${axis}`} value={job.wcs.point[i]} options={SIDES}
-                        onChange={(v) => wcs({ point: job.wcs.point.map((old, k) => k === i ? v as Side : old) as CamJob['wcs']['point'] })} />
-                ))}
-            </Section>}
+            {!turning && <StockSection job={job} set={set} />}
+            {!turning && <FixtureSection job={job} set={set} />}
+            {!turning && <WcsSection job={job} set={set} />}
             {!turning && <MachineSection job={job} set={set} />}
             {preview?.warnings.map((w) => <p key={w} className="cam-warning">{w}</p>)}
             <Section title="Post processing">
                 <TextField label="Program name" value={job.program} onChange={(program) => set({ program })} />
                 <TextField label="Program comment" value={job.programComment} onChange={(programComment) => set({ programComment })} />
-                <SelectField label="WCS offset" value={String(job.workOffset)} onChange={(v) => set({ workOffset: Number(v) })}
-                    options={[1, 2, 3, 4, 5, 6].map((n) => [String(n), `${n} (G${53 + n})`])} />
+                <OffsetFields job={job} set={set} />
             </Section>
         </Form>
     );

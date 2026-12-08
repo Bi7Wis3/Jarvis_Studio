@@ -3,7 +3,7 @@
 // right-click menus and keys of camMenus.ts act on what is selected.
 
 import { useRef, useState, type DragEvent, type KeyboardEvent, type MouseEvent } from 'react';
-import { folderKey, folderSuppressed, isFolderKey, jobTree, num, type CamJob, type CamOperation } from '@jarvis/core/cam';
+import { folderKey, folderSuppressed, isFolderKey, jobTree, jobWorkOffsets, num, workOffsetCode, type CamJob, type CamOperation } from '@jarvis/core/cam';
 import { InlineInput } from '../menus';
 import { runTool } from '../state';
 import { useSlowRename } from '../treeSlowClick';
@@ -221,7 +221,7 @@ export function CamTree({ jobs }: { jobs: CamJob[] }) {
                             onDoubleClick={() => { slow.cancel(); editJob(job); }}>
                             <button type="button" className="cam-toggle" aria-label={isOpen(job.id) ? 'Collapse' : 'Expand'}
                                 onClick={(e) => { e.stopPropagation(); toggle(job.id); }} onDoubleClick={(e) => e.stopPropagation()}>{isOpen(job.id) ? '▾' : '▸'}</button>
-                            <span className="cam-label">{nameOrInput(job, job.id, job.name)} <em>G{53 + job.workOffset}</em>{job.notes && <em className="cam-has-notes" aria-label="Has notes">¶</em>}</span>
+                            <span className="cam-label">{nameOrInput(job, job.id, job.name)} {job.workOffset > 0 && <em>{jobWorkOffsets(job).map(workOffsetCode).join(' ')}</em>}{job.notes && <em className="cam-has-notes" aria-label="Has notes">¶</em>}</span>
                             <button type="button" title="Edit job" onClick={(e) => { e.stopPropagation(); editJob(job); }}>✎</button>
                             <button type="button" title="Delete job (Undo brings it back)" onClick={(e) => { e.stopPropagation(); void runTool('cam_job_remove', { job: job.id }); }}>×</button>
                         </div>

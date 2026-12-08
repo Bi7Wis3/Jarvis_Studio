@@ -325,10 +325,22 @@ const GOLDEN = (Math.sqrt(5) - 1) / 2;
  * The fresh stock's top height per cell: the box's top, or for round stock the cylinder seen from +Z (cells beside
  * it or past its ends at the stock's bottom).
  */
-export function stockHeights(g: Pick<JobGeometry, 'stock' | 'round'>, grid: Grid): Float32Array {
+export function stockHeights(g: Pick<JobGeometry, 'stock' | 'round' | 'stockTop'>, grid: Grid): Float32Array {
     const top = g.stock.max[2];
     const bottom = Math.min(g.stock.min[2], top);
     const out = new Float32Array(grid.nx * grid.ny).fill(top);
+    const t = g.stockTop;
+    if (t) {
+        // Stock from a solid or a sketch: its own top, nearest cell.
+        for (let j = 0; j < grid.ny; j++) {
+            const b = Math.min(t.ny - 1, Math.max(0, Math.floor((grid.y0 + (j + 0.5) * grid.cellY - t.y0) / t.cellY)));
+            for (let i = 0; i < grid.nx; i++) {
+                const a = Math.min(t.nx - 1, Math.max(0, Math.floor((grid.x0 + (i + 0.5) * grid.cellX - t.x0) / t.cellX)));
+                out[j * grid.nx + i] = Math.max(bottom, Math.min(top, t.z[b * t.nx + a]));
+            }
+        }
+        return out;
+    }
     const round = g.round;
     if (!round) {
         return out;

@@ -811,11 +811,13 @@ sections from top to bottom. It opens from New Job and from Edit... on a job.
 - **Post Processing.** Program name; Program comment; Work offset (number, 0 = the control's default); Multiple WCS
   offsets (tick) revealing Work duplicates, WCS offset increment and Operation order (list; seen: Preserve order).
 
-Against what is built (apps/web/src/cam/CamPanel.tsx, 2026-12-04 19:28): the built form has Job (name, comment),
-Stock (offset modes and offsets), WCS (axes and an origin on the stock or model box) and Post processing (program
-name, comment, WCS offset). Not built: job type, workpiece, the other three stock definitions, continue from
-previous job, fixture and chuck, the WCS list with selections and home position, the machine section, multiple WCS
-offsets.
+Against what is built (apps/web/src/cam/CamPanel.tsx and JobSetup.tsx, 2026-12-08): the built form has Job (name,
+comment, type), Stock (all four stock definitions: automatic box with its offset modes, cylindrical, from solid, from
+extruded sketch with reverse direction, stock offset and thickness), Fixture (other parts ticked), WCS (orientation from
+model axes or a picked face or edge with an optional X axis and flips; origin on the stock or model box, the part's
+origin or a picked point), Machine, and Post processing (program name, comment, WCS offset 0 to 6, multiple WCS offsets
+with work duplicates, increment and operation order). Not built: workpiece, continue from previous job, chuck, Use
+Coordinate System, home position. See docs/CAM_REFERENCE.md "Job setup".
 
 ## Not covered yet
 
