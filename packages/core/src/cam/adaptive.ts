@@ -24,8 +24,9 @@
 import ClipperLib from 'clipper-lib';
 import type { OperationGeometry, P2 } from './geometry';
 import { newFaceOperation, resolveHeights, unitScale, type AdaptiveOperation, type JobGeometry } from './job';
+import { pickedXY } from './link2d';
 import { arcPieces, newFeedOptimization, pathWriter, reduceCornerFeeds, where } from './moves';
-import { insideRegion, loopMiddle, oriented, regionLoops, safeOffset, toLoops, type Region2 } from './offset';
+import { insideRegion, loopMiddle, offsetRegions, oriented, regionLoops, safeOffset, toLoops, type Region2 } from './offset';
 import { depthLevels, type Toolpath } from './toolpath';
 import { isTurning, num, type CamTool } from './tools';
 
@@ -73,6 +74,13 @@ export function newAdaptiveOperation(id: string, name: string, tool: CamTool): A
             liftHeight: 0.5,
             noEngagementFeed: face.feeds.cutting,
             feedOptimization: newFeedOptimization(face.feeds.cutting),
+            stayDownDistance: 25,
+            entryPositions: false,
+            entryPoints: [],
+            predrilled: false,
+            predrilledPoints: [],
+            orderByDepth: false,
+            taperAngle: 0,
         },
     };
 }
@@ -332,6 +340,23 @@ export function adaptiveToolpath(op: AdaptiveOperation, g: JobGeometry, picked: 
     if (!picked.regions.length) {
         throw new Error('Pick the floor of the pocket');
     }
+    const stayDistance = p.stayDownDistance ?? Infinity;
+    if (!(stayDistance >= 0)) {
+        throw new Error('The maximum stay-down distance cannot be less than 0');
+    }
+    const taper = p.multipleDepths ? p.taperAngle ?? 0 : 0;
+    if (!(Math.abs(taper) < 90)) {
+        throw new Error('The wall taper angle must be between -90 and 90 degrees');
+    }
+    const taperSlope = Math.tan(taper * Math.PI / 180);
+    const entryXY = p.entryPositions ? pickedXY(g, p.entryPoints) : [];
+    if (p.entryPositions && !entryXY.length) {
+        throw new Error('Pick the entry positions on the part, or untick Entry positions');
+    }
+    const drillXY = p.predrilled ? pickedXY(g, p.predrilledPoints) : [];
+    if (p.predrilled && !drillXY.length) {
+        throw new Error('Pick the pre-drilled positions on the part, or untick Pre-drilled positions');
+    }
     const tolerance = Math.max(p.tolerance, 0.000001);
     const load = p.optimalLoad;
     const minRadius = p.minCuttingRadius;
@@ -352,6 +377,8 @@ export function adaptiveToolpath(op: AdaptiveOperation, g: JobGeometry, picked: 
     const w = pathWriter(op.linking);
     let clearance = -Infinity;
 
+    // Each pocket's levels; with Order by depth every pocket's level is cut before the next level down.
+    const work: { z: number; run: () => void }[][] = [];
     for (const region of picked.regions) {
         if (region.outer.length < 3) {
             throw new Error('The pocket has no outline');
@@ -363,9 +390,16 @@ export function adaptiveToolpath(op: AdaptiveOperation, g: JobGeometry, picked: 
                 const top = region.holeTops?.[i];
                 return typeof top !== 'number' || top > z + 1e-9;
             });
-            const key = standing.join();
+            // A wall taper: the floor's outline at this height, grown towards the walls (round corners keep clear of them).
+            const grown = taperSlope ? (z - levels[levels.length - 1]) * taperSlope : 0;
+            const key = `${standing.join()} ${grown}`;
             if (!planned.has(key)) {
-                planned.set(key, planOf({ outer: region.outer, holes: standing.map((i) => region.holes[i]) }, mx, my));
+                const floor: Region2 = { outer: region.outer, holes: standing.map((i) => region.holes[i]) };
+                const at = grown ? offsetRegions([floor], grown, tolerance / 4) : [floor];
+                if (at.length !== 1) {
+                    throw new Error(`The wall taper splits or closes the pocket at ${where(mx, my)} at Z${Number(z.toFixed(4))}: use a smaller angle`);
+                }
+                planned.set(key, planOf(at[0], mx, my));
             }
             return planned.get(key)!;
         };
@@ -376,7 +410,8 @@ export function adaptiveToolpath(op: AdaptiveOperation, g: JobGeometry, picked: 
         if (levels[levels.length - 1] > h.retract + 1e-9) {
             throw new Error('The stock to leave puts the cut above the retract height');
         }
-        levels.forEach((z, i) => {
+        work.push(levels.map((z, i) => ({ z, run: () => runLevel(z, i) })));
+        function runLevel(z: number, i: number) {
             const above = i === 0 ? h.top : levels[i - 1];
             const feedZ = Math.min(h.retract, Math.max(h.feed, z));
             const liftZ = Math.min(h.retract, z + p.liftHeight);
@@ -465,7 +500,15 @@ export function adaptiveToolpath(op: AdaptiveOperation, g: JobGeometry, picked: 
             }
             const at = w.at()!;
             w.retract([at[0], at[1], Math.max(h.retract, at[2])], f.leadOut);
-        });
+        }
+    }
+    if (p.orderByDepth) {
+        const zs = [...new Set(work.flat().map((l) => Math.round(l.z * 1e9)))].sort((a, b) => b - a);
+        for (const zk of zs) {
+            work.forEach((levels) => levels.filter((l) => Math.round(l.z * 1e9) === zk).forEach((l) => l.run()));
+        }
+    } else {
+        work.forEach((levels) => levels.forEach((l) => l.run()));
     }
 
     /** The plan for one floor (with the islands that stand at the level). */
@@ -517,7 +560,7 @@ export function adaptiveToolpath(op: AdaptiveOperation, g: JobGeometry, picked: 
                 if (pos && dist(pos, to) < 1e-9) {
                     return;
                 }
-                const lift = pos && inside.holds(pos, to) && (freeArea().holds(pos, to) || freeArea(true).holds(pos, to));
+                const lift = pos && dist(pos, to) <= stayDistance + 1e-9 && inside.holds(pos, to) && (freeArea().holds(pos, to) || freeArea(true).holds(pos, to));
                 steps.push({ type: lift ? 'lift' : 'jump', to });
                 pos = to;
             };
@@ -793,6 +836,25 @@ export function adaptiveToolpath(op: AdaptiveOperation, g: JobGeometry, picked: 
         /** A helix at the point of the area deepest inside it, or a straight ramp where no helix fits. */
         function entry(comp: Region2, inside: Area, compPaths: Paths) {
             const edges = regionLoops(comp);
+            // A pre-drilled hole in the area: straight down there (the hole is taken to be at least the tool's width).
+            const hole = drillXY.find((q) => inside.has(q));
+            if (hole) {
+                steps.push({ type: 'jump', to: hole });
+                clear([hole, [hole[0] + 1e-4, hole[1]]]);
+                pos = hole;
+                return;
+            }
+            // An entry position in the area with room for a helix: the helix goes there.
+            const wish = entryXY.find((q) => inside.has(q) && toLoops(q, edges).d >= leastHelix - 1e-12);
+            if (wish) {
+                const rw = Math.min(p.helixDiameter / 2, toLoops(wish, edges).d);
+                const m = arcPieces(rw, 2 * Math.PI, tolerance);
+                const circle = Array.from({ length: m + 1 }, (_, j) => [wish[0] + rw * Math.cos(2 * Math.PI * j / m), wish[1] + rw * Math.sin(2 * Math.PI * j / m)] as P2);
+                steps.push({ type: 'helix', centre: wish, radius: rw, endAngle: 0 });
+                clear(circle);
+                pos = [wish[0] + rw, wish[1]];
+                return;
+            }
             const xs = comp.outer.map((q) => q[0]);
             const ys = comp.outer.map((q) => q[1]);
             let lo = 0;

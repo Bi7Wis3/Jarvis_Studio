@@ -7,7 +7,7 @@ import {
     type MillOperation, type MillOperationType, newBoundary, newRest, newSlope, takesBoundary, takesRest, takesRestSource, takesSlope, type MachiningBoundary, type RestMachining, type SlopeLimit,
     type CamJob, type CamOperation, type ContourLead, type ContourOperation, type DrillOperation, type FaceOperation, type Height, type HeightName,
     type AdaptiveOperation, type BoreOperation, type CircularOperation, type ChamferOperation, type SlotOperation, type ThreadOperation, type TraceOperation, type ProjectOperation, type MorphOperation, type FlowOperation, type Machine, newMachine, type PocketOperation,
-    newFeedOptimization, type FeedOptimization, type StepdownOptions, type Vec3,
+    newFeedOptimization, type FeedOptimization, type StepdownOptions, type Vec3, type PickedPoint, type StayDownOptions,
 } from '@jarvis/core/cam';
 import { PickList, usePickBoxes } from '../PickList';
 import { edgePoints, faceRefs, itemsOf, type PickItem } from '../pickField';
@@ -312,6 +312,43 @@ const TAB_FIELD: Field = { key: 'tabPoints', label: 'Tab positions', kind: 'pick
 const tabItems = (op: ContourOperation): PickItem[] => (op.contour.tabPoints ?? []).map((t) => ({ kind: t.kind, at: [...t.at] }) as PickItem);
 const tabPicks = (items: PickItem[]) => items.flatMap((i) => i.kind === 'ref' ? [] : [{ kind: i.kind, at: [...i.at] as Vec3 }]);
 
+/** The selection boxes of the Linking tab's Entry positions and Pre-drilled positions sections. */
+const ENTRY_FIELD: Field = { key: 'entryPoints', label: 'Entry positions', kind: 'pick', entities: ['vertex', 'edge', 'face'], multi: true };
+const DRILLED_FIELD: Field = { key: 'predrilledPoints', label: 'Pre-drilled positions', kind: 'pick', entities: ['vertex', 'edge', 'face'], multi: true };
+const pointItems = (points: PickedPoint[] | undefined): PickItem[] => (points ?? []).map((t) => ({ kind: t.kind, at: [...t.at] }) as PickItem);
+
+/** Entry positions and pre-drilled holes clicked on the part, each in its own ticked section; clicks go into the ticked boxes. */
+function EntrySections({ editing, p, put, notes }: { editing: Editing; p: StayDownOptions; put: (change: StayDownOptions) => void; notes: { entry: string; drilled: string } }) {
+    const part = useStudio((s) => s.history?.parts.find((x) => x.id === editing.job.part) ?? null);
+    const tool = useMemo(() => ({ id: 'cam-entries', label: 'Entry positions', icon: '' }) as ToolDef, []);
+    const ctx = useMemo((): Ctx => ({ part, project: null, edit: null }), [part]);
+    const fields = useMemo(() => [...(p.entryPositions ? [ENTRY_FIELD] : []), ...(p.predrilled ? [DRILLED_FIELD] : [])], [p.entryPositions, p.predrilled]);
+    const values = useMemo((): Values => ({ entryPoints: pointItems(p.entryPoints), predrilledPoints: pointItems(p.predrilledPoints) }), [p.entryPoints, p.predrilledPoints]);
+    usePickBoxes(tool, ctx, fields, values, (next) => {
+        if (next.entryPoints !== values.entryPoints) {
+            put({ entryPoints: tabPicks(next.entryPoints as PickItem[]) });
+        } else if (next.predrilledPoints !== values.predrilledPoints) {
+            put({ predrilledPoints: tabPicks(next.predrilledPoints as PickItem[]) });
+        }
+    });
+    return (
+        <>
+            <Section title="Entry positions" tick={!!p.entryPositions} onTick={(entryPositions) => put({ entryPositions, entryPoints: p.entryPoints ?? [] })}>
+                <div className="cam-model-box">
+                    <PickList field={ENTRY_FIELD} values={values} change={(_key, items) => put({ entryPoints: tabPicks(items as PickItem[]) })} />
+                </div>
+                <p className="tb-note">{notes.entry}</p>
+            </Section>
+            <Section title="Pre-drilled positions" tick={!!p.predrilled} onTick={(predrilled) => put({ predrilled, predrilledPoints: p.predrilledPoints ?? [] })}>
+                <div className="cam-model-box">
+                    <PickList field={DRILLED_FIELD} values={values} change={(_key, items) => put({ predrilledPoints: tabPicks(items as PickItem[]) })} />
+                </div>
+                <p className="tb-note">{notes.drilled}</p>
+            </Section>
+        </>
+    );
+}
+
 /** The selection box of an operation: clicks on the part's faces go into it while this tab is open. */
 function GeometryPicks({ editing, op, set }: { editing: Editing; op: DrillOperation | ContourOperation | PocketOperation | BoreOperation | CircularOperation | AdaptiveOperation | ChamferOperation | SlotOperation | ThreadOperation | TraceOperation | ProjectOperation | MorphOperation | FlowOperation; set: (change: Partial<CamOperation>) => void }) {
     const part = useStudio((s) => s.history?.parts.find((p) => p.id === editing.job.part) ?? null);
@@ -574,6 +611,30 @@ function OperationForm({ editing }: { editing: Editing }) {
             <CheckField label="Allow rapid retract" value={l.rapidRetract} onChange={(rapidRetract) => linking({ rapidRetract })} />
             {op.type === 'face' && <CheckField label="Keep tool down" value={l.keepDown} onChange={(keepDown) => linking({ keepDown })} />}
             {op.type === 'face' && l.keepDown && mm('Maximum stay-down distance', l.stayDown, (stayDown) => linking({ stayDown }))}
+            {(op.type === 'contour2d' || op.type === 'pocket2d') && (() => {
+                const p = op.type === 'contour2d' ? op.contour : op.pocket;
+                const put = (change: StayDownOptions) => set((op.type === 'contour2d' ? { contour: { ...op.contour, ...change } } : { pocket: { ...op.pocket, ...change } }) as Partial<CamOperation>);
+                return (
+                    <>
+                        <CheckField label="Keep tool down" value={!!p.keepToolDown} onChange={(keepToolDown) => put({ keepToolDown, stayDownDistance: p.stayDownDistance ?? 50, liftHeight: p.liftHeight ?? 0 })} />
+                        {p.keepToolDown && mm('Maximum stay-down distance', p.stayDownDistance ?? 50, (stayDownDistance) => put({ stayDownDistance }))}
+                        {mm('Lift height', p.liftHeight ?? 0, (liftHeight) => put({ liftHeight }))}
+                        {p.keepToolDown && <p className="tb-note">Between passes the tool stays at the level, or the lift height above it, where the straight way across has already been cut; otherwise it retracts.</p>}
+                    </>
+                );
+            })()}
+            {op.type === 'adaptive2d' && (() => {
+                const p = op.adaptive;
+                const put = (change: Partial<typeof p>) => set({ adaptive: { ...p, ...change } });
+                return (
+                    <>
+                        {mm('Maximum stay-down distance', p.stayDownDistance ?? 0, (stayDownDistance) => put({ stayDownDistance }))}
+                        {p.stayDownDistance === undefined && <p className="tb-note">Saved before this setting: no limit until a value is set.</p>}
+                        {mm('Lift height', p.liftHeight, (liftHeight) => put({ liftHeight }))}
+                        {rate('No-engagement feedrate', p.noEngagementFeed, (noEngagementFeed) => put({ noEngagementFeed }))}
+                    </>
+                );
+            })()}
         </Section>
     );
     return (
@@ -841,8 +902,10 @@ function OperationForm({ editing }: { editing: Editing }) {
                         <Section title="Slot">
                             {mm('Tolerance', p.tolerance, (tolerance) => put({ tolerance }))}
                             {depths(p, put)}
+                            {mm('Backoff distance', p.backoffDistance ?? 0, (backoffDistance) => put({ backoffDistance }))}
                             {mm('Ramping angle', p.rampAngle, (rampAngle) => put({ rampAngle }), 'deg')}
                             <CheckField label="Repeat finishing pass" value={p.repeatFinishingPass} onChange={(repeatFinishingPass) => put({ repeatFinishingPass })} />
+                            {(p.backoffDistance ?? 0) > 0 && <p className="tb-note">At the end the tool moves back along the slot by the backoff distance before it goes up.</p>}
                         </Section>
                         <Section title="Stock to leave" tick={p.stockToLeave} onTick={(stockToLeave) => put({ stockToLeave })}>
                             {mm('Axial (floor) stock to leave', p.axialStock, (axialStock) => put({ axialStock }))}
@@ -880,6 +943,8 @@ function OperationForm({ editing }: { editing: Editing }) {
                 return (
                     <>
                         <Section title="Trace">
+                            <SelectField label="Compensation direction" value={p.compensation ?? 'center'} options={[['center', 'Center'], ['left', 'Left'], ['right', 'Right']]}
+                                onChange={(v) => put({ compensation: v as 'center' | 'left' | 'right' })} />
                             {mm('Axial offset', p.axialOffset, (axialOffset) => put({ axialOffset }))}
                             <CheckField label="Repeat finishing pass" value={p.repeatFinishingPass} onChange={(repeatFinishingPass) => put({ repeatFinishingPass })} />
                             {mm('Pass extension', p.passExtension, (passExtension) => put({ passExtension }))}
@@ -887,7 +952,7 @@ function OperationForm({ editing }: { editing: Editing }) {
                             {p.axialPasses && mm('Maximum roughing stepdown', p.maxStepdown, (maxStepdown) => put({ maxStepdown }))}
                             {p.axialPasses && <NumberField label="Number of stepdowns" unit="" decimals={0} value={p.stepdowns} onChange={(v) => put({ stepdowns: Math.max(1, Math.round(v)) })} />}
                             <CheckField label="Both ways" value={p.bothWays} onChange={(bothWays) => put({ bothWays })} />
-                            <p className="tb-note">The tip follows the edges themselves: an axial offset below 0 cuts into the part by that much.</p>
+                            <p className="tb-note">The tip follows the edges themselves{(p.compensation ?? 'center') === 'center' ? '' : `, its centre a tool radius to their ${p.compensation} seen from above, looking the way they were picked`}: an axial offset below 0 cuts into the part by that much.</p>
                         </Section>
                         {feedOptimization(p.feedOptimization, (feedOptimization) => put({ feedOptimization }), false)}
                     </>
@@ -914,8 +979,10 @@ function OperationForm({ editing }: { editing: Editing }) {
                             {mm('Optimal load', p.optimalLoad, (optimalLoad) => put({ optimalLoad }))}
                             {mm('Minimum cutting radius', p.minCuttingRadius, (minCuttingRadius) => put({ minCuttingRadius }))}
                             {depths(p, put)}
+                            {p.multipleDepths && mm('Wall taper angle', p.taperAngle ?? 0, (taperAngle) => put({ taperAngle }), 'deg')}
+                            <CheckField label="Order by depth" value={!!p.orderByDepth} onChange={(orderByDepth) => put({ orderByDepth })} />
                             <SelectField label="Direction" value={p.direction} options={directions} onChange={(v) => put({ direction: v as typeof p.direction })} />
-                            <p className="tb-note">The width of cut stays near the optimal load; in tight places between a wall and an island it can reach about two and a half times that.</p>
+                            <p className="tb-note">The width of cut stays near the optimal load; in tight places between a wall and an island it can reach about two and a half times that.{(p.taperAngle ?? 0) !== 0 && p.multipleDepths ? ' With a wall taper each level above the bottom reaches further into the walls by its height times the tangent of the angle.' : ''}</p>
                         </Section>
                         {stockToLeave(p, put)}
                         {feedOptimization(p.feedOptimization, (feedOptimization) => put({ feedOptimization }), true)}
@@ -928,15 +995,15 @@ function OperationForm({ editing }: { editing: Editing }) {
                 return (
                     <>
                         {rapids}
-                        <Section title="Leads & transitions">
-                            {mm('Lift height', p.liftHeight, (liftHeight) => put({ liftHeight }))}
-                            {rate('No-engagement feedrate', p.noEngagementFeed, (noEngagementFeed) => put({ noEngagementFeed }))}
-                        </Section>
                         <Section title="Ramp">
                             {mm('Ramping angle', p.rampAngle, (rampAngle) => put({ rampAngle }), 'deg')}
                             {mm('Ramp clearance height', p.rampClearance, (rampClearance) => put({ rampClearance }))}
                             {mm('Helical ramp diameter', p.helixDiameter, (helixDiameter) => put({ helixDiameter }))}
                         </Section>
+                        <EntrySections editing={editing} p={p} put={put} notes={{
+                            entry: 'Click where the entry helix should go: it is used in the pocket it lies in when the helix has room there.',
+                            drilled: 'Click holes drilled already, at least as wide as the tool: the tool goes straight down there in place of the helix, in the pocket each lies in.',
+                        }} />
                     </>
                 );
             })()}
@@ -993,11 +1060,21 @@ function OperationForm({ editing }: { editing: Editing }) {
                             {mm('Finishing overlap', p.finishingOverlap ?? 0, (finishingOverlap) => put({ finishingOverlap }))}
                             <CheckField label="Repeat finishing pass" value={!!p.repeatFinishingPass} onChange={(repeatFinishingPass) => put({ repeatFinishingPass })} />
                             {rate('Finish feedrate', p.finishFeed ?? f.cutting, (finishFeed) => put({ finishFeed }))}
+                            <SelectField label="Outer corner mode" value={p.cornerMode ?? 'roll'} options={[['roll', 'Roll around corner'], ['sharp', 'Extend to a sharp corner']]}
+                                onChange={(v) => put({ cornerMode: v as 'roll' | 'sharp' })} />
                             <CheckField label="Roughing passes" value={p.roughingPasses} onChange={(roughingPasses) => put({ roughingPasses })} />
                             {p.roughingPasses && <NumberField label="Number of roughing passes" unit="" decimals={0} value={p.roughingCount} onChange={(v) => put({ roughingCount: Math.max(1, Math.round(v)) })} />}
                             {p.roughingPasses && mm('Roughing stepover', p.roughingStepover, (roughingStepover) => put({ roughingStepover }))}
                             {depths2d(p, put, !!p.finishingPasses)}
-                            <p className="tb-note">The finish feedrate is for the finishing passes, or the last pass when there are none. Every pass has its own leads.</p>
+                            {p.multipleDepths && mm('Wall taper angle', p.taperAngle ?? 0, (taperAngle) => put({ taperAngle }), 'deg')}
+                            {p.multipleDepths && <CheckField label="Order by depth" value={!!p.orderByDepth} onChange={(orderByDepth) => put({ orderByDepth })} />}
+                            <CheckField label="Order by step" value={!!p.orderByStep} onChange={(orderByStep) => put({ orderByStep })} />
+                            <CheckField label="Preserve order" value={p.preserveOrder ?? true} onChange={(preserveOrder) => put({ preserveOrder })} />
+                            <CheckField label="Both ways" value={!!p.bothWays} onChange={(bothWays) => put({ bothWays })} />
+                            <p className="tb-note">The finish feedrate is for the finishing passes, or the last pass when there are none. Every pass has its own leads.
+                                {' '}A sharp corner carries the sides of the pass on until they meet (squared off where that would reach more than twice the distance out).
+                                {' '}With a wall taper each level above the bottom moves towards the material by its height times the tangent of the angle; the outline holds at the bottom.
+                                {' '}Order by step cuts each pass to full depth before the next one in; without Preserve order the nearest outline comes next; Both ways runs every other pass the other way round.</p>
                         </Section>
                         {stockToLeave(p, put)}
                         {feedOptimization(p.feedOptimization, (feedOptimization) => put({ feedOptimization }), true)}
@@ -1013,6 +1090,8 @@ function OperationForm({ editing }: { editing: Editing }) {
                             {mm('Tolerance', p.tolerance, (tolerance) => put({ tolerance }))}
                             <SelectField label="Sideways compensation" value={p.direction} options={directions} onChange={(v) => put({ direction: v as typeof p.direction })} />
                             {mm('Maximum stepover', p.stepover, (stepover) => put({ stepover }))}
+                            <CheckField label="Allow stepover cusps" value={!!p.allowCusps} onChange={(allowCusps) => put({ allowCusps })} />
+                            {p.allowCusps && <p className="tb-note">No extra passes for the ridges the stepover leaves in corners and in the middle.</p>}
                             <CheckField label="Finishing passes" value={p.finishingPass} onChange={(finishingPass) => put({ finishingPass })} />
                             {p.finishingPass && <NumberField label="Number of finishing passes" unit="" decimals={0} value={p.finishingCount ?? 1} onChange={(v) => put({ finishingCount: Math.min(100, Math.max(1, Math.round(v))) })} />}
                             {p.finishingPass && mm('Finishing stepover', p.finishingStepover, (finishingStepover) => put({ finishingStepover }))}
@@ -1048,6 +1127,8 @@ function OperationForm({ editing }: { editing: Editing }) {
                         {mm(`Horizontal ${name} radius`, value.radius, (radius) => change({ ...value, radius }))}
                         {mm(`${name[0].toUpperCase()}${name.slice(1)} sweep angle`, value.sweep, (sweep) => change({ ...value, sweep }), 'deg')}
                         {mm(`Linear ${name} distance`, value.length, (length) => change({ ...value, length }))}
+                        {op.type === 'contour2d' && <CheckField label="Perpendicular" value={!!value.perpendicular} onChange={(perpendicular) => change({ ...value, perpendicular })} />}
+                        {op.type === 'contour2d' && mm(`Vertical ${name} radius`, value.verticalRadius ?? 0, (verticalRadius) => change({ ...value, verticalRadius }))}
                     </>
                 );
                 return (
@@ -1073,6 +1154,12 @@ function OperationForm({ editing }: { editing: Editing }) {
                                 </Section>
                             );
                         })()}
+                        {op.type === 'contour2d' && (
+                            <EntrySections editing={editing} p={op.contour} put={(change) => set({ contour: { ...op.contour, ...change } })} notes={{
+                                entry: 'Click where the cut should start: each pass starts at its point nearest one of these.',
+                                drilled: 'Click holes drilled already, at least as wide as the tool: a pass that comes within the tool\'s diameter of one goes straight down the hole and across to the pass, without ramp or lead-in.',
+                            }} />
+                        )}
                     </>
                 );
             })()}
@@ -1095,6 +1182,8 @@ function OperationForm({ editing }: { editing: Editing }) {
                                         {mm(`Horizontal ${name} radius`, value.radius, (radius) => change({ ...value, radius }))}
                                         {mm(`${name[0].toUpperCase()}${name.slice(1)} sweep angle`, value.sweep, (sweep) => change({ ...value, sweep }), 'deg')}
                                         {mm(`Linear ${name} distance`, value.length, (length) => change({ ...value, length }))}
+                                        <CheckField label="Perpendicular" value={!!value.perpendicular} onChange={(perpendicular) => change({ ...value, perpendicular })} />
+                                        {mm(`Vertical ${name} radius`, value.verticalRadius ?? 0, (verticalRadius) => change({ ...value, verticalRadius }))}
                                     </>
                                 );
                                 return (
@@ -1110,14 +1199,23 @@ function OperationForm({ editing }: { editing: Editing }) {
                             })()}
                         </Section>
                         <Section title="Ramp">
-                            <SelectField label="Ramp type" value={p.rampType} options={[['plunge', 'Plunge'], ['zigzag', 'Zig-zag'], ['profile', 'Profile'], ['helix', 'Helix']]} onChange={(v) => put({ rampType: v as typeof p.rampType })} />
-                            {p.rampType !== 'plunge' && mm('Ramping angle', p.rampAngle, (rampAngle) => put({ rampAngle }), 'deg')}
-                            {p.rampType !== 'plunge' && mm('Maximum ramp stepdown', p.rampMaxStepdown ?? p.maxStepdown, (rampMaxStepdown) => put({ rampMaxStepdown }))}
-                            {p.rampType !== 'plunge' && mm('Ramp clearance height', p.rampClearance, (rampClearance) => put({ rampClearance }))}
+                            <SelectField label="Ramp type" value={p.rampType} options={[['predrill', 'Predrill'], ['plunge', 'Plunge'], ['zigzag', 'Zig-zag'], ['profile', 'Profile'], ['helix', 'Helix']]}
+                                onChange={(v) => put({ rampType: v as typeof p.rampType, ...(v === 'predrill' ? { predrilled: true, predrilledPoints: p.predrilledPoints ?? [] } : {}) })} />
+                            {p.rampType !== 'plunge' && p.rampType !== 'predrill' && mm('Ramping angle', p.rampAngle, (rampAngle) => put({ rampAngle }), 'deg')}
+                            {p.rampType !== 'plunge' && p.rampType !== 'predrill' && mm('Maximum ramp stepdown', p.rampMaxStepdown ?? p.maxStepdown, (rampMaxStepdown) => put({ rampMaxStepdown }))}
+                            {p.rampType !== 'plunge' && p.rampType !== 'predrill' && mm('Ramp clearance height', p.rampClearance, (rampClearance) => put({ rampClearance }))}
+                            {(p.rampType === 'helix' || p.rampType === 'zigzag') && mm('Ramp radial clearance', p.rampRadialClearance ?? 0, (rampRadialClearance) => put({ rampRadialClearance }))}
                             {(p.rampType === 'helix' || p.rampType === 'zigzag') && mm('Helical ramp diameter', p.helixDiameter, (helixDiameter) => put({ helixDiameter }))}
-                            {p.rampType === 'zigzag' && <p className="tb-note">The zig-zag runs back and forth along a straight line as long as the helical ramp diameter, shorter where that does not fit.</p>}
-                            {p.rampType === 'profile' && <p className="tb-note">Down along the first pass the tool cuts, lap after lap.</p>}
+                            {(p.rampType === 'helix' || p.rampType === 'zigzag' || p.rampType === 'profile') && mm('Minimum ramp diameter', p.minRampDiameter ?? Number((d / 10).toFixed(4)), (minRampDiameter) => put({ minRampDiameter }))}
+                            {p.rampType === 'zigzag' && <p className="tb-note">The zig-zag runs back and forth along a straight line as long as the helical ramp diameter, shorter down to the minimum ramp diameter where that does not fit.</p>}
+                            {p.rampType === 'profile' && <p className="tb-note">Down along the first pass the tool cuts, lap after lap; a pass smaller round than a circle of the minimum ramp diameter is entered straight down.</p>}
+                            {p.rampType === 'helix' && <p className="tb-note">The helix is made narrower, down to the minimum ramp diameter, where it does not fit; it keeps the radial clearance from the walls.</p>}
+                            {p.rampType === 'predrill' && <p className="tb-note">Straight down at the pre-drilled positions below. The pocket is cleared from its middle outwards, so each area needs a hole near its middle.</p>}
                         </Section>
+                        <EntrySections editing={editing} p={p} put={put} notes={{
+                            entry: 'Click where the ramp should go: the helix or zig-zag is centred there, the profile ramp arrives at the pass point nearest it, a plunge goes down there, when it lies where the pocket starts (the middle of each area).',
+                            drilled: 'Click holes drilled already, at least as wide as the tool: where one lies where an area starts, the tool goes straight down it in place of the ramp.',
+                        }} />
                     </>
                 );
             })()}

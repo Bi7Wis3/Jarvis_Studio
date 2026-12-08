@@ -387,9 +387,39 @@ export interface ContourLead {
     radius: number;
     sweep: number;
     length: number;
+    // Added later: absent on operations saved before them, which then lead as they did.
+    /** The straight piece square to the pass (pointing straight away from it) in place of along the arc's end. */
+    perpendicular?: boolean;
+    /** An upright quarter circle down onto the lead's start (or up off its end), in place of straight down (up). */
+    verticalRadius?: number;
 }
 
-export interface ContourParams extends StepdownOptions {
+/** A point clicked on the part (a vertex, the middle of an edge, a spot on a face), in the part's own frame. */
+export interface PickedPoint {
+    kind: 'vertex' | 'edge' | 'face';
+    at: Vec3;
+}
+
+/**
+ * Linking and entry options of 2D contour, pocket and adaptive clearing (link2d.ts). Absent on operations saved before
+ * them: the tool retracts between passes as it did, and enters where it did.
+ */
+export interface StayDownOptions {
+    /** Stay at the cut level between passes where the straight way across has been cleared, in place of retracting. */
+    keepToolDown?: boolean;
+    /** Longest such move; longer ways retract. */
+    stayDownDistance?: number;
+    /** How far the tool rises off the level for those moves. */
+    liftHeight?: number;
+    /** The cut starts as near these points as it can. */
+    entryPositions?: boolean;
+    entryPoints?: PickedPoint[];
+    /** Holes drilled already: the tool goes straight down there. */
+    predrilled?: boolean;
+    predrilledPoints?: PickedPoint[];
+}
+
+export interface ContourParams extends StepdownOptions, StayDownOptions {
     /** How far straight pieces may stray from the true curves. */
     tolerance: number;
     direction: 'climb' | 'conventional';
@@ -450,7 +480,21 @@ export interface ContourParams extends StepdownOptions {
     /** Finishing passes only at the last level; the levels above stop the finishing passes' width short of the wall. */
     finishAtFinalDepth?: boolean;
     feedOptimization?: FeedOptimization;
+    /** Every other pass the other way round (open lines back and forth). */
+    bothWays?: boolean;
+    /** Every outline at one level before the next level down; otherwise each outline to full depth in turn. */
+    orderByDepth?: boolean;
+    /** Each pass (stepover) to full depth before the next one in; otherwise every pass at one level in turn. */
+    orderByStep?: boolean;
+    /** Outlines in the order picked; otherwise the nearest next. Absent: in the order picked. */
+    preserveOrder?: boolean;
+    /** Degrees the walls lean: with multiple depths each level above the bottom moves towards the material by its height times the tangent. */
+    taperAngle?: number;
+    /** Round the outer corners of the pass, or carry its sides on to a sharp corner. Absent: round. */
+    cornerMode?: typeof CORNER_MODES[number];
 }
+
+export const CORNER_MODES = ['roll', 'sharp'] as const;
 
 export const TAB_SHAPES = ['rectangular', 'triangular'] as const;
 export const TAB_POSITIONS = ['distance', 'points'] as const;
@@ -484,9 +528,9 @@ export interface ContourOperation extends OperationBase {
     contour: ContourParams;
 }
 
-export const RAMP_TYPES = ['helix', 'plunge', 'profile', 'zigzag'] as const;
+export const RAMP_TYPES = ['helix', 'plunge', 'profile', 'zigzag', 'predrill'] as const;
 
-export interface PocketParams extends StepdownOptions {
+export interface PocketParams extends StepdownOptions, StayDownOptions {
     tolerance: number;
     /** Distance between passes, at most the tool's flat width. */
     stepover: number;
@@ -523,6 +567,12 @@ export interface PocketParams extends StepdownOptions {
     /** Passes along the walls only at the last level. */
     finishAtFinalDepth?: boolean;
     feedOptimization?: FeedOptimization;
+    /** Narrowest helix or zig-zag (and smallest pass a profile ramp follows); a tenth of the tool's diameter when absent. */
+    minRampDiameter?: number;
+    /** Extra room a helix or zig-zag keeps from the walls. */
+    rampRadialClearance?: number;
+    /** No extra passes for the ridges the stepover leaves in corners and the middle. */
+    allowCusps?: boolean;
 }
 
 export interface PocketOperation extends OperationBase {
@@ -563,6 +613,8 @@ export interface SlotParams {
     stockToLeave: boolean;
     axialStock: number;
     feedOptimization?: FeedOptimization;
+    /** At the end the tool moves back along the slot this far before it goes up. Absent: 0. */
+    backoffDistance?: number;
 }
 
 export interface SlotOperation extends OperationBase {
@@ -610,7 +662,11 @@ export interface TraceParams {
     bothWays: boolean;
     repeatFinishingPass: boolean;
     feedOptimization?: FeedOptimization;
+    /** The tool's centre on the line, or beside it by the tool's radius (seen along the tool). Absent: on it. */
+    compensation?: typeof TRACE_SIDES[number];
 }
+
+export const TRACE_SIDES = ['center', 'left', 'right'] as const;
 
 export interface TraceOperation extends OperationBase {
     type: 'trace';
@@ -692,6 +748,17 @@ export interface AdaptiveParams {
     /** Feedrate of those moves. */
     noEngagementFeed: number;
     feedOptimization?: FeedOptimization;
+    // Added later: absent on operations saved before them, which then cut as they did.
+    /** Longest move across cleared area at the lift height; longer ones retract. Absent: no limit. */
+    stayDownDistance?: number;
+    entryPositions?: boolean;
+    entryPoints?: PickedPoint[];
+    predrilled?: boolean;
+    predrilledPoints?: PickedPoint[];
+    /** Every pocket at one level before the next level down; otherwise each pocket to full depth in turn. */
+    orderByDepth?: boolean;
+    /** Degrees the walls lean: with multiple depths each level above the bottom reaches further into the walls by its height times the tangent. */
+    taperAngle?: number;
 }
 
 export interface AdaptiveOperation extends OperationBase {

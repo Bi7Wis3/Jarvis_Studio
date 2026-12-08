@@ -298,25 +298,47 @@ describe('CAM jobs', () => {
         jobs.saveOperation(job.id, { id: pocket.operation.id, geometry: { faces: [], sketches: ['box'] } });
 
         // Operations saved before the new settings existed plan as before, and keep none of them when saved again.
-        const steps = ['finishingStepdowns', 'finishingStepdown', 'evenStepdowns', 'feedOptimization', 'repeatFinishingPass', 'finishFeed', 'finishAtFinalDepth'];
+        const steps = ['finishingStepdowns', 'finishingStepdown', 'evenStepdowns', 'feedOptimization', 'repeatFinishingPass', 'finishFeed', 'finishAtFinalDepth',
+            'keepToolDown', 'stayDownDistance', 'liftHeight', 'entryPositions', 'entryPoints', 'predrilled', 'predrilledPoints'];
         const later = { contour: ['reverse', 'tangentialExtension', 'separateEndExtension', 'tangentialEndExtension', 'finishingOverlap', 'ramp', 'rampAngle', 'rampMaxStepdown', 'rampClearance',
-            'tabPositioning', 'tabPoints', 'finishingPasses', 'finishingCount', 'finishingStepover', ...steps],
-        pocket: ['rampMaxStepdown', 'finishingOverlap', 'leadIn', 'leadOut', 'sameAsLeadIn', 'finishingCount', ...steps] };
+            'tabPositioning', 'tabPoints', 'finishingPasses', 'finishingCount', 'finishingStepover', 'bothWays', 'orderByDepth', 'orderByStep', 'preserveOrder', 'taperAngle', 'cornerMode', ...steps],
+        pocket: ['rampMaxStepdown', 'finishingOverlap', 'leadIn', 'leadOut', 'sameAsLeadIn', 'finishingCount', 'minRampDiameter', 'rampRadialClearance', 'allowCusps', ...steps] };
         const strip = (op: CamOperation) => {
             const copy = structuredClone(op) as unknown as Record<string, Record<string, unknown>>;
             const key = op.type === 'pocket2d' ? 'pocket' : 'contour';
             for (const name of later[key]) {
                 delete copy[key][name];
             }
+            // The leads' later keys (vertical radius, perpendicular) go too.
+            for (const lead of ['leadIn', 'leadOut']) {
+                const l = copy[key][lead] as Record<string, unknown> | undefined;
+                delete l?.verticalRadius;
+                delete l?.perpendicular;
+            }
             return copy as unknown as CamOperation;
         };
         const now = jobs.job(job.id);
         const old = { ...now, operations: now.operations.map(strip) };
+        // New operations start with some later settings on (staying down, upright leads, nearest outline next): with
+        // those set to how operations cut before them, the fresh operations must cut as the stripped ones.
+        const turnOff = (op: CamOperation) => {
+            const copy = structuredClone(op) as unknown as Record<string, Record<string, unknown>>;
+            const key = op.type === 'pocket2d' ? 'pocket' : 'contour';
+            Object.assign(copy[key], { keepToolDown: false, preserveOrder: true });
+            for (const lead of ['leadIn', 'leadOut']) {
+                const l = copy[key][lead] as Record<string, unknown> | undefined;
+                if (l) {
+                    l.verticalRadius = 0;
+                }
+            }
+            return copy as unknown as CamOperation;
+        };
+        const expected = await jobs.preview({ ...now, operations: now.operations.map(turnOff) });
         (jobs as unknown as { store: ProjectStore }).store.mutate((draft) => {
             draft.cam = { jobs: [old] };
         });
         const before = await jobs.preview(old);
-        expect(before.operations.map((o) => o.path!.moves)).toEqual(result.operations.map((o) => o.path!.moves));
+        expect(before.operations.map((o) => o.path!.moves)).toEqual(expected.operations.map((o) => o.path!.moves));
         const resaved = jobs.saveOperation(job.id, { id: contour.id, name: 'Renamed' }).operation as unknown as { contour: Record<string, unknown> };
         expect(Object.keys(resaved.contour).filter((k) => later.contour.includes(k))).toEqual([]);
     });
@@ -342,6 +364,30 @@ describe('CAM jobs', () => {
         expect(() => jobs.saveOperation(job.id, { id: operation.id, contour: { feedOptimization: { ...feedOptimization, feed: 0 } } })).toThrow('feedOptimization');
         const off = jobs.saveOperation(job.id, { id: operation.id, rest: null }).operation as unknown as { rest?: unknown };
         expect(off.rest).toBeUndefined();
+    });
+
+    it('saves linking, entry and pre-drilled positions, contour order and taper, and the later pocket, adaptive, slot and trace settings', () => {
+        const jobs = setup();
+        const at = [{ kind: 'vertex', at: [1.0001, 2, 3] }];
+        const linking = { keepToolDown: true, stayDownDistance: 12.0001, liftHeight: 0.0001, entryPositions: true, entryPoints: at, predrilled: true, predrilledPoints: at };
+        const lead = { on: true, radius: 1, sweep: 90, length: 1, perpendicular: true, verticalRadius: 0.0001 };
+        const { job, operation } = jobs.saveOperation(undefined, { type: 'contour2d', toolId: 't1', geometry: { faces: [{ at: [0, 10, 0], normal: [0, 1, 0] }] } });
+        const contour = { ...linking, leadIn: lead, bothWays: true, orderByDepth: true, orderByStep: true, preserveOrder: true, taperAngle: -2.5001, cornerMode: 'sharp' };
+        const saved = jobs.saveOperation(job.id, { id: operation.id, contour }).operation as unknown as { contour: Record<string, unknown> };
+        expect(saved.contour).toMatchObject(contour);
+        expect(() => jobs.saveOperation(job.id, { id: operation.id, contour: { taperAngle: 90 } })).toThrow('taperAngle');
+        expect(() => jobs.saveOperation(job.id, { id: operation.id, contour: { cornerMode: 'chamfer' } })).toThrow('cornerMode');
+        const pocket = { ...linking, rampType: 'predrill', leadOut: lead, minRampDiameter: 0.0001, rampRadialClearance: 0.5, allowCusps: true };
+        const p = jobs.saveOperation(job.id, { type: 'pocket2d', toolId: 't1', pocket, geometry: { faces: [] } }).operation as unknown as { pocket: Record<string, unknown> };
+        expect(p.pocket).toMatchObject(pocket);
+        const adaptive = { stayDownDistance: 3, entryPositions: true, entryPoints: at, predrilled: false, predrilledPoints: [], orderByDepth: true, taperAngle: 1 };
+        const a = jobs.saveOperation(job.id, { type: 'adaptive2d', toolId: 't1', adaptive, geometry: { faces: [] } }).operation as unknown as { adaptive: Record<string, unknown> };
+        expect(a.adaptive).toMatchObject(adaptive);
+        const s = jobs.saveOperation(job.id, { type: 'slot', toolId: 't1', slot: { backoffDistance: 1.0001 }, geometry: { faces: [] } }).operation as unknown as { slot: Record<string, unknown> };
+        expect(s.slot.backoffDistance).toBe(1.0001);
+        const t = jobs.saveOperation(job.id, { type: 'trace', toolId: 't1', trace: { compensation: 'left' }, geometry: { faces: [], sketches: ['sk'] } }).operation as unknown as { id: string; trace: Record<string, unknown> };
+        expect(t.trace.compensation).toBe('left');
+        expect(() => jobs.saveOperation(job.id, { id: t.id, trace: { compensation: 'middle' } })).toThrow('compensation');
     });
 
     it('saves and plans the later drilling cycles, and plans a drill saved before them as before', async () => {

@@ -166,10 +166,13 @@ const pathsOf = (regions: Region2[]): ClipperLib.Paths => regions.flatMap((r) =>
     ...r.holes.filter((h) => h.length >= 3).map((h) => toPath(oriented(h, false))),
 ]);
 
-/** Grows (delta > 0) or shrinks the regions, with round corners whose straight pieces stray at most `tolerance` inside the true arcs. */
-export function offsetRegions(regions: Region2[], delta: number, tolerance: number): Region2[] {
+/**
+ * Grows (delta > 0) or shrinks the regions, with round corners whose straight pieces stray at most `tolerance` inside
+ * the true arcs; with `sharp` the sides are carried on to meet in a point instead (squared off beyond twice delta).
+ */
+export function offsetRegions(regions: Region2[], delta: number, tolerance: number, sharp = false): Region2[] {
     const co = new ClipperLib.ClipperOffset(2, Math.max(tolerance, 1e-6) * SCALE);
-    co.AddPaths(pathsOf(regions), ClipperLib.JoinType.jtRound, ClipperLib.EndType.etClosedPolygon);
+    co.AddPaths(pathsOf(regions), sharp ? ClipperLib.JoinType.jtMiter : ClipperLib.JoinType.jtRound, ClipperLib.EndType.etClosedPolygon);
     const tree = new ClipperLib.PolyTree();
     co.Execute(tree, delta * SCALE);
     return fromTree(tree);
@@ -205,9 +208,9 @@ export function minusNearLoops(regions: Region2[], loops: P2[][], radius: number
  * source loops: the straight pieces across round corners are replaced by pairs tangent to the true arc, so a tool
  * centre running along the result never comes nearer than |delta| (the corners stray up to `tolerance` outwards).
  */
-export function safeOffset(regions: Region2[], delta: number, tolerance: number): Region2[] {
+export function safeOffset(regions: Region2[], delta: number, tolerance: number, sharp = false): Region2[] {
     // Tangent corners stand out by about the sag over the cosine of the half step: a little under the tolerance keeps them within it.
-    const out = offsetRegions(regions, delta, tolerance * 0.9);
+    const out = offsetRegions(regions, delta, tolerance * 0.9, sharp);
     const edges: Edge[] = [];
     for (const r of regions) {
         for (const loop of r.outer.length < 3 ? [] : regionLoops(r)) {
@@ -297,13 +300,13 @@ export function toLine(p: P2, line: P2[]): number {
  * `distance`; its inner corners are trimmed and its outer ones rounded. Null when nothing of that side is left (the
  * line folds back on itself too tightly for the tool).
  */
-export function lineOffset(line: P2[], distance: number, tolerance: number, right = false): P2[] | null {
+export function lineOffset(line: P2[], distance: number, tolerance: number, right = false, sharp = false): P2[] | null {
     const pts = line.filter((p, i) => i === 0 || Math.hypot(p[0] - line[i - 1][0], p[1] - line[i - 1][1]) > 1e-9);
     if (pts.length < 2 || !(distance > 0)) {
         return null;
     }
     const co = new ClipperLib.ClipperOffset(2, Math.max(tolerance * 0.9, 1e-6) * SCALE);
-    co.AddPath(toPath(pts), ClipperLib.JoinType.jtRound, ClipperLib.EndType.etOpenRound);
+    co.AddPath(toPath(pts), sharp ? ClipperLib.JoinType.jtMiter : ClipperLib.JoinType.jtRound, ClipperLib.EndType.etOpenRound);
     const tree = new ClipperLib.PolyTree();
     co.Execute(tree, distance * SCALE);
     const edges: Edge[] = [];

@@ -39,6 +39,7 @@ export function newSlotOperation(id: string, name: string, tool: CamTool): SlotO
             stockToLeave: false,
             axialStock: 0,
             feedOptimization: newFeedOptimization(face.feeds.cutting),
+            backoffDistance: 0,
         },
     };
 }
@@ -224,6 +225,10 @@ export function slotToolpath(op: SlotOperation, g: JobGeometry, picked: Operatio
     if (!(axialStock >= 0)) {
         throw new Error('The stock to leave cannot be less than 0');
     }
+    const backoff = p.backoffDistance ?? 0;
+    if (!(backoff >= 0)) {
+        throw new Error('The backoff distance cannot be less than 0');
+    }
     const slots = picked.regions.filter((r) => r.outer.length >= 3);
     if (!slots.length) {
         throw new Error('Pick the floors of the slots');
@@ -330,6 +335,13 @@ export function slotToolpath(op: SlotOperation, g: JobGeometry, picked: Operatio
             const other = s > total / 2 ? 0 : total;
             run(s, other, () => z, 'cut', f.cutting);
             s = other;
+        }
+        if (backoff > 0 && total > 1e-9) {
+            // Back along the slot, off the end wall, before going up.
+            const back = Math.min(backoff, total);
+            const to = s > total / 2 ? s - back : s + back;
+            run(s, to, () => z, 'cut', f.cutting);
+            s = to;
         }
         const end = w.at()!;
         w.retract([end[0], end[1], h.retract], f.cutting);

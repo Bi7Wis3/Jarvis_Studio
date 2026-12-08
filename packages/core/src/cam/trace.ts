@@ -1,9 +1,10 @@
 // Trace: the tool's centre follows picked edges at their own height plus an offset, level by level.
 
 import { millRadius } from './bore';
-import type { OperationGeometry } from './geometry';
-import { newFaceOperation, resolveHeights, type JobGeometry, type TraceOperation, type Vec3 } from './job';
+import type { OperationGeometry, P2 } from './geometry';
+import { newFaceOperation, resolveHeights, TRACE_SIDES, type JobGeometry, type TraceOperation, type Vec3 } from './job';
 import { newFeedOptimization, pathWriter, reduceCornerFeeds, where } from './moves';
+import { lineOffset, loopArea, oriented, safeOffset, startNearest } from './offset';
 import type { Toolpath } from './toolpath';
 import type { CamTool } from './tools';
 
@@ -35,6 +36,7 @@ export function newTraceOperation(id: string, name: string, tool: CamTool): Trac
             bothWays: false,
             repeatFinishingPass: false,
             feedOptimization: newFeedOptimization(face.feeds.cutting),
+            compensation: 'center',
         },
     };
 }
@@ -51,8 +53,55 @@ export function traceOffsets(p: TraceOperation['trace']): number[] {
     return out;
 }
 
+/** Height of the 3D polyline at the point of it nearest q in XY, interpolated along that piece. */
+function heightNear(chain: Vec3[], q: P2): number {
+    let best = Infinity;
+    let z = chain[0][2];
+    for (let i = 0; i + 1 < chain.length; i++) {
+        const [a, b] = [chain[i], chain[i + 1]];
+        const [dx, dy] = [b[0] - a[0], b[1] - a[1]];
+        const l = dx * dx + dy * dy;
+        const t = l > 0 ? Math.max(0, Math.min(1, ((q[0] - a[0]) * dx + (q[1] - a[1]) * dy) / l)) : 0;
+        const d = Math.hypot(a[0] + t * dx - q[0], a[1] + t * dy - q[1]);
+        if (d < best - 1e-12) {
+            best = d;
+            z = a[2] + t * (b[2] - a[2]);
+        }
+    }
+    return z;
+}
+
+/**
+ * The run beside the chain by `radius` seen along the tool, on the left or right of its direction of travel, each
+ * point at the height of the chain's nearest point. `pts` of a closed chain end with their first point again.
+ */
+function besideChain(pts: Vec3[], closed: boolean, right: boolean, radius: number, tolerance: number): Vec3[] {
+    const xy = pts.map((q): P2 => [q[0], q[1]]);
+    const [x, y] = xy[0];
+    let run: P2[];
+    if (!closed) {
+        const made = lineOffset(xy, radius, tolerance, right);
+        if (!made || made.length < 2) {
+            throw new Error(`The tool does not fit beside the line at ${where(x, y)}: it folds back too tightly`);
+        }
+        run = made;
+    } else {
+        const loop = xy.slice(0, -1);
+        const ccw = loopArea(loop) > 0;
+        // Left of travel is inside a counter-clockwise loop.
+        const inside = right !== ccw;
+        const made = safeOffset([{ outer: oriented(loop, true), holes: [] }], inside ? -radius : radius, tolerance).map((r) => r.outer).filter((l) => l.length >= 3);
+        if (made.length !== 1) {
+            throw new Error(`The tool does not fit ${inside ? 'inside' : 'beside'} the closed line at ${where(x, y)}`);
+        }
+        const along = startNearest(oriented(made[0], ccw), xy[0]);
+        run = [...along, along[0]];
+    }
+    return run.map((q): Vec3 => [q[0], q[1], heightNear(pts, q)]);
+}
+
 export function traceToolpath(op: TraceOperation, g: JobGeometry, picked: OperationGeometry): Toolpath {
-    millRadius(op.tool, 'Tracing');
+    const radius = millRadius(op.tool, 'Tracing');
     const p = op.trace;
     const f = op.feeds;
     if (!(f.cutting > 0) || !(f.plunge > 0)) {
@@ -72,6 +121,11 @@ export function traceToolpath(op: TraceOperation, g: JobGeometry, picked: Operat
     if (!(p.passExtension >= 0)) {
         throw new Error('The pass extension cannot be less than 0');
     }
+    const side = p.compensation ?? 'center';
+    if (!TRACE_SIDES.includes(side)) {
+        throw new Error('The compensation direction must be centre, left or right');
+    }
+    const tolerance = Math.max(p.tolerance, 0.000001);
     const chains = (picked.chains ?? []).filter((c) => c.points.length >= 2);
     if (!chains.length) {
         throw new Error('Pick the edges to trace');
@@ -99,6 +153,9 @@ export function traceToolpath(op: TraceOperation, g: JobGeometry, picked: Operat
                 return l > 1e-12 ? [end[0] + d[0] / l * p.passExtension, end[1] + d[1] / l * p.passExtension, end[2] + d[2] / l * p.passExtension] : end;
             };
             pts = [grow(pts[0], pts[1]), ...pts, grow(pts[pts.length - 1], pts[pts.length - 2])];
+        }
+        if (side !== 'center') {
+            pts = besideChain(pts, closed, side === 'right', radius, tolerance);
         }
         const top = Math.max(...pts.map((q) => q[2])) + offsets[0];
         if (top > h.retract + 1e-9) {

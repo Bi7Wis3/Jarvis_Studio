@@ -177,15 +177,15 @@ what follows is our reading of the usual machining meaning unless it says otherw
   when that pass is shorter than the circle a tenth of the tool diameter across). Maximum ramp stepdown (new
   operations: half the tool diameter) caps the drop per turn of a helix or profile and per there-and-back of a
   zig-zag. All ramps start at the ramp clearance height above the level before and are never steeper than the ramping
-  angle. Not built: Predrill (needs Pre-Drilled Position(s) picks), Smooth Profile, Ramp radial clearance, Minimum
-  ramp diameter as its own field (the minimum is fixed at a tenth of the tool diameter).
+  angle. Predrill, Ramp radial clearance and Minimum ramp diameter: see the 2D linking section below. Not built:
+  Smooth Profile.
 - Lead-in and lead-out for pockets (Linking tab, Leads & transitions): horizontal radius, sweep angle and linear
   distance, Same as lead-in, as for 2D Contour. Our reading: they apply to the finishing pass along the walls (the
   reference's Leads on all finishing passes suggests that is where they go); without a finishing pass there are none.
   The arcs lie inside the area the tool may reach and are shrunk or left out when they would leave it. New pockets
   start with lead-in on (as on the owner's screen) at a tenth of the tool diameter; operations saved before have
-  none. The lead feedrates show on the Tool tab while they are in use. Vertical lead radius and Perpendicular are
-  not built (for 2D Contour neither).
+  none. The lead feedrates show on the Tool tab while they are in use. Vertical lead radius and Perpendicular: see
+  the 2D linking section below.
 - Operations saved before these settings plan exactly as before (checked move for move against the previous code).
 
 **2D operations: finishing, stepdowns, tabs at points, rest machining, feed optimization (2026-12-08).** Sources:
@@ -234,15 +234,67 @@ the moves).
   reduced feedrate (never faster than they were). Inner corners: the material round the outside of the turn, known
   from climb or conventional and the spindle direction; Slot and Trace have no such side, so every corner counts there.
   Only level runs of cuts are slowed (ramps, plunges and a trace climbing in Z are not).
-- Not built from these forms: Smoothing (needs a path filter we have not proven gouge-free), Leads on all finishing
-  passes as a choice, Finishing smoothing deviation, Compensation in the control and its radius allowance, Make sharp
-  corners, Outer corner mode, Wall taper angle, Use thin wall, Order by islands, Order by step, Preserve order, Both
-  ways, Keep tool down and Maximum stay-down distance, Lift height (contour and pocket), Vertical lead radii and
-  Perpendicular leads, Predrill and Smooth profile ramps, Ramp radial clearance, Minimum ramp diameter, Entry and
-  Pre-drilled positions, Allow stepover cusps, Use morphed spiral machining, Fragment extension distances, Wrap toolpath;
-  2D Adaptive: fine stepdown, wall taper, slot clearing, order by depth, stay-down level; Slot: backoff distance; Trace:
-  left and right compensation, maximum angle, up/down milling, retraction policy. Face has every option of its Passes
-  tab but Use chip thinning and Both sides (owner's version only; what they do is not known).
+- Not built from these forms: see the end of the 2D linking section below. Face has every option of its Passes tab
+  but Use chip thinning and Both sides (owner's version only; what they do is not known).
+
+**2D linking, entries and the later pass options (2026-12-08).** Sources: docs/CAM_FORMS_2D.md and docs/CAM_OPTIONS.md.
+The forms name these fields without describing the moves; what follows is our reading. Every new key is optional:
+operations saved before them have none and plan move for move as before (checked against the previous code for
+contour, pocket, adaptive, slot and trace, and by the server test, which strips the keys from fresh operations).
+- Keep tool down, Maximum stay-down distance, Lift height (2D Contour and 2D Pocket, Linking tab, Retraction section;
+  2D Adaptive already had them): between passes and levels the tool stays at the level it left (or the lift height
+  above it, never above the retract height) and goes straight across, then down at the plunge feedrate, only where the
+  way is no longer than the stay-down distance and the tool, swept along the way, stays inside what moves wholly at or
+  below that height have already cut (grown by a quarter of the tolerance). Otherwise it retracts as before. So it
+  never crosses the part or stock nothing has cut: between two bosses, from an outline into its opening, or between
+  the ends of lead arcs that bend away from the wall it goes up. New contours start with it off, new pockets on (the
+  owner's screen); 50 mm and 0 mm. 2D Adaptive: Maximum stay-down distance now limits its moves across cleared area
+  (new: 25 mm; saved before: no limit).
+- Entry positions and Pre-drilled positions (2D Contour, 2D Pocket, 2D Adaptive; ticked sections on the Linking tab with
+  a selection box each, taking clicks on vertices, edges and faces, stored in the part's frame). Contour: each pass
+  starts at its point nearest an entry position; a pass that comes within the tool's diameter of a pre-drilled hole,
+  with the straight way from the hole to the pass inside the cleared side, goes straight down the hole at each level
+  and across, without ramp or lead-in. Pocket: the pocket is cleared from the middle of each area outwards, so a hole
+  or entry position is used only where it lies in the area where that area starts (inside its first pass): straight
+  down a hole there, the helix or zig-zag centred on an entry position (when it fits), the profile ramp arriving at
+  the pass point nearest it, a plunge ramp going down there. Predrill ramp type: straight down at a pre-drilled
+  position; when none lies where an area starts the pocket is refused with a message saying where to drill. Adaptive:
+  straight down a hole lying in a pocket's start area in place of the helix; the entry helix centred on an entry
+  position when it has room there.
+- Vertical lead-in and lead-out radius, Perpendicular (2D Contour and 2D Pocket leads): the tool comes down onto the start
+  of the lead along an upright quarter circle of this radius, ending on the lead's line, and leaves the lead-out going up
+  along one (halved up to three times where it would not fit under the feed height or inside the pocket). Perpendicular:
+  the straight piece of the lead points straight away from the pass, not along the end of the arc. New operations:
+  vertical radius a tenth of the tool diameter, perpendicular off; saved before: none. Pocket: they are used where its
+  finishing pass is entered fresh and left with a retract.
+- 2D Contour, Passes tab: Outer corner mode (Roll around corner, Extend to a sharp corner: the pass's sides carried on
+  until they meet, squared off where that would reach more than twice the distance out; the reference's Make sharp
+  corners belongs with compensation in the control and is not offered); Wall taper angle under Multiple depths (each
+  level above the bottom moves towards the material by its height above the bottom times the tangent of the angle; the
+  outline holds at the bottom; refused with rest machining and where a level's pass would fold away); Order by depth
+  (every outline at a level before the next level down); Order by step (each pass to full depth before the next pass
+  in, the outermost first); Preserve order (off: the nearest outline next; operations saved before keep the picked
+  order); Both ways (every other pass the other way round; with the material side flipping, feed optimization treats
+  every corner as inner). Order by islands is not offered: what it changes is not described, and our contour already
+  finishes each outline before the next.
+- 2D Pocket: Allow stepover cusps (no extra passes for the ridges a stepover larger than the tool's reach leaves);
+  Ramp radial clearance (the helix or zig-zag keeps this far inside the first pass of the area it enters, which is
+  where our ramps go; our reading); Minimum ramp diameter as its own field (new: a tenth of the tool diameter, as it
+  was fixed before).
+- 2D Adaptive: Order by depth (all its pockets at a level before the next level), Wall taper angle under Multiple depths
+  (each level above the bottom reaches further into the walls by its height times the tangent; refused where a level
+  would split the pocket differently).
+- Slot: Backoff distance (at the end the tool moves back along the slot centre line by this much at the floor before it
+  goes up; never further than the slot is long). Trace: Compensation direction Center, Left, Right (left or right: the
+  tool's centre a tool radius beside the line, seen from above looking the way it was picked; inside or outside a
+  closed line accordingly; the height of each point from the nearest point of the line; refused where the tool does not
+  fit; with Both ways the tool stays on the same side).
+- Not built: Compensation type In control and Wear and their radius allowance (GRBL, our post, has no cutter radius
+  compensation); Smoothing and Smoothing deviation on every form (our moves and post carry no arcs, and the manual does
+  not describe a point reduction we could prove gouge-free); Use morphed spiral machining, Use thin wall and Order by
+  islands (not described concretely); 2D Adaptive fine stepdown, slot clearing and stay-down level (not described
+  concretely) and leads; pocket wall taper; Smooth profile ramp; Trace maximum angle, up/down milling and retraction
+  policy; Fragment extension distances; Wrap toolpath; Leads on all finishing passes as a choice.
 
 **Tabs (2D Contour, Geometry tab).** A ticked section: tab shape (rectangular or triangular), tab width, tab height
 and tab distance. Tabs are bridges left at the bottom of the cut so a part cut free of the stock stays held. They
