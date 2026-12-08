@@ -8,7 +8,9 @@
 // points, a recompile per pointer move for a preview or a dimension). Only geometry is replaced and disposed.
 
 import { memo, useEffect, useMemo } from 'react';
-import { useThree } from '@react-three/fiber';
+import { useFrame, useThree } from '@react-three/fiber';
+import { Vector3, type PerspectiveCamera } from 'three';
+import { pixelSizeAt } from './viewProjection';
 import {
     BufferAttribute, BufferGeometry, Color, InstancedInterleavedBuffer, InterleavedBufferAttribute, Points, ShaderMaterial,
 } from 'three';
@@ -27,6 +29,8 @@ export interface BatchLine {
     dashed?: boolean;
     dashSize?: number;
     gapSize?: number;
+    /** The dash and gap sizes are screen pixels, the same at every zoom, in place of lengths in the drawing. */
+    dashPixels?: boolean;
     opacity?: number;
     renderOrder?: number;
 }
@@ -36,11 +40,14 @@ interface LineStyle {
     dashed: boolean;
     dashSize: number;
     gapSize: number;
+    dashPixels: boolean;
     opacity: number;
     renderOrder: number;
 }
 
 const noRaycast = () => undefined;
+const SCRATCH_A = new Vector3();
+const SCRATCH_B = new Vector3();
 const colours = new Map<string, Color>();
 
 /** A CSS colour in the renderer's working (linear) space, as a material colour would take it. */
@@ -56,11 +63,12 @@ function linear(css: string): Color {
 function styleOf(l: BatchLine): LineStyle {
     return {
         width: l.width, dashed: !!l.dashed, dashSize: l.dashed ? l.dashSize ?? 2 : 0, gapSize: l.dashed ? l.gapSize ?? 1.5 : 0,
+        dashPixels: !!l.dashed && !!l.dashPixels,
         opacity: l.opacity ?? 1, renderOrder: l.renderOrder ?? 20,
     };
 }
 
-const styleKey = (s: LineStyle) => `${s.width}|${s.dashed}|${s.dashSize}|${s.gapSize}|${s.opacity}|${s.renderOrder}`;
+const styleKey = (s: LineStyle) => `${s.width}|${s.dashed}|${s.dashSize}|${s.gapSize}|${s.dashPixels}|${s.opacity}|${s.renderOrder}`;
 
 /** Segments, colours and (for dashes) the distance along each polyline, which starts at 0 for every one of them. */
 function lineGeometry(lines: BatchLine[], dashed: boolean): LineSegmentsGeometry | null {
@@ -130,6 +138,19 @@ const LineGroup = memo(function LineGroup({ style, lines }: { style: LineStyle; 
     const geometry = useMemo(() => lineGeometry(lines, style.dashed), [lines, style.dashed]);
     useEffect(() => () => geometry?.dispose(), [geometry]);
     useRedraw(geometry);
+    useFrame(({ camera }) => {
+        if (!style.dashPixels) {
+            return;
+        }
+        // Dashes of a fixed size on screen: the scale is taken where the view's middle meets the drawing's plane.
+        object.updateWorldMatrix(true, false);
+        const eye = object.worldToLocal(SCRATCH_A.copy(camera.position));
+        const ahead = object.worldToLocal(camera.getWorldDirection(SCRATCH_B).add(camera.position)).sub(eye);
+        const t = Math.abs(ahead.z) > 1e-9 ? -eye.z / ahead.z : -1;
+        const at = t > 0 ? eye.addScaledVector(ahead, t) : eye.set(0, 0, 0);
+        const px = pixelSizeAt(camera as PerspectiveCamera, object.localToWorld(at), height);
+        material.dashScale = px > 0 ? 1 / px : 1;
+    });
     if (!geometry) {
         return null;
     }

@@ -286,7 +286,7 @@ function SketchStep({ partId, id, sketch, used, before }: { partId: string; id: 
     const color = picked || hover ? '#c48bff' : used ? '#5d6b80' : '#35e0ff';
     const dimmed = used && !picked && !hover;
     const construction = useMemo(() => drawing.construction.map((points) => ({
-        points, color, width: 1, dashed: true, dashSize: drawing.dash, gapSize: drawing.dash * 0.75, opacity: dimmed ? 0.55 : 0.9, renderOrder: 18,
+        points, color, width: 1, dashed: true, dashSize: 3, gapSize: 2.5, dashPixels: true, opacity: dimmed ? 0.55 : 0.9, renderOrder: 18,
     })), [drawing, color, dimmed]);
     const points = useMemo(() => drawing.points.map((at) => ({ at, color, size: 5 })), [drawing, color]);
     // Picking regions of this step (Extrude, Cut, Revolve on part of a sketch): its regions become clickable fills.
