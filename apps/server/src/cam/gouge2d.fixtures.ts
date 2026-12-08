@@ -300,6 +300,11 @@ export function bottomChamferPlate(): Shape3D {
     return makeBox([-20, 0, -15], [20, 10, 15]).cut(cylY(5, 0, 0, -1, 11)).chamfer(1, (e) => e.either(at.map((p) => (f: typeof e) => f.containsPoint(p))));
 }
 
+/** A block x -20..20, y 0..15, z -15..15 with a through hole d 10 at the middle whose top is a lip: d 8 from y 12 up. */
+export function lipHole(): Shape3D {
+    return makeBox([-20, 0, -15], [20, 15, 15]).cut(cylY(5, 0, 0, -1, 12)).cut(cylY(4, 0, 0, 11, 16)).simplify();
+}
+
 // ---- Planning and measuring -----------------------------------------------------------------------------------
 
 export interface PartModel {
@@ -308,7 +313,11 @@ export interface PartModel {
     tris: Float64Array;
     positions: Float32Array;
     clouds: Map<string, Cloud>;
+    /** Stands for the mesh's hash in the plan. */
+    id: string;
 }
+
+let parts = 0;
 
 export function partModel(shape: Shape3D): PartModel {
     const m = shape.mesh({ tolerance: 0.001, angularTolerance: 0.1 });
@@ -318,7 +327,7 @@ export function partModel(shape: Shape3D): PartModel {
             tris[i * 3 + k] = m.vertices[v * 3 + k];
         }
     });
-    return { shape, tris, positions: Float32Array.from(tris), clouds: new Map() };
+    return { shape, tris, positions: Float32Array.from(tris), clouds: new Map(), id: `part ${++parts}` };
 }
 
 /** The part's points in a job's machining coordinates. */
@@ -349,6 +358,8 @@ const own = (op: MillOperation): Record<string, unknown> => (op as unknown as Re
 export interface Outcome {
     error: string | null;
     warnings: string[];
+    /** The planning warning that the tool cuts into the part (partWarning), on the measured operation's toolpath. */
+    into: string | null;
     /** Deepest reach into the part beyond the stock to leave, of the feed moves and of the rapids (mm, 0 when clear). */
     cut: number;
     rapid: number;
@@ -366,10 +377,23 @@ export interface Outcome {
  * Plans the operations in order as one job, the picks read by camGeometry as the server reads them (jobs.ts), and
  * measures the last one against the part, or against `against` (the part as the operation should leave it).
  */
-export function check(part: PartModel, ops: MillOperation[], wcs: Wcs = defaultWcs(), against?: PartModel): Outcome {
+export function check(part: PartModel, ops: MillOperation[], wcs: Wcs = defaultWcs(), against?: PartModel, atPlunge = false): Outcome {
     const t0 = Date.now();
     const geometry = jobGeometry({ stock: defaultStock(), wcs }, part.positions);
     const c = cloudIn(against ?? part, geometry);
+    const final = ops[ops.length - 1];
+    if (atPlunge && final.type === 'pocket2d') {
+        // The hole drilled exactly where the Plunge ramp goes down, read off that toolpath.
+        const plunged = check(part, [...ops.slice(0, -1), tweak(structuredClone(final), (o) => { o.pocket.rampType = 'plunge'; })], wcs, against);
+        const down = plunged.path?.moves.find((m, i) => i > 0 && m.kind === 'plunge');
+        if (!down) {
+            return { ...plunged, error: `the Plunge ramp gave no plunge: ${plunged.error}` };
+        }
+        const f = geometry.frame;
+        final.pocket.rampType = 'predrill';
+        final.pocket.predrilled = true;
+        final.pocket.predrilledPoints = [{ kind: 'face', at: [0, 1, 2].map((k) => f.origin[k] + down.to[0] * f.x[k] + down.to[1] * f.y[k] + down.to[2] * f.z[k]) as Vec3 }];
+    }
     for (const op of ops) {
         if (op.type === 'pocket2d' && op.pocket.rampType === 'predrill' && !op.pocket.predrilledPoints?.length) {
             // Far off the part to begin with: the planner then says where a hole is wanted.
@@ -390,16 +414,17 @@ export function check(part: PartModel, ops: MillOperation[], wcs: Wcs = defaultW
         return { id: op.id, kind: 'plan', op, picked };
     });
     const planned = planMill({
-        owner: 'gouge', job: 'gouge', geometry, mesh: { positions: part.positions }, meshHash: 'm', operations: gathered, machine: null,
+        owner: 'gouge', job: 'gouge', geometry, mesh: { positions: part.positions }, meshHash: part.id, operations: gathered, machine: null,
         machineMissing: false, cutting: ops, fixtures: [],
     }, new Map());
     const last = ops[ops.length - 1];
     const result = planned.operations.find((p) => p.id === last.id)!;
     const o = own(last);
-    const base = { warnings: planned.warnings, tolerance: typeof o.tolerance === 'number' ? o.tolerance : 0.01 };
+    const into = result.path?.warnings?.find((w) => / mm into the part near /.test(w)) ?? null;
+    const base = { warnings: planned.warnings, into, tolerance: typeof o.tolerance === 'number' ? o.tolerance : 0.01 };
     // A predrill ramp: drilled where the planner asks for a hole (it names the place), as a user would.
     const asks = result.error?.match(/No pre-drilled position .*?around X(-?[\d.]+) Y(-?[\d.]+)/);
-    if (asks && last.type === 'pocket2d' && last.pocket.rampType === 'predrill' && (last.pocket.predrilledPoints?.length ?? 0) < 20) {
+    if (asks && !atPlunge && last.type === 'pocket2d' && last.pocket.rampType === 'predrill' && (last.pocket.predrilledPoints?.length ?? 0) < 20) {
         const f = geometry.frame;
         const [x, y] = [Number(asks[1]), Number(asks[2])];
         last.pocket.predrilled = true;
@@ -455,6 +480,8 @@ export interface Case {
     target?: string;
     /** The picks are refused, with a problem saying this. */
     refused?: string;
+    /** A pocket with the Predrill ramp and its hole exactly where the Plunge ramp goes down. */
+    atPlunge?: boolean;
 }
 
 const F = (at: Vec3, normal: Vec3): OperationPicks => ({ faces: [{ at, normal }] });
@@ -475,6 +502,7 @@ export const PARTS: Record<string, () => Shape3D> = {
     undercut: undercutIsland,
     lstep: lStep,
     bottomCh: bottomChamferPlate,
+    lip: lipHole,
     pocketBelow: () => pocketBlock().mirror('XZ', [0, 10, 0]),
     pocketSide: () => pocketBlock().rotate(-90, [0, 0, 0], [0, 0, 1]),
 };
@@ -515,6 +543,9 @@ const contourVariants = (picks: OperationPicks, part: string, label: string, dep
     ];
 };
 
+/** The pockets whose plunge point once missed a pre-drilled hole there (it lay on the edge of the start area). */
+const PLUNGE_HOLES = ['floor fillet', 'draft walls', 'overhang', 'stepped lower', 'open side'];
+
 const pocketVariants = (picks: OperationPicks, part: string, label: string, wcs?: Wcs, told?: string): Case[] => {
     const p = () => make.pocket(picks);
     const list: Case[] = [
@@ -527,6 +558,7 @@ const pocketVariants = (picks: OperationPicks, part: string, label: string, wcs?
         { part, name: `${label}: pocket, bull 6 r1`, ops: () => [make.pocket(picks, make.tool('bull nose end mill', 6, { 'corner-radius': 1 }))] },
         { part, name: `${label}: adaptive`, ops: () => [make.adaptive(picks)] },
         { part, name: `${label}: adaptive, stock 0.3/0.2`, ops: () => [tweak(make.adaptive(picks), (o) => { o.adaptive.stockToLeave = true; o.adaptive.radialStock = 0.3; o.adaptive.axialStock = 0.2; })] },
+        ...(PLUNGE_HOLES.includes(label) ? [{ part, name: `${label}: pocket, pre-drilled hole at the plunge point`, atPlunge: true, ops: () => [tweak(p(), (o) => { o.pocket.rampType = 'predrill'; })] }] : []),
     ];
     return list.map((c) => ({ ...c, ...(wcs ? { wcs } : {}), ...(told ? { told } : {}) }));
 };
@@ -592,6 +624,10 @@ export const CASES: Case[] = [
     { part: 'bottomCh', name: 'bottom chamfer: contour hole by bottom edge', told: 'the opening is wider at its foot (an exit chamfer): an overhang', ops: () => [make.contour(E([6, 0, 0]))] },
     { part: 'bottomCh', name: 'bottom chamfer: contour hole by wall', ops: () => [make.contour(F([5, 5, 0], [-1, 0, 0]))] },
     { part: 'bottomCh', name: 'bottom chamfer: bore hole by bottom edge', refused: 'Pick the holes to bore', ops: () => [make.bore(E([6, 0, 0]))] },
+    // Inside loops with the opening narrower higher up: cut straight down from the picked loop, as the reference does.
+    ...(['contour', 'bore', 'circular'] as const).map((how): Case => ({ part: 'lip', name: `lip hole: ${how} by the wide wall`, told: 'a lip over the hole: the opening is narrower higher up', ops: () => [make[how](F([5, 6, 0], [-1, 0, 0]))] })),
+    { part: 'lip', name: 'lip hole: contour by the lip wall', ops: () => [make.contour(F([4, 13.5, 0], [-1, 0, 0]))] },
+    { part: 'overhang', name: 'overhang: contour by floor', told: 'the floor reaches under the walls', ops: () => [make.contour(F([0, 5, 0], [0, 1, 0]))] },
     ...pocketVariants(F([0, 6, 0], [0, 1, 0]), 'fillet', 'floor fillet'),
     { part: 'fillet', name: 'floor fillet: contour by floor', ops: () => [make.contour(F([0, 6, 0], [0, 1, 0]))] },
     { part: 'fillet', name: 'floor fillet: contour by wall', ops: () => [make.contour(F([20, 10, 0], [-1, 0, 0]))] },

@@ -48,23 +48,25 @@ describe.skipIf(!asked)('2D gouge check on kernel parts', () => {
         expect(side.cut.depth).toBeCloseTo(0.03, 4);
         // Stock to leave grows the tool: 0.1 radial makes the side pass 0.13 in.
         expect(measure({ ...path, moves: path.moves.slice(3, 6) }, toolSolid(toolProfile(newTool('flat end mill', 't', 1)), 0.1, 0), c).cut.depth).toBeCloseTo(0.13, 4);
-    });
+    }, 120_000);
 
     for (const c of CASES.filter((k) => !only || only.test(`${k.part} ${k.name}`))) {
         it(c.name, () => {
             let o: Outcome;
             try {
-                o = check(model(c.part), c.ops(), c.wcs, c.target ? model(c.target) : undefined);
+                o = check(model(c.part), c.ops(), c.wcs, c.target ? model(c.target) : undefined, c.atPlunge);
             } catch (e) {
-                o = { error: `threw: ${e instanceof Error ? e.message : String(e)}`, warnings: [], cut: NaN, rapid: NaN, at: null, kind: '', tolerance: 0, moves: 0, ms: 0 };
+                o = { error: `threw: ${e instanceof Error ? e.message : String(e)}`, warnings: [], into: null, cut: NaN, rapid: NaN, at: null, kind: '', tolerance: 0, moves: 0, ms: 0 };
             }
             const at = o.at ? ` at ${o.at.map((v) => v.toFixed(2)).join(', ')} (${o.kind})` : '';
-            rows.push(`${c.told ? 'told ' : '     '}${c.name.padEnd(66)} ${o.error ? `refused: ${o.error}` : `cut ${o.cut.toFixed(4)} rapid ${o.rapid.toFixed(4)}${at}`}`);
+            rows.push(`${c.told ? 'told ' : '     '}${c.name.padEnd(66)} ${o.error ? `refused: ${o.error}` : `cut ${o.cut.toFixed(4)} rapid ${o.rapid.toFixed(4)}${at}${o.into ? ` | ${o.into}` : ''}`}`);
             if (c.refused) {
                 expect(o.error).toContain(c.refused);
                 return;
             }
             expect(o.error).toBeNull();
+            // A case cut into the part as told carries the planning warning that says so, and no other case does.
+            expect(o.into !== null, o.into ?? `no warning, though it reaches ${o.cut.toFixed(4)} mm into the part${at}`).toBe(!!c.told);
             if (!c.told) {
                 expect(o.cut, `reaches ${o.cut.toFixed(4)} mm into the part${at}`).toBeLessThanOrEqual(o.tolerance + SLACK);
                 expect(o.rapid, `a rapid reaches ${o.rapid.toFixed(4)} mm into the part${at}`).toBeLessThanOrEqual(SLACK);

@@ -524,7 +524,16 @@ export function pocketToolpath(op: PocketOperation, g: JobGeometry, picked: Oper
                     const pick = nearest(q);
                     return { pick, to: startNearest(left[pick].pts, q)[0] };
                 };
-                const hole = drillXY.find((q) => inArea(q) && segmentInside(q, nearestStart(q).to, left[nearestStart(q).pick].within));
+                // A hole on the edge of the area (where a pass starts, picked off it) counts: within 0.001 it is moved onto
+                // the edge, as an inside test cannot tell a point on the edge from one just outside.
+                const onArea = (q: P2): P2 | null => {
+                    if (inArea(q)) {
+                        return q;
+                    }
+                    const near = toLoops(q, item.within.flatMap(regionLoops));
+                    return near.d <= 1e-3 ? near.q : null;
+                };
+                const hole = drillXY.map(onArea).find((q): q is P2 => !!q && segmentInside(q, nearestStart(q).to, left[nearestStart(q).pick].within));
                 const wish = entryXY.find(inArea);
                 if (!hole && p.rampType === 'predrill') {
                     // Name a place a hole would do for (as the message rounds it): the middle, or (an island there, or

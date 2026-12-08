@@ -197,6 +197,24 @@ describe('2D linking and later options', { timeout: 120000 }, () => {
         expect(offOutline(drilled, square(6, 3, 2)).every((d) => d <= -r + 1e-6 || d >= 10)).toBe(true);
     });
 
+    it('takes a pre-drilled hole exactly where the plunge ramp goes down, on the edge of the start area', () => {
+        const rect = (x0: number, x1: number, y0: number, y1: number): P2[] => [[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
+        for (const outer of [square(15), rect(-20, 20, -15, 15), rect(-10, 30, -10, 10), rect(-15.4375, 15.4375, -10.4, 10.4)]) {
+            const o = pocketOp();
+            o.pocket.rampType = 'plunge';
+            const plunged = pocketToolpath(o, g, picked([{ z: -5, outer, holes: [] }]));
+            const at = pieces(plunged, ['plunge'])[0].to;
+            // On the first pass's loop, and a hair off it as a pick may be.
+            for (const dx of [0, 4e-4]) {
+                Object.assign(o.pocket, { rampType: 'predrill', predrilled: true, predrilledPoints: [{ kind: 'face', at: [at[0] + dx, at[1], -5] }] });
+                const path = pocketToolpath(o, g, picked([{ z: -5, outer, holes: [] }]));
+                const downs = pieces(path, ['plunge']).filter(({ from, to }) => from[0] === to[0] && from[1] === to[1]);
+                expect(downs.length).toBeGreaterThan(0);
+                expect(Math.hypot(downs[0].to[0] - at[0], downs[0].to[1] - at[1])).toBeLessThan(1e-3);
+            }
+        }
+    });
+
     it('enters pockets down pre-drilled holes, by the Predrill ramp, and ramps at entry positions', () => {
         const o = pocketOp();
         Object.assign(o.pocket, { keepToolDown: false, rampType: 'predrill' });

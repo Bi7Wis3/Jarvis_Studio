@@ -264,7 +264,9 @@ contour, pocket, adaptive, slot and trace, and by the server test, which strips 
   or entry position is used only where it lies in the area where that area starts (inside its first pass): straight
   down a hole there, the helix or zig-zag centred on an entry position (when it fits), the profile ramp arriving at
   the pass point nearest it, a plunge ramp going down there. Predrill ramp type: straight down at a pre-drilled
-  position; when none lies where an area starts the pocket is refused with a message saying where to drill. Adaptive:
+  position; when none lies where an area starts the pocket is refused with a message saying where to drill. A hole on
+  the edge of the start area (where the plunge ramp would go down, on the first pass) counts: one within 0.001 mm of
+  it is taken onto it. Adaptive:
   straight down a hole lying in a pocket's start area in place of the helix; the entry helix centred on an entry
   position when it has room there.
 - Vertical lead-in and lead-out radius, Perpendicular (2D Contour and 2D Pocket leads): the tool comes down onto the start
@@ -564,6 +566,23 @@ far, which includes the part once it is cut free of the stock around it. Fixture
 
 **Warnings of a job.** Besides the machine's travel and speeds, the preview warns when an operation cuts below the
 stock's bottom (ours).
+
+**Cutting into the part as told (ours, 2026-12-08).** A 2D operation cuts what its picks and settings say, as the
+reference does, even where that goes into the part: a pocket or contour straight down from a loop the model overhangs
+(a pocket floor reaching under its walls, a hole with a lip or a narrower opening higher up, a hole picked by its
+bottom edge above an exit chamfer), a wall taper leaning into an upright wall, a trace below its line or beside it over
+the part, a drill deeper or wider than the modelled hole, a bottom height set below the model. The cut is not changed;
+the operation gets a planning warning instead, in its form and in the job's warnings: "The tool reaches up to 1.000 mm
+into the part near X… Y… Z…: the model stands over the picked outline there" (the reason names the taper, the trace,
+the drill or the chamfer when one of them is the cause). It is worked out for Face, 2D Contour, 2D Pocket, 2D Adaptive,
+Slot, Trace, Bore, Circular, Thread, Chamfer and Drill, on the machining mesh (0.001 mm): the tool, grown by the
+stock to leave, measured against the part's triangles along every move, rapids included, warning when it reaches
+farther in than the operation's tolerance plus 0.005 mm. A chamfer mill's cone from the chamfer's foot up to the
+face it breaks is what it is asked to cut and is not measured at those heights (its tip, the cone below and the body
+above still are). A radius mill (concave corner) is not measured.
+The reference says nothing about overhangs over inside loops; we cut them as it does and warn. The 2D gouge check
+(`GOUGE2D=1 npx vitest run apps/server/src/cam/gouge2d.test.ts`) asserts that every case it marks as cut as told
+carries this warning and no other case does.
 
 **A height from a selection.** Every height's list has "From a face, edge or point": a selection box appears under
 it, and a click on the part sets the height to that of the clicked face, edge (its middle) or vertex along the tool,

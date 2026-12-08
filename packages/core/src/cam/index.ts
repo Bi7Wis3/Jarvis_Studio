@@ -16,6 +16,7 @@ export * from './pocket';
 export * from './bore';
 export * from './circular';
 export * from './simulate';
+export * from './partReach';
 export * from './jobBodies';
 export * from './adaptive';
 export * from './chamfer2d';

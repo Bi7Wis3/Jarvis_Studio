@@ -4,10 +4,10 @@
 import { createHash, randomUUID } from 'node:crypto';
 import {
     adaptive3dToolpath, adaptiveToolpath, boreToolpath, chamferToolpath, circularToolpath, contour3dToolpath, contourToolpath, drillFeed, drillToolpath,
-    faceToolpath, fixtureWarnings, flowToolpath, horizontalToolpath, machineWarnings, morphedSpiralToolpath, morphToolpath, parallelToolpath, pencilToolpath,
-    pocket3dToolpath, pocketToolpath, projectToolpath, radialToolpath, rampToolpath, restFromPrevious, scallopToolpath, Simulation, slotToolpath,
-    spiralToolpath, surfaceFromMesh, takesRestSource, threadToolpath, traceToolpath,
-    type CamOperation, type FixtureBody, type JobGeometry, type Machine, type MillOperation, type OperationGeometry, type P2, type StandingStock,
+    faceToolpath, fixtureWarnings, flowToolpath, horizontalToolpath, machineWarnings, morphedSpiralToolpath, morphToolpath, parallelToolpath, partIndex,
+    partWarning, pencilToolpath, pocket3dToolpath, pocketToolpath, projectToolpath, radialToolpath, rampToolpath, restFromPrevious, scallopToolpath,
+    Simulation, slotToolpath, spiralToolpath, surfaceFromMesh, takesRestSource, threadToolpath, traceToolpath,
+    type CamOperation, type FixtureBody, type JobGeometry, type Machine, type MillOperation, type OperationGeometry, type P2, type PartIndex, type StandingStock,
     type Surface3d, type Toolpath,
 } from '@jarvis/core/cam';
 
@@ -138,6 +138,17 @@ function pathOf(op: MillOperation, geometry: JobGeometry, picked: OperationGeome
     return op.type === 'drill' ? drillToolpath(op, geometry, picked) : op.type === 'contour2d' ? contourToolpath(op, geometry, picked) : pocketToolpath(op, geometry, picked);
 }
 
+let lastPart: { key: string; index: PartIndex } | null = null;
+
+/** The part's triangles filed for partWarning, kept for the next plan of the same mesh and frame. */
+function partIndexOf(mesh: MillPlanInput['mesh'], meshHash: string, frame: JobGeometry['frame']): PartIndex {
+    const key = `${meshHash} ${JSON.stringify(frame)}`;
+    if (lastPart?.key !== key) {
+        lastPart = { key, index: partIndex(mesh.positions, mesh.indices, frame) };
+    }
+    return lastPart.index;
+}
+
 /**
  * The stock as the earlier milling operations leave it: their toolpaths run through the simulation on its grid.
  * An operation with no toolpath (an error) takes nothing away, so what it would have cut still counts as standing.
@@ -160,6 +171,8 @@ export function planMill(input: MillPlanInput, cache: PlanCache, onOperation?: (
     // The part as a grid of heights, for the 3D operations: made once, when the first of them asks.
     let grid: Surface3d | null = null;
     const surface = () => grid ??= surfaceFromMesh(mesh.positions, mesh.indices, geometry.frame, geometry.stock);
+    // The part's triangles, for the 2D toolpaths to be measured against.
+    const part = () => partIndexOf(mesh, input.meshHash, geometry.frame);
     // The milling operations so far, in order, with what each path was made from: rest machining from the
     // earlier operations depends on all of them.
     const earlier: { op: { id: string; name: string; tool: MillOperation['tool'] }; path: Toolpath | null; made: string }[] = [];
@@ -190,7 +203,10 @@ export function planMill(input: MillPlanInput, cache: PlanCache, onOperation?: (
             let last = cache.get(op.id);
             if (!last || last.key !== key || last.mesh !== input.meshHash) {
                 onOperation?.(given.op, index);
-                const path = pathOf(given.op, geometry, given.picked, surface, given.boundary, fromEarlier ? standingBefore(geometry, earlier) : undefined);
+                const planned = pathOf(given.op, geometry, given.picked, surface, given.boundary, fromEarlier ? standingBefore(geometry, earlier) : undefined);
+                // A 2D toolpath that cuts into the part itself (as asked, or past what the picks say) says so.
+                const into = partWarning(given.op, planned, part);
+                const path = into ? { ...planned, warnings: [...planned.warnings ?? [], into] } : planned;
                 last = { key, mesh: input.meshHash, path, token: randomUUID() };
                 cache.set(op.id, last);
             }
