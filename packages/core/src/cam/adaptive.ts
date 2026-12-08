@@ -387,8 +387,9 @@ export function adaptiveToolpath(op: AdaptiveOperation, g: JobGeometry, picked: 
         const planned = new Map<string, Step[]>();
         const planAt = (z: number): Step[] => {
             const standing = region.holes.map((_hole, i) => i).filter((i) => {
+                // Passed over only below the level by the axial stock to leave on its top.
                 const top = region.holeTops?.[i];
-                return typeof top !== 'number' || top > z + 1e-9;
+                return typeof top !== 'number' || top > z - axialStock + 1e-9;
             });
             // A wall taper: the floor's outline at this height, grown towards the walls (round corners keep clear of them).
             const grown = taperSlope ? (z - levels[levels.length - 1]) * taperSlope : 0;

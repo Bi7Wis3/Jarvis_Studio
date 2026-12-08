@@ -237,6 +237,42 @@ describe('CAM geometry from picks (kernel)', () => {
         expect(floor.holeTops![0]).toBeGreaterThanOrEqual(8 - 1e-9);
     }, SLOW);
 
+    it('runs a contour round what an island or the part covers above the picked loop, not round its smaller foot', () => {
+        // The boss of radius 4 with rounded edges meets the floor at radius 3.8.
+        const boss = makeCylinder(4, 3, [0, 5, 0], [0, 1, 0]).fillet(0.2);
+        const block = makeBox([-20, 0, -20], [20, 5, 20]).fuse(boss);
+        const radius = (loop: P2[]) => loop.map((q) => Math.hypot(q[0], q[1]));
+        for (const picks of [{ faces: [{ at: [4, 6.5, 0] as Vec3, normal: [1, 0, 0] as Vec3 }] }, { faces: [], edges: [[3.8, 5, 0] as Vec3] }]) {
+            const g = camGeometry(block, TOP, picks, contourOpts);
+            expect(g.problems).toEqual([]);
+            expect(g.regions).toHaveLength(1);
+            const around = g.regions[0].outer;
+            expect(area(around)).toBeGreaterThan(0);
+            expect(Math.max(...radius(around))).toBeLessThanOrEqual(4 + 1e-6);
+            expect(Math.min(...segments(around).map(([a, b]) => Math.hypot(...mid(a, b))))).toBeGreaterThan(4 - TOL - 1e-6);
+        }
+        // A plate's outline at its underside, inside the chamfer round its bottom: round the plate's full width.
+        const bottom: Vec3[] = [[0, 0, 15], [0, 0, -15], [20, 0, 0], [-20, 0, 0]];
+        const chamfered = makeBox([-20, 0, -15], [20, 10, 15]).chamfer(1, (e) => e.either(bottom.map((p) => (f: typeof e) => f.containsPoint(p))));
+        const outline = camGeometry(chamfered, TOP, { faces: [], edges: [[0, 0, 14]] }, contourOpts);
+        expect(outline.problems).toEqual([]);
+        expect(outline.regions[0].z).toBeCloseTo(0, 9);
+        expect(area(outline.regions[0].outer)).toBeCloseTo(40 * 30, 4);
+        // A plain plate's outline stays its outline exactly.
+        const plain = camGeometry(plate, TOP, { faces: [], edges: [[0, 0, 30]] }, contourOpts).regions[0].outer;
+        expect(area(plain)).toBeCloseTo(6000, 6);
+    }, SLOW);
+
+    it('refuses a chamfer along the foot of a wall, an inside corner, and takes the edges along the top', () => {
+        const floor = camGeometry(plate, TOP, { faces: [FLOOR] }, { ...contourOpts, chamfer: true });
+        expect(floor.regions).toEqual([]);
+        expect(floor.problems).toHaveLength(2);
+        expect(floor.problems[0]).toContain('foot of a wall');
+        const rim = camGeometry(plate, TOP, { faces: [], edges: [[33, 20, -5]] }, { ...contourOpts, chamfer: true });
+        expect(rim.problems).toEqual([]);
+        expect(rim.regions).toHaveLength(1);
+    }, SLOW);
+
     describe('picked edges', () => {
         it('takes a hole\'s rim as the hole, and refuses a vertical edge and a lost one', () => {
             const g = camGeometry(plate, TOP, { faces: [THROUGH], edges: [[-25, 20, 0], [50, 10, 30], [500, 0, 0]] }, opts);

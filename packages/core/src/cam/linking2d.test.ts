@@ -1,11 +1,13 @@
 // Linking and the later pass options of the 2D operations: staying down, entry and pre-drilled positions, upright
 // and perpendicular leads, contour order, both ways, wall taper and sharp corners, and the pocket's ramp options.
 
+import ClipperLib from 'clipper-lib';
 import { describe, expect, it } from 'vitest';
 import { adaptiveToolpath, newAdaptiveOperation } from './adaptive';
 import { contourToolpath, leads, newContourOperation } from './contour';
 import type { OperationGeometry, P2, PlanarRegion } from './geometry';
 import type { JobGeometry, Vec3 } from './job';
+import { wayIsCut } from './link2d';
 import { insideRegion, loopArea, toLoops, toSegment } from './offset';
 import { newPocketOperation, pocketToolpath } from './pocket';
 import type { Move, Toolpath } from './toolpath';
@@ -206,6 +208,27 @@ describe('2D linking and later options', { timeout: 120000 }, () => {
         // A hole away from where the pocket starts (its middle) cannot be used.
         o.pocket.predrilledPoints = [{ kind: 'vertex', at: [10, 10, -5] }];
         expect(() => pocketToolpath(o, g, picked([pocket]))).toThrow(/No pre-drilled position lies where the pocket starts/);
+        // An island over the middle: each place named is one a hole would do for (away from the island), until all
+        // the starts have holes and the pocket goes down each.
+        const ringed: PlanarRegion = { z: -5, outer: square(15), holes: [cw(square(4))] };
+        const asked: P2[] = [];
+        o.pocket.predrilledPoints = [{ kind: 'vertex', at: [100, 100, -5] }];
+        let ring: Toolpath | null = null;
+        while (!ring && asked.length < 10) {
+            try {
+                ring = pocketToolpath(o, g, picked([ringed]));
+            } catch (e) {
+                const m = String(e).match(/around X(-?[\d.]+) Y(-?[\d.]+)/)!;
+                asked.push([Number(m[1]), Number(m[2])]);
+                o.pocket.predrilledPoints.push({ kind: 'vertex', at: [asked[asked.length - 1][0], asked[asked.length - 1][1], -5] });
+            }
+        }
+        expect(ring).not.toBeNull();
+        for (const q of asked) {
+            expect(Math.max(Math.abs(q[0]), Math.abs(q[1]))).toBeGreaterThanOrEqual(4 + r);
+            expect(pieces(ring!, ['plunge']).some(({ from, to }) => to[0] === q[0] && to[1] === q[1] && from[0] === q[0] && from[1] === q[1])).toBe(true);
+        }
+        o.pocket.predrilledPoints = [{ kind: 'vertex', at: [10, 10, -5] }];
         // An entry position: the helix centred on it. (A stepover of 4 leaves the first pass round a square 8 wide.)
         Object.assign(o.pocket, { stepover: 4, rampType: 'helix', predrilled: false, entryPositions: true, entryPoints: [{ kind: 'face', at: [0.5, -0.3, -5] }], helixDiameter: 2 });
         const helix = pieces(pocketToolpath(o, g, picked([pocket])), ['plunge']).filter(({ from, to }) => to[2] < from[2] - 1e-9 && Math.hypot(to[0] - from[0], to[1] - from[1]) > 1e-9);
@@ -449,5 +472,94 @@ describe('2D linking and later options', { timeout: 120000 }, () => {
             expect(reach).toBeLessThanOrEqual(want + 1e-4);
             expect(reach).toBeGreaterThan(want - 0.1);
         }
+    });
+
+    it('answers whether the way is cut as the plain polygon check does, quickly or not', () => {
+        // The check as it was first built: every piece near the way swept and joined, the way taken away from it.
+        const S = 1e5;
+        const sweep = (lines: P2[][], rr: number, arc: number) => {
+            const co = new ClipperLib.ClipperOffset(2, Math.max(arc, 1e-5) * S);
+            for (const line of lines) {
+                const path = line.map(([x, y]) => ({ X: Math.round(x * S), Y: Math.round(y * S) }));
+                if (path.length === 1 || (path.length === 2 && path[0].X === path[1].X && path[0].Y === path[1].Y)) {
+                    path.splice(1, path.length - 1, { X: path[0].X + 1, Y: path[0].Y });
+                }
+                co.AddPath(path, ClipperLib.JoinType.jtRound, ClipperLib.EndType.etOpenRound);
+            }
+            const out: ClipperLib.Paths = [];
+            co.Execute(out, rr * S);
+            return out;
+        };
+        const plain = (moves: Move[], a: P2, b: P2, z: number, rr: number, tol: number): boolean => {
+            const lo = [Math.min(a[0], b[0]) - 2 * rr - 1e-6, Math.min(a[1], b[1]) - 2 * rr - 1e-6];
+            const hi = [Math.max(a[0], b[0]) + 2 * rr + 1e-6, Math.max(a[1], b[1]) + 2 * rr + 1e-6];
+            const lines: P2[][] = [];
+            for (let i = 1; i < moves.length; i++) {
+                const m = moves[i];
+                const p = moves[i - 1].to;
+                const q = m.to;
+                if (m.kind === 'rapid' || m.kind === 'dwell' || Math.max(p[0], q[0]) < lo[0] || Math.min(p[0], q[0]) > hi[0] || Math.max(p[1], q[1]) < lo[1] || Math.min(p[1], q[1]) > hi[1]) {
+                    continue;
+                }
+                if (Math.max(p[2], q[2]) <= z + 1e-9) {
+                    lines.push([xy(p), xy(q)]);
+                } else if (q[2] <= z + 1e-9) {
+                    lines.push([xy(q)]);
+                } else if (p[2] <= z + 1e-9) {
+                    lines.push([xy(p)]);
+                }
+            }
+            if (!lines.length) {
+                return false;
+            }
+            const c = new ClipperLib.Clipper(0);
+            c.AddPaths(sweep([[a, b]], rr, Math.max(tol / 8, 1e-5)), ClipperLib.PolyType.ptSubject, true);
+            c.AddPaths(sweep(lines, rr + Math.max(tol / 4, 1e-5), Math.max(tol / 8, 1e-5)), ClipperLib.PolyType.ptClip, true);
+            const out: ClipperLib.Paths = [];
+            c.Execute(ClipperLib.ClipType.ctDifference, out, ClipperLib.PolyFillType.pftNonZero, ClipperLib.PolyFillType.pftNonZero);
+            return out.every((path) => Math.abs(ClipperLib.Clipper.Area(path)) < 4);
+        };
+        // Passes as a pocket cuts them at one level: straight rows across, and the pass round an island of many
+        // points, as read off a curved face; then a level below, and a retract and plunge between.
+        const moves: Move[] = [{ kind: 'rapid', to: [-14, -9, 5] }, { kind: 'plunge', to: [-14, -9, -2], feed: 150 }];
+        const n = 138;
+        for (const z of [-2, -4]) {
+            moves.push({ kind: 'plunge', to: [-14, -9, z], feed: 150 });
+            for (let row = 0; row < 4; row++) {
+                const y = -9 + row * 2.5;
+                moves.push({ kind: 'cut', to: [row % 2 ? -14 : 14, y, z], feed: 600 }, { kind: 'cut', to: [row % 2 ? -14 : 14, y + 2.5, z], feed: 600 });
+            }
+            for (let i = 0; i <= n; i++) {
+                const t = 2 * Math.PI * i / n;
+                const w = 7 * (1 + 0.05 * Math.sin(9 * t));
+                moves.push({ kind: 'cut', to: [w * Math.cos(t), w * Math.sin(t), z], feed: 600 });
+            }
+            moves.push({ kind: 'rapid', to: [7, 0, 5] }, { kind: 'rapid', to: [-14, -9, 5] });
+        }
+        let seed = 11;
+        const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+        const answers = { cut: 0, not: 0 };
+        for (let q = 0; q < 75; q++) {
+            const k = 2 + Math.floor(rnd() * (moves.length - 2));
+            const at = moves[k - 1].to;
+            if (at[2] > -1) {
+                q--;
+                continue;
+            }
+            const a = xy(at);
+            const next = moves[Math.min(moves.length - 1, k + Math.floor(rnd() * 60))].to;
+            // Along the passes already cut, across to a later pass, or a short way anywhere.
+            const pick = q % 3;
+            const back = moves[Math.max(1, k - 1 - Math.floor(rnd() * 60))].to;
+            const b: P2 = pick === 0 ? xy(back) : pick === 1 ? xy(next) : [a[0] + (rnd() - 0.5) * 3, a[1] + (rnd() - 0.5) * 3];
+            const tol = [0.01, 0.001, 0.05][Math.floor(q / 3) % 3];
+            const before = moves.slice(0, k);
+            const want = plain(before, a, b, at[2], r, tol);
+            expect(wayIsCut(before, a, b, at[2], r, tol)).toBe(want);
+            answers[want ? 'cut' : 'not']++;
+        }
+        // Both answers were asked for.
+        expect(answers.cut).toBeGreaterThan(15);
+        expect(answers.not).toBeGreaterThan(15);
     });
 });

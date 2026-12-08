@@ -358,6 +358,17 @@ describe('2D adaptive clearing', { timeout: 60000 }, () => {
         check(over, low, -5, -4, 1.2);
     });
 
+    it('leaves the axial stock on an island top a level passes just above', () => {
+        const o = op();
+        Object.assign(o.adaptive, { multipleDepths: true, maxStepdown: 1, stockToLeave: true, radialStock: 0, axialStock: 0.2 });
+        // The island's top at -3.1: the level at -3 would leave only 0.1 on it, so it keeps clear of the island there.
+        const low: PlanarRegion = { ...pocket, holeTops: [-3.1] };
+        const off = (to: number[]) => Math.hypot(to[0] - 6, to[1] - 2);
+        const cuts = pieces(adaptiveToolpath(o, g, picked([low])), ['cut']).map(({ to }) => to);
+        expect(Math.min(...cuts.filter((to) => Math.abs(to[2] + 3) < 1e-9).map(off))).toBeGreaterThanOrEqual(7 - 0.05 - 1e-6);
+        expect(Math.min(...cuts.filter((to) => Math.abs(to[2] + 2) < 1e-9).map(off))).toBeLessThan(2);
+    });
+
     it('climbs counter-clockwise along the walls, and the other way when asked', () => {
         const wall = (o: ReturnType<typeof op>) => {
             const path = adaptiveToolpath(o, g, picked([{ z: -5, outer: rect(40, 30), holes: [] }]));

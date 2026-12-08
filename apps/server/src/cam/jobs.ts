@@ -1067,7 +1067,7 @@ export class CamJobs {
                 const tolerance = op.type === 'drill' ? 0.01 : Math.max(own(op).tolerance as number, 0.0001);
                 let picked: OperationGeometry | null = 'geometry' in op && op.geometry.faces.length + (op.geometry.edges?.length ?? 0) > 0
                     ? await this.kernel.camGeometry(effectivePart(part, project.parts), project.print ?? DEFAULT_PRINT, geometry.frame, op.geometry,
-                        { sameDiameter: op.type === 'drill' && op.drill.sameDiameter, ...(op.type === 'drill' && op.drill.mergeSegments ? { mergeSegments: true } : {}), pocket: onFloors(op), drill: onHoles(op), chains: lines, flow: onFaces(op), tolerance },
+                        { sameDiameter: op.type === 'drill' && op.drill.sameDiameter, ...(op.type === 'drill' && op.drill.mergeSegments ? { mergeSegments: true } : {}), pocket: onFloors(op), drill: onHoles(op), chains: lines, flow: onFaces(op), ...(op.type === 'chamfer2d' ? { chamfer: true } : {}), tolerance },
                         combineContext(part, project.parts))
                     : null;
                 const sketches = (lines || op.type === 'contour2d' || op.type === 'pocket2d') && 'geometry' in op ? op.geometry.sketches ?? [] : [];

@@ -223,12 +223,13 @@ export function pocketToolpath(op: PocketOperation, g: JobGeometry, picked: Oper
         if (region.outer.length < 3) {
             throw new Error('The pocket has no outline');
         }
-        // The plan in XY for the islands that reach above a level: one that ends below it is passed over.
+        // The plan in XY for the islands that reach above a level: one that ends below it, by the axial stock to
+        // leave on its top, is passed over.
         const planned = new Map<string, Step[]>();
         const planAt = (z: number, final: boolean): Step[] => {
             const standing = region.holes.map((_hole, i) => i).filter((i) => {
                 const top = region.holeTops?.[i];
-                return typeof top !== 'number' || top > z + 1e-9;
+                return typeof top !== 'number' || top > z - axialStock + 1e-9;
             });
             const withFinish = p.finishingPass && (final || !finalOnly);
             const reachNow = rest ? restReach(rest, z - h.bottom) : null;
@@ -526,7 +527,23 @@ export function pocketToolpath(op: PocketOperation, g: JobGeometry, picked: Oper
                 const hole = drillXY.find((q) => inArea(q) && segmentInside(q, nearestStart(q).to, left[nearestStart(q).pick].within));
                 const wish = entryXY.find(inArea);
                 if (!hole && p.rampType === 'predrill') {
-                    const [x, y] = loopMiddle(item.within[0].outer);
+                    // Name a place a hole would do for (as the message rounds it): the middle, or (an island there, or
+                    // a narrow area) the nearest place by the first pass, on it or just beside it.
+                    const mid = loopMiddle(item.within[0].outer);
+                    const round = (q: P2): P2 => [Number(q[0].toFixed(3)), Number(q[1].toFixed(3))];
+                    const would = (q: P2) => {
+                        const r = round(q);
+                        const s = nearestStart(r);
+                        return inArea(r) && segmentInside(r, s.to, left[s.pick].within);
+                    };
+                    const pass = left[nearestStart(mid).pick].pts;
+                    const beside = pass.flatMap((q, i) => {
+                        const [a, b] = [pass[(i + pass.length - 1) % pass.length], pass[(i + 1) % pass.length]];
+                        const l = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
+                        const [nx, ny] = [(a[1] - b[1]) / l * 0.005, (b[0] - a[0]) / l * 0.005];
+                        return [q, [q[0] + nx, q[1] + ny] as P2, [q[0] - nx, q[1] - ny] as P2];
+                    }).sort((p, q) => Math.hypot(p[0] - mid[0], p[1] - mid[1]) - Math.hypot(q[0] - mid[0], q[1] - mid[1]));
+                    const [x, y] = [mid, ...beside].find(would) ?? mid;
                     throw new Error(`No pre-drilled position lies where the pocket starts, around ${where(x, y)}: the pocket is cleared from its middle outwards, so drill there, or choose another ramp type`);
                 }
                 const helix = !hole && p.rampType === 'helix' && fresh ? fitHelixRoom(item.within[0], p.helixDiameter / 2, minRamp / 2, wish) : null;

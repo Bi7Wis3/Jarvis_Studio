@@ -108,6 +108,17 @@ describe('2D pocket', { timeout: 30000 }, () => {
         expect(Math.min(...always.map((m) => off(m.to)))).toBeGreaterThanOrEqual(7 - 0.01);
     });
 
+    it('leaves the axial stock on an island top a level passes just above', () => {
+        const o = op();
+        Object.assign(o.pocket, { multipleDepths: true, maxStepdown: 1, stockToLeave: true, radialStock: 0, axialStock: 0.2 });
+        // The island's top at -3.1: the level at -3 would leave only 0.1 on it, so it keeps clear of the island there.
+        const path = pocketToolpath(o, g, picked([{ ...pocket, holeTops: [-3.1] }]));
+        const off = (to: number[]) => Math.hypot(to[0] - 6, to[1] - 2);
+        const cuts = path.moves.filter((m) => m.kind === 'cut');
+        expect(Math.min(...cuts.filter((m) => Math.abs(m.to[2] + 3) < 1e-9).map((m) => off(m.to)))).toBeGreaterThanOrEqual(7 - 0.01);
+        expect(Math.min(...cuts.filter((m) => Math.abs(m.to[2] + 2) < 1e-9).map((m) => off(m.to)))).toBeLessThan(5);
+    });
+
     it('clears the whole floor the tool can reach', () => {
         for (const stepover of [2.85, 6]) {
             const o = op();

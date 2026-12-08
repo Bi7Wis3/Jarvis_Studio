@@ -5,6 +5,7 @@ import ClipperLib from 'clipper-lib';
 import type { P2 } from './geometry';
 import type { JobGeometry, PickedPoint, StayDownOptions } from './job';
 import type { PathWriter } from './moves';
+import { toSegment } from './offset';
 
 // Clipper works in integers of 0.00001 mm here, as in adaptive.ts.
 const SCALE = 1e5;
@@ -36,17 +37,40 @@ function sweep(lines: P2[][], r: number, arc: number): Paths {
     return out;
 }
 
+const cross = (o: P2, a: P2, b: P2): number => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
+
+/** The distance between the segments ab and cd (a segment may be a single point). */
+function betweenSegments(a: P2, b: P2, c: P2, d: P2): number {
+    const d1 = cross(a, b, c);
+    const d2 = cross(a, b, d);
+    const d3 = cross(c, d, a);
+    const d4 = cross(c, d, b);
+    if (((d1 > 0 && d2 < 0) || (d1 < 0 && d2 > 0)) && ((d3 > 0 && d4 < 0) || (d3 < 0 && d4 > 0))) {
+        return 0;
+    }
+    return Math.min(toSegment(a, c, d).d, toSegment(b, c, d).d, toSegment(c, a, b).d, toSegment(d, a, b).d);
+}
+
 /**
  * Whether a tool of radius r moving straight from a to b at height z stays within what the moves so far have cut:
  * the area swept by the tool along every feed move that lies wholly at or below z (it cut everything above it too).
  * The cut area is grown by a quarter of the tolerance and arcs are drawn within an eighth, so the tool may graze at
  * most about a quarter of the tolerance of what is left.
+ *
+ * The polygons decide; what cannot change their answer is settled first: pieces whose sweep cannot reach the way's
+ * are left out of them, a way inside one piece's sweep with room to spare is cut, and a way with a point well
+ * inside it that lies well outside every piece's sweep is not.
  */
 export function wayIsCut(moves: PathWriter['moves'], a: P2, b: P2, z: number, r: number, tolerance: number): boolean {
     const arc = Math.max(tolerance / 8, 1e-5);
+    const grow = Math.max(tolerance / 4, 1e-5);
+    const rc = r + grow;
     const lo = [Math.min(a[0], b[0]) - 2 * r - 1e-6, Math.min(a[1], b[1]) - 2 * r - 1e-6];
     const hi = [Math.max(a[0], b[0]) + 2 * r + 1e-6, Math.max(a[1], b[1]) + 2 * r + 1e-6];
     const near = (p: number[], q: number[]) => !(Math.max(p[0], q[0]) < lo[0] || Math.min(p[0], q[0]) > hi[0] || Math.max(p[1], q[1]) < lo[1] || Math.min(p[1], q[1]) > hi[1]);
+    // Farther than this from the way, a piece's sweep (grown by the rounding to the integer grid) misses the way's.
+    const reach = r + rc + 2e-3;
+    let any = false;
     const lines: P2[][] = [];
     for (let i = 1; i < moves.length; i++) {
         const m = moves[i];
@@ -58,18 +82,54 @@ export function wayIsCut(moves: PathWriter['moves'], a: P2, b: P2, z: number, r:
         if (!near(p, q)) {
             continue;
         }
+        let line: P2[];
         if (Math.max(p[2], q[2]) <= z + 1e-9) {
-            lines.push([[p[0], p[1]], [q[0], q[1]]]);
+            line = [[p[0], p[1]], [q[0], q[1]]];
         } else if (q[2] <= z + 1e-9) {
-            lines.push([[q[0], q[1]]]);
+            line = [[q[0], q[1]]];
         } else if (p[2] <= z + 1e-9) {
-            lines.push([[p[0], p[1]]]);
+            line = [[p[0], p[1]]];
+        } else {
+            continue;
+        }
+        any = true;
+        if (betweenSegments(a, b, line[0], line[line.length - 1]) <= reach) {
+            lines.push(line);
+        }
+    }
+    if (!any) {
+        return false;
+    }
+    const off = (p: P2): number => {
+        let d = Infinity;
+        for (const l of lines) {
+            d = Math.min(d, toSegment(p, l[0], l[l.length - 1]).d);
+        }
+        return d;
+    };
+    // Within one piece's sweep, past the arcs' straying and the rounding: the polygons find it cut.
+    const inner = grow - arc - 4e-5;
+    if (inner > 0 && lines.some((l) => toSegment(a, l[0], l[l.length - 1]).d <= inner && toSegment(b, l[0], l[l.length - 1]).d <= inner)) {
+        return true;
+    }
+    // A point on the way's middle line or along its sides 0.001 in, 0.001 beyond every piece's sweep: they find it not.
+    const L = Math.hypot(b[0] - a[0], b[1] - a[1]);
+    const n = Math.max(1, Math.ceil(L / Math.max(r / 4, 0.05)));
+    const u: P2 = L > 0 ? [(b[0] - a[0]) / L, (b[1] - a[1]) / L] : [1, 0];
+    const side = r - 1e-3;
+    for (let k = 0; k <= n; k++) {
+        const c: P2 = [a[0] + (b[0] - a[0]) * k / n, a[1] + (b[1] - a[1]) * k / n];
+        if (off(c) > rc + 1e-3) {
+            return false;
+        }
+        if (side > 0 && L > 0 && (off([c[0] - u[1] * side, c[1] + u[0] * side]) > rc + 1e-3 || off([c[0] + u[1] * side, c[1] - u[0] * side]) > rc + 1e-3)) {
+            return false;
         }
     }
     if (!lines.length) {
         return false;
     }
-    const cut = sweep(lines, r + Math.max(tolerance / 4, 1e-5), arc);
+    const cut = sweep(lines, rc, arc);
     const way = sweep([[a, b]], r, arc);
     const c = new ClipperLib.Clipper(0);
     c.AddPaths(way, ClipperLib.PolyType.ptSubject, true);

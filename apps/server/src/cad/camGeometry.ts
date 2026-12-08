@@ -32,6 +32,8 @@ export interface CamGeometryOptions {
     chains?: boolean;
     /** True for flow: picked faces come back as grids over their parameters with their edges (flowFaces), nothing else is read. */
     flow?: boolean;
+    /** True for a chamfer: a loop at the foot of a wall (an inside corner) is refused, as the tool would cut into the wall. */
+    chamfer?: boolean;
 }
 
 type Pnt = { X(): number; Y(): number; Z(): number };
@@ -539,8 +541,37 @@ export function camGeometry(shape: Shape3D, frame: Frame, picks: OperationPicks,
         const loop = loopOf(edges, frame, tolerance);
         // A face seen from behind (an underside, at the foot of a side wall or a bore) has the part on its own side:
         // the tool runs on the other side of the loop, outside the outline and inside an opening.
-        const outside = flatAcross(face, frame)?.up === false ? wire === 0 : (wire === 0) !== rises(face, edges, z);
-        out.regions.push(outside ? { z, outer: oriented(loop, true), holes: [] } : { z, outer: [], holes: [oriented(loop, false)] });
+        const up = flatAcross(face, frame)?.up !== false;
+        const standing = up && rises(face, edges, z);
+        if (options.chamfer && standing) {
+            out.problems.push(`A loop at Z${Number(z.toFixed(4))} lies at the foot of a wall, an inside corner: a chamfer mill there would cut into the wall, so pick the edges along the top`);
+            return;
+        }
+        const outside = !up ? wire === 0 : (wire === 0) !== standing;
+        if (!outside) {
+            out.regions.push({ z, outer: [], holes: [oriented(loop, false)] });
+            return;
+        }
+        // Outside: clear of what the island, or the part round an outline, covers above the loop (a rounded or
+        // undercut foot, a wider top, a step standing on the outline), as a pocket keeps clear of its islands.
+        const clear = wire === 0
+            ? footprint(oriented(loop, false), new Set(all.keys()), z, bodyBox())
+            : footprint(oriented(loop, false), islandFaces(face, edges), z, loopOf(face.clone().outerWire().edges, frame, tolerance));
+        out.regions.push({ z, outer: oriented([...clear], true), holes: [] });
+    };
+    /** The body's box seen along the tool, as a loop. */
+    let boxLoop: P2[] | null = null;
+    const bodyBox = (): P2[] => {
+        if (!boxLoop) {
+            const box = shape.boundingBox;
+            const [lo, hi] = box.bounds as [Vec3, Vec3];
+            box.delete();
+            const xy = [lo[0], hi[0]].flatMap((x) => [lo[1], hi[1]].flatMap((y) => [lo[2], hi[2]].map((zz) => machine(frame, [x, y, zz]))));
+            const [x0, x1] = [Math.min(...xy.map((p) => p[0])) - 1, Math.max(...xy.map((p) => p[0])) + 1];
+            const [y0, y1] = [Math.min(...xy.map((p) => p[1])) - 1, Math.max(...xy.map((p) => p[1])) + 1];
+            boxLoop = [[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
+        }
+        return boxLoop;
     };
     /**
      * A pocket's floor: its outline, and as islands only the loops material stands up from. Openings in the floor
