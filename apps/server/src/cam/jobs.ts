@@ -439,7 +439,7 @@ function pathOf(op: MillOperation, geometry: JobGeometry, picked: OperationGeome
         default:
     }
     if (!picked) {
-        throw new Error(op.type === 'drill' ? 'Pick the holes to drill' : op.type === 'project3d' ? 'Pick the edges or sketches to project' : op.type === 'morph3d' ? 'Pick the edges or sketches of two lines for the passes to be spread between' : op.type === 'flow3d' ? 'Pick the faces to follow' : op.type === 'trace' ? 'Pick the edges or sketches to trace' : onHoles(op) ? 'Pick the holes to mill' : onFloors(op) ? 'Pick the floors or outlines of the pockets' : 'Pick the outlines to cut');
+        throw new Error(op.type === 'drill' ? 'Pick the holes to drill' : op.type === 'project3d' ? 'Pick the edges or sketches to project' : op.type === 'morph3d' ? 'Pick the edges or sketches of two lines for the passes to be spread between' : op.type === 'flow3d' ? 'Pick the faces to follow' : op.type === 'trace' ? 'Pick the edges or sketches to trace' : onHoles(op) ? 'Pick the holes to mill' : op.type === 'slot' ? 'Pick the floors or outlines of the slots' : onFloors(op) ? 'Pick the floors or outlines of the pockets' : 'Pick the outlines to cut');
     }
     // A pick that cannot be used stops the operation: cutting only some of what was picked would go unnoticed.
     if (picked.problems.length) {

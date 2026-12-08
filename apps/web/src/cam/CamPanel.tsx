@@ -228,7 +228,6 @@ function MachineSection({ job, set }: { job: CamJob; set: (change: Partial<CamJo
         <Section title="Machine">
             <SelectField label="Machine" value={saved ? saved.id : ''} onChange={(id) => { setDraft(null); set({ machine: id }); }}
                 options={[['', 'None: no checks'], ...(machines ?? []).map((m): [string, string] => [m.id, m.name])]} />
-            {job.machine && machines && !saved && <p className="cam-warning">The machine of this job is no longer in the list.</p>}
             {machine && (
                 <>
                     <TextField label="Name" value={machine.name} onChange={(name) => change({ name })} />

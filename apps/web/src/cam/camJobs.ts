@@ -283,7 +283,7 @@ export async function postProcess(): Promise<void> {
         const response = await fetch('/api/cam/post', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ job: job.id }) });
         const data = await response.json() as { code: string; warnings: string[]; fileName: string; minutes: number; error?: string };
         if (!response.ok) {
-            failed(data.error ?? response.statusText);
+            failed(`Not posted: ${data.error ?? response.statusText}`);
             return;
         }
         const link = document.createElement('a');

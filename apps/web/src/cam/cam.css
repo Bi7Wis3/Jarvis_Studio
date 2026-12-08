@@ -683,6 +683,11 @@
     background: rgba(139, 92, 246, 0.32);
 }
 
+/* The error marker in a row keeps its own width instead of taking the row's free space. */
+.cam-node .cam-label .cam-error {
+    flex: none;
+}
+
 .cam-node .cam-label {
     display: flex;
     flex: 1;
