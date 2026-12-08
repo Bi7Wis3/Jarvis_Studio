@@ -13,7 +13,10 @@ import { editableGeometry } from '../sketchFromProfiles';
 import { PICKED, planeForFace, planeFrame, round, type Pt } from '../sketchMath';
 import { withoutLooseReferences } from '../sketchModel';
 import { savedFinishOptions } from '../options';
-import { type SketchIntent, type FinishOp, IDLE, get, set, resolve } from './state';
+import { loadSolver, solverReady } from '../solver';
+import { isOldPattern, linesHeldByFeatures, rebuildOldPatterns, upgradeNotice } from '../sketchPatternUpgrade';
+import { type SketchIntent, type FinishOp, IDLE, commit, get, set, resolve } from './state';
+import { changedSinceOpen, markUnchanged, restoreSketchUndo, sketchItemId } from './undoKeep';
 
 /** Starts a sketch on `partId` (null: a new part). The plane is picked next, unless `sketch` is given to edit. */
 export function startSketch(partId: string | null, intent: SketchIntent = 'extrude',
@@ -42,6 +45,40 @@ export function startSketch(partId: string | null, intent: SketchIntent = 'extru
     });
     useStudio.setState({ mode: 'sketch' });
     resolve();
+    if (edit) {
+        // Undo and redo from the last time this sketch was open, if it is as it was saved then.
+        restoreSketchUndo(edit.partId, sketchItemId(features, edit.featureId), edit.sketch);
+        if (geometry.patterns?.some(isOldPattern)) {
+            const token = get().edit!;
+            const held = linesHeldByFeatures(features);
+            const run = () => rebuildPatternsOnOpen(token, held);
+            // After the opening solve (the same promise, so in order).
+            if (solverReady()) {
+                run();
+            } else {
+                void loadSolver().then(run);
+            }
+        }
+    }
+}
+
+/** Patterns of the old form in the sketch just opened are made again in the current form, as one undoable step. */
+function rebuildPatternsOnOpen(token: object, held: Set<string>): void {
+    const s = get();
+    if (!s.active || s.edit !== token || changedSinceOpen()) {
+        return;
+    }
+    const u = rebuildOldPatterns(s.geometry, held);
+    if (!u.rebuilt && !u.left.length) {
+        return;
+    }
+    if (u.rebuilt && !commit(u.g)) {
+        set({ message: upgradeNotice(u, true), conflicting: [] });
+        return;
+    }
+    set({ message: [upgradeNotice(u), get().message].filter(Boolean).join(' ') || null });
+    // Leaving without saving loses nothing the user did: the rebuild is made again next time.
+    markUnchanged();
 }
 
 export function choosePlane(plane: SketchPlane, offset = 0, notice: string | null = null, anchor: Pt = [0, 0]): void {

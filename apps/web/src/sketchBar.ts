@@ -5,6 +5,7 @@ import { create } from 'zustand';
 import type { SketchGeometry, SketchPlane } from '@jarvis/core';
 import { closeSketch, useSketcher } from './sketcher';
 import { clearEditing } from './state';
+import { changedSinceOpen } from './sketcher/undoKeep';
 import { ORIGIN } from './solver';
 import { planeLabel } from './sketchMath';
 import { valueText } from './numberText';
@@ -37,8 +38,9 @@ export const useDiscardAsk = create<DiscardAsk>(() => ({ asking: null }));
 
 /** Whether leaving would lose work: a new sketch with something drawn, or an edited one that was changed. */
 function unsaved(): boolean {
-    const { undo, geometry, edit } = useSketcher.getState();
-    return edit ? undo.length > 0 : geometry.curves.length > 0 || geometry.points.some((p) => p.id !== ORIGIN);
+    const { geometry, edit } = useSketcher.getState();
+    // An edited sketch may open with the undo of its last session: only changes made since opening count.
+    return edit ? changedSinceOpen() : geometry.curves.length > 0 || geometry.points.some((p) => p.id !== ORIGIN);
 }
 
 function leave(then: (() => void) | null): void {

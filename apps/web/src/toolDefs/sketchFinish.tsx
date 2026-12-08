@@ -11,6 +11,7 @@ import { nextFeatureName, type Nameable } from '../featureNames';
 import { closeSketch, currentSketch, finishDefaults, setTool, sketchProfiles, useSketcher, type FinishOp, solveSketch } from '../sketcher';
 import { axisOptions, axisValue, revolveStepFields, revolveValues } from '../revolveAxis';
 import { askDiscard } from '../sketchBar';
+import { keepSketchUndo } from '../sketcher/undoKeep';
 import { fmt, num, opts, attempt, fullPart, PLA_GREY, addPart } from './helpers';
 import {
     cutsInward, type FinishChoice, isBlind, extrudeValues, extrudeFields, extrudeOptions, extrudeExtras, extrudeResets,
@@ -222,8 +223,10 @@ export const finishTool: ToolDef = {
             }
         }
         const angle = op.op === 'revolve' && op.mode !== 'sketch' ? op.angle : 360;
-        const done = (result: Result) => {
+        // The sketch's undo and redo are kept with the item it was saved as, for the next time it is opened.
+        const done = (result: Result, partId: string, itemId: string | null) => {
             if (!result.isError) {
+                keepSketchUndo(partId, itemId, sketch);
                 closeSketch();
                 clearEditing();
             }
@@ -232,7 +235,7 @@ export const finishTool: ToolDef = {
 
         // Editing: write the sketch (and the step's values) back in place, keeping ids and names.
         if (target?.feature?.op === 'sketch') {
-            return done(await runTool('features_update', { partId: target.partId, updates: [{ id: target.feature.id, sketch }] }));
+            return done(await runTool('features_update', { partId: target.partId, updates: [{ id: target.feature.id, sketch }] }), target.partId, target.feature.id);
         }
         if (target?.feature) {
             const ref = 'sketchRef' in target.feature ? target.feature.sketchRef : undefined;
@@ -244,13 +247,13 @@ export const finishTool: ToolDef = {
                 Object.assign(fields, extrudeResets(target.feature, fields, op.through));
             }
             const updates = ref ? [{ id: ref, sketch }, { id: target.feature.id, ...fields }] : [{ id: target.feature.id, sketch, ...fields }];
-            return done(await runTool('features_update', { partId: target.partId, updates }));
+            return done(await runTool('features_update', { partId: target.partId, updates }), target.partId, ref ?? target.feature.id);
         }
         if (target?.base) {
             const shape = op.op === 'extrude'
                 ? { kind: 'sketch', sketch, extrude: { distance, direction: op.direction } }
                 : { kind: 'sketch', sketch, revolve: { axis: op.axis, ...(angle !== 360 ? { angle } : {}) } };
-            return done(await runTool('parts_update', { updates: [{ id: target.partId, shape }] }));
+            return done(await runTool('parts_update', { updates: [{ id: target.partId, shape }] }), target.partId, null);
         }
 
         // A new sketch: a sketch step, plus the operation that uses it.
@@ -277,13 +280,14 @@ export const finishTool: ToolDef = {
                 features: steps,
             });
             if (!added.isError && added.id) {
+                keepSketchUndo(added.id, step.id, sketch);
                 closeSketch();
                 clearEditing();
                 setWorkspace('part', added.id);
             }
             return added;
         }
-        return done(await runTool('features_add', { partId: owner!.id, features: steps }));
+        return done(await runTool('features_add', { partId: owner!.id, features: steps }), owner!.id, step.id);
     }),
 };
 

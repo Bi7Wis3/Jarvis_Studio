@@ -499,6 +499,11 @@ export function recordFrame(g: SketchGeometry, frame: { plane: SketchPlane; offs
     frames.set(g, frame);
 }
 
+/** The plane recorded for entry `g`, if a step moved the plane. */
+export function frameOf(g: SketchGeometry): { plane: SketchPlane; offset: number } | undefined {
+    return frames.get(g);
+}
+
 /** Steps back to `target`; the plane goes back too when the step moved it. */
 function stepTo(s: SketcherState, target: SketchGeometry): Partial<SketcherState> {
     const frame = frames.get(target);

@@ -52,7 +52,8 @@ and speech input, install Python 3 and run **Set up voice and speech** from the 
 
 - **Sketches:** lines, arcs, circles, slots, splines, text and more, with relations and dimensions. Model edges can be
   turned into sketch items, there is a trim tool, and points can snap to and be pierced by curves such as a helix
-  (see [docs/SKETCH_TOOLS.md](docs/SKETCH_TOOLS.md)).
+  (see [docs/SKETCH_TOOLS.md](docs/SKETCH_TOOLS.md)). Undo and redo in a sketch survive closing it: open the same
+  sketch again and Undo steps back through the earlier session's changes.
 - **Features:**
   - from sketches: extrude, revolve, loft, sweep, hole and thread, each with the options a professional CAD program
     gives it. A helix or spiral is a step of its own, defined by pitch, height or turns, with variable pitch and
