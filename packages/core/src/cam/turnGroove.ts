@@ -4,9 +4,10 @@
 
 import type { CamTool } from './tools';
 import { reachableProfile, turnPathAt, turnShape, turnTipPath } from './turnEnvelope';
+import { turnBarProblem, turnInwardLimit } from './turnCutter';
 import { turnBoreProfile } from './turnProfile';
 import {
-    requireFinite, requireTurnTool, turnBarProblem, turnHoleBottom, turnHoleRadius, turnRates, turnSpeed, turnSpeedProblem, turnWriter,
+    requireFinite, requireTurnTool, turnHoleBottom, turnHoleRadius, turnRates, turnSpeed, turnSpeedProblem, turnWriter,
     type TurnMachine, type TurnPath, type TurnPoint, type TurnProfile, type TurnRates, type TurnSpeed, type TurnStock, type TurnToolModel,
     type TurnWriter,
 } from './turning';
@@ -90,6 +91,8 @@ interface Groover {
     /** In the working frame (X negated inside): the start radius and the radius rapids run at. */
     start: number;
     safeX: number;
+    /** The highest X the tip may reach in the working frame (inside: the nearest the centre); Infinity outside. */
+    inward: number;
     sign: number;
     rapid(p: TurnPoint): void;
     feed(kind: 'plunge' | 'cut', p: TurnPoint, f: number): void;
@@ -151,8 +154,10 @@ function start(tool: CamTool, stock: TurnStock, s: TurnGrooveSettings): Groover 
     // Inside, rapids stay on the hole's side of the centre line.
     const safeX = inside ? Math.min(startX + s.safeDistance, 0) : startX + s.safeDistance;
     const real = (p: TurnPoint): TurnPoint => ({ z: p.z, x: sign * p.x });
+    // Inside, the far wall is taken at the start radius (no material nearer the centre than that).
+    const inward = inside ? -turnInwardLimit(tool, s.startRadius) : Infinity;
     return {
-        model, w, rough, finish, start: startX, safeX, sign,
+        model, w, rough, finish, start: startX, safeX, inward, sign,
         rapid: (p) => w.rapid(real(p)),
         feed: (kind, p, f) => w.feed(kind, real(p), f),
     };
@@ -187,7 +192,8 @@ function plunge(g: Groover, s: TurnGrooveSettings, z: number, bottom: number) {
         while (x - s.peckingDepth > bottom + 1e-9) {
             x -= s.peckingDepth;
             g.feed('plunge', { z, x }, rough.cutting);
-            g.rapid({ z, x: x + s.peckingRetract });
+            // Inside, a peck pulls back no farther than the room towards the centre.
+            g.rapid({ z, x: Math.min(x + s.peckingRetract, g.inward) });
         }
     }
     g.feed('plunge', { z, x: bottom }, rough.cutting);

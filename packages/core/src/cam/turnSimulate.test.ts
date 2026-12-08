@@ -4,7 +4,8 @@ import { turnPathAt } from './turnEnvelope';
 import { boringTool, generalTool, groovingTool, LATHE, STEPPED } from './turnFixtures';
 import { newTurnSingleGrooveSettings, turnSingleGrooveToolpath } from './turnGroove';
 import { newTurnProfileSettings, turnProfileToolpath, type TurnProfileSettings } from './turnProfile';
-import { turnCompare, turnCutter, turnStockOutlines, TurnSimulation } from './turnSimulate';
+import { turnCutter } from './turnCutter';
+import { turnCompare, turnStockOutlines, TurnSimulation } from './turnSimulate';
 import { turnStock, turnToolpath, type TurnPoint, type TurnStock } from './turning';
 
 const general = generalTool(0.4);
@@ -121,7 +122,10 @@ describe('turning simulation', () => {
         // A general tool fed straight down 9 mm into the bar: its holder (12 mm wide, above the insert) runs into
         // stock behind the insert.
         const deep: Toolpath = { moves: [{ kind: 'rapid', to: [11, 0, -20] }, { kind: 'plunge', to: [1, 0, -20], feed: 20 }], cuttingMinutes: 0.5, lowestZ: -20 };
-        const holder = simulate(stock, [{ tool: general, path: deep }]);
+        // A small insert (3 mm circle) so the holder sits low enough to reach the bar.
+        const small = generalTool(0.4);
+        small.insert = { ...small.insert, diameter: 3 };
+        const holder = simulate(stock, [{ tool: small, path: deep }]);
         expect(holder.collisions.some((c) => c.kind === 'holder into stock')).toBe(true);
         expect(holder.collisions.some((c) => c.kind === 'rapid into stock')).toBe(false);
     });
@@ -176,7 +180,8 @@ describe('turning simulation', () => {
     it('builds the insert from the tool: nose, edges and holder', () => {
         const c = turnCutter(general);
         expect(c.circles).toEqual([{ z: 0.4, x: 0.4, r: 0.4 }]);
-        expect(c.body.length).toBe(4);
+        // A rhombic insert: the nose's two tangent points and three corners.
+        expect(c.body.length).toBe(5);
         expect(c.holder).not.toBeNull();
         const inside = turnCutter(boringTool(0.2));
         expect(inside.inside).toBe(true);

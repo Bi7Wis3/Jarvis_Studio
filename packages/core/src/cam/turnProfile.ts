@@ -2,9 +2,10 @@
 // Inside work is done mirrored (X negated), so one algorithm serves both: the material is always below the path.
 
 import type { CamTool } from './tools';
+import { turnBarProblem, turnInwardLimit } from './turnCutter';
 import { turnMoveClear, turnPathAt, turnShape, turnTipPath, type TurnAllowance } from './turnEnvelope';
 import {
-    requireTurnTool, turnBarProblem, turnHoleBottom, turnHoleRadius, turnRates, turnSpeed, turnSpeedProblem, turnWriter, TURN_FINISH_FEED,
+    requireTurnTool, turnHoleBottom, turnHoleRadius, turnRates, turnSpeed, turnSpeedProblem, turnWriter, TURN_FINISH_FEED,
     type TurnMachine, type TurnPath, type TurnPoint, type TurnProfile, type TurnSpeed, type TurnStock,
 } from './turning';
 
@@ -208,12 +209,16 @@ export function turnProfileToolpath(tool: CamTool, stock: TurnStock, profile: Tu
     let points: TurnPoint[];
     let top: number;
     let floor: number;
+    // Working frame: the highest X the tip may reach (inside, the nearest the centre); none outside.
+    let inward = Infinity;
     if (inside) {
         const bore = turnBoreProfile(profile, stock);
         const problem = turnBarProblem(tool, bore.hole, s.safeDistance);
         if (problem) {
             throw new Error(problem);
         }
+        // The far wall is taken at the hole (the least it can be): the tip never comes nearer the centre than this.
+        inward = -turnInwardLimit(tool, bore.hole);
         points = bore.points.map((p) => ({ z: p.z, x: -p.x }));
         top = -bore.hole;
         floor = -stock.diameter / 2;
@@ -312,9 +317,16 @@ export function turnProfileToolpath(tool: CamTool, stock: TurnStock, profile: Tu
                 }
                 feed('cut', { z: zb, x }, rates.cutting);
                 const end = { z: zb, x };
-                let out = { z: zb + r * c, x: x + r * c };
+                // Inside, the retract stops short of where the tool's far side would meet the far wall.
+                const room = inward - x;
+                if (room < 0.001) {
+                    throw new Error(`After the pass at radius ${Number((-x).toFixed(4))} mm the tool has no room to pull back from the cut without its far side `
+                        + 'touching the other side of the hole');
+                }
+                const d = Math.min(r, room);
+                let out = { z: zb + Math.min(r, room / c) * c, x: x + Math.min(r, room / c) * c };
                 if ((zf !== Infinity && out.z > zf - 1e-9) || !turnMoveClear(g, end, out)) {
-                    out = { z: zb, x: x + r };
+                    out = { z: zb, x: x + d };
                 }
                 rapid(out);
                 if (zf === Infinity && i === intervals.length - 1) {
@@ -334,21 +346,26 @@ export function turnProfileToolpath(tool: CamTool, stock: TurnStock, profile: Tu
             const first = g[0];
             const last = g[g.length - 1];
             const rates = turnRates(s.speed, diameter(...g.map((p) => p.x)), finishFeed);
-            const start = { z: first.z + leadInLength * Math.cos(angleIn), x: first.x + leadInLength * Math.sin(angleIn) };
+            // Leads that run towards the centre inside are shortened to the room there is.
+            const fit = (length: number, angle: number, from: TurnPoint) => Math.sin(angle) > 1e-12
+                ? Math.max(0, Math.min(length, (inward - from.x) / Math.sin(angle))) : length;
+            const inLength = fit(leadInLength, angleIn, first);
+            const start = { z: first.z + inLength * Math.cos(angleIn), x: first.x + inLength * Math.sin(angleIn) };
             goSafe(start.z);
             w.speed(rates.rpm);
-            if (leadInLength > 0) {
+            if (inLength > 0) {
                 rapid(start);
             }
             feed('lead', first, rates.leadIn);
             for (let i = 1; i < g.length; i++) {
                 feed('cut', g[i], rates.cutting);
             }
-            let out = { z: last.z + leadOutLength * Math.cos(angleOut), x: last.x + leadOutLength * Math.sin(angleOut) };
+            const outLength = fit(leadOutLength, angleOut, last);
+            let out = { z: last.z + outLength * Math.cos(angleOut), x: last.x + outLength * Math.sin(angleOut) };
             if (!turnMoveClear(g, last, out)) {
-                out = { z: last.z, x: last.x + leadOutLength };
+                out = { z: last.z, x: last.x + fit(leadOutLength, Math.PI / 2, last) };
             }
-            if (leadOutLength > 0) {
+            if (out.x > last.x + 1e-12 || out.z !== last.z) {
                 feed('lead', out, rates.leadOut);
             }
             rapid({ z: out.z, x: Math.max(out.x, safeX) });

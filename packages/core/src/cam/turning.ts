@@ -76,26 +76,6 @@ export function turnStockSection(stock: TurnStock): TurnPoint[] {
     return out;
 }
 
-/**
- * Why a bar for inside work (a boring bar, an inside grooving or threading bar) cannot go into a hole of `hole`
- * radius, or null. The holder's cutting width is taken as the bar's size across from the insert's tip: with the tip
- * held `clearance` off the wall as it comes in and goes out, its far side must stay clear of the other side.
- * A tool with no cutting width given is not checked.
- */
-export function turnBarProblem(tool: CamTool, hole: number, clearance: number): string | null {
-    const across = num(tool.turningHolder, 'cutting-width') * unitScale(tool);
-    if (!(across > 0)) {
-        return null;
-    }
-    const need = across + clearance;
-    if (need >= 2 * hole - 1e-9) {
-        const f = (v: number) => Number(v.toFixed(4));
-        return `The bar does not fit the hole: it is ${f(across)} mm across from the insert's tip (cutting width), so with the ${f(clearance)} mm `
-            + `safe distance it comes in by it needs a hole of more than ${f(need)} mm, and the hole is ${f(2 * hole)} mm`;
-    }
-    return null;
-}
-
 /** The finished part's silhouette: x = radius, points from the front (highest Z) to the back. */
 export interface TurnProfile {
     outer: TurnPoint[];

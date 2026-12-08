@@ -538,8 +538,11 @@ number is taken at the click and does not follow the model afterwards), Passes a
   with a boring tool: the same passes in the bore, worked out mirrored. The tool comes in along Z at the hole's
   radius less the safe distance, cuts outward in X pass by pass, pulls inward (towards the centre) after each pass and
   leaves along Z the way it came; the finish runs along the bore and up the floor of a blind bore to the hole. It
-  needs a hole in the stock (refused with the reason otherwise); the bar must fit: its cutting width (the holder's
-  size from the insert tip across the bar) plus the safe distance must be less than the hole's diameter. Refused in
+  needs a hole in the stock (refused with the reason otherwise); the whole tool must fit: its reach across the hole
+  from the tip (the insert with its nose and every corner, from its size, shape and the holder's angle, and the bar's
+  cutting width, whichever is farther) plus the safe distance plus 0.01 mm must be no more than the hole's diameter.
+  Retracts and leads towards the centre stop where the tool's far side would come within 0.01 mm of the far wall
+  (taken at the hole's radius). Inside grooves are checked the same way against the start radius. Refused in
   plain words too: no bore in the part, the part needing material inside the hole, a bore deeper than a blind hole.
   The reference's Radii tab note (inside work needs the clearance and retract radii below the bore) is met by the
   rapids staying inside the hole; there are no radius boxes of their own.

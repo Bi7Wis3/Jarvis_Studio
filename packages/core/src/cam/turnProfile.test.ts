@@ -6,6 +6,8 @@ import {
 } from './turnFixtures';
 import { newTurnProfileSettings, turnLevelIntervals, turnProfileAllowances, turnProfileToolpath, type TurnProfileSettings } from './turnProfile';
 import { turnStock, turnToolModel, turnToolpath, type TurnPoint } from './turning';
+import { turnInwardLimit, turnToolReach } from './turnCutter';
+import { turnCompare, TurnSimulation } from './turnSimulate';
 
 const stock = turnStock(20, 40, 0.5);
 const tool = generalTool(0.4);
@@ -255,7 +257,7 @@ describe('boring', () => {
         expect(() => turnProfileToolpath(b, turnStock(20, 40, 0.5), profile, s)).toThrow(/needs a hole in the stock/);
         expect(() => turnProfileToolpath(b, drilled, { outer: STEPPED }, s)).toThrow(/no bore/);
         // A bar 6 mm across with 1 mm to spare does not go into a 6 mm hole.
-        expect(() => turnProfileToolpath(boringTool(0.2, 6), drilled, profile, s)).toThrow(/does not fit the hole.*6 mm across.*more than 7 mm.*hole is 6 mm/);
+        expect(() => turnProfileToolpath(boringTool(0.2, 6), drilled, profile, s)).toThrow(/does not fit the 6 mm hole.*reaches 6 mm.*needs 7.01 mm of room across.*hole is 6 mm/);
         // The bore goes deeper than the hole.
         expect(() => turnProfileToolpath(b, turnStock(20, 40, 0.5, 6, 15.5), profile, s)).toThrow(/deeper \(to Z-20\) than the hole in the stock \(to Z-15\)/);
         // The part needs material inside the hole: bore 8 mm, hole 10 mm.
@@ -286,3 +288,56 @@ describe('profile errors', () => {
         expect(() => turnProfileToolpath(tool, stock, { outer: STEPPED }, settings({ roughingPasses: false, finishingPasses: false }))).toThrow(/roughing/);
     });
 });
+
+describe('the whole boring tool in the hole', () => {
+    const blind: TurnPoint[] = [{ z: 0, x: 6 }, { z: -10, x: 6 }, { z: -10, x: 4 }, { z: -20, x: 4 }, { z: -20, x: 0 }];
+    const drilled = turnStock(20, 40, 0.5, 6, 20.5);
+    const bar = (ic: number, across: number) => {
+        const t = boringTool(0.2, across);
+        t.insert = { ...t.insert, diameter: ic };
+        return t;
+    };
+    const settings = (b: ReturnType<typeof bar>) => ({ ...newTurnProfileSettings(b, LATHE), machineInside: true });
+
+    it('measures the insert across the hole: nose, edges and the far corner', () => {
+        // D insert (55 degrees, 2.5 mm circle, side 3.052) in a 93 degree bar, nose 0.2: the far corner is the
+        // farthest point, 0.2105 + 2.6678 sin 93 + 3.0520 sin 32 = 4.4918 mm from the tip.
+        expect(turnToolReach(bar(2.5, 3))).toBeCloseTo(4.4918, 4);
+        // The bar is farther when it is wider than the insert.
+        expect(turnToolReach(bar(2.5, 4.8))).toBeCloseTo(4.8, 9);
+    });
+
+    it('refuses a big insert on a narrow bar whose far corner would cut the other side of the hole', () => {
+        // A 3.2 mm D insert on a bar 3 mm across: 3 + 1 < 6 fits by the bar alone, but the insert reaches 5.798 mm.
+        const big = bar(3.2, 3);
+        expect(turnToolReach(big)).toBeGreaterThan(5.7);
+        expect(() => turnProfileToolpath(big, drilled, { outer: STEPPED, inner: blind }, settings(big)))
+            .toThrow(/does not fit the 6 mm hole.*reaches 5\.798 mm.*needs 6\.808 mm of room across.*hole is 6 mm/);
+    });
+
+    it('bores with a tool that just fits, its retracts held off the far wall, and the simulation finds the far wall untouched', () => {
+        // Insert 2.74 mm across its circle: reaches about 4.94 mm; with the 1 mm safe distance and 0.01 mm kept, 5.95 of 6.
+        const tight = bar(2.74, 3);
+        const reach = turnToolReach(tight);
+        expect(reach).toBeGreaterThan(4.9);
+        expect(reach).toBeLessThan(4.99);
+        // A long retract (2 mm at 45 degrees) would bring the tip to 3.x - 1.41 mm: it is held at the limit instead.
+        const s = { ...settings(tight), retractDistance: 2 };
+        const path = turnProfileToolpath(tight, drilled, { outer: STEPPED, inner: blind }, s);
+        const limit = turnInwardLimit(tight, 3);
+        expect(Math.min(...path.moves.filter((m) => m.kind !== 'speed').map((m) => m.to.x))).toBeGreaterThanOrEqual(limit - 1e-9);
+        expect(path.moves.some((m) => m.kind === 'rapid' && Math.abs(m.to.x - limit) < 1e-9)).toBe(true);
+        const sim = new TurnSimulation({ stock: drilled, operations: [{ id: 'a', name: 'Bore', tool: tight, path: turnToolpath(path), inside: true }] });
+        sim.seek(sim.totalTime);
+        expect(sim.collisions).toEqual([]);
+        expect(turnCompare(sim, { outer: [{ z: 0, x: 10 }, { z: -39.5, x: 10 }], inner: blind }, 0.002).gougeCells).toBe(0);
+        // Nothing beyond the bore anywhere: the far side of each slice is the same ring.
+        for (let i = 0; i < sim.columns; i++) {
+            const z = sim.zAt(i);
+            if (z < -0.01 && z > -19.99) {
+                expect(sim.inner[i]).toBeLessThanOrEqual(turnPathAt(blind.slice(0, 4), z, 'max') + 1e-9);
+            }
+        }
+    });
+});
+

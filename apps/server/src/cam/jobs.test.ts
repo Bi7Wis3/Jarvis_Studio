@@ -509,9 +509,10 @@ function turnSetup(mesh: { positions: Float32Array; indices: Uint32Array } = sha
     const tools = new ToolStore(join(dir, `${Math.random()}.json`));
     const library = tools.addLibrary('Lathe');
     tools.saveTool(library.id, newTool('turning general', 'g', 1));
-    // A small boring bar: a 2 mm inscribed-circle insert on a bar 2.5 mm across from its tip.
+    // A small boring bar: a 1.5 mm inscribed-circle insert (reaching 2.63 mm across with its far corner) on a bar
+    // 2.5 mm across from its tip.
     const bar = newTool('turning boring', 'b', 5);
-    bar.insert = { ...bar.insert, shape: 'D', diameter: 2, 'corner-radius': 0.2 };
+    bar.insert = { ...bar.insert, shape: 'D', diameter: 1.5, 'corner-radius': 0.2 };
     bar.turningHolder = { ...bar.turningHolder, 'cutting-width': 2.5, 'shank-width': 2 };
     tools.saveTool(library.id, bar);
     tools.saveTool(library.id, newTool('turning grooving', 'r', 2));

@@ -4,6 +4,7 @@ import {
     turnSingleGrooveToolpath, turnUndercuts, type TurnSingleGrooveSettings,
 } from './turnGroove';
 import { boringTool, feedSegments, generalTool, gouge, groovingTool, LATHE, millTool, mirrorPath, UNDERCUT } from './turnFixtures';
+import { turnInwardLimit, turnToolReach } from './turnCutter';
 import { turnStock, turnToolModel, type TurnPath, type TurnPoint } from './turning';
 
 const tool = groovingTool(2, 0.1);
@@ -141,7 +142,10 @@ describe('inside grooves', () => {
         }
     });
 
-    it('pecks inside too', () => {
+    it('pecks inside too, a long peck retract held off the far wall', () => {
+        const long = turnSingleGrooveToolpath(bar, tube, s({ usePecking: true, peckingDepth: 1, peckingRetract: 4 }));
+        const limit = turnInwardLimit(bar, 5);
+        expect(Math.min(...long.moves.filter((m) => m.kind !== 'speed').map((m) => m.to.x))).toBeGreaterThanOrEqual(limit - 1e-9);
         const path = turnSingleGrooveToolpath(bar, tube, s({ usePecking: true, peckingDepth: 1, peckingRetract: 0.3 }));
         expect(insertGouge(mirrorPath(path), mirrored, 2, 0.1, { radial: 0, axial: 0 }, -10)).toBeLessThanOrEqual(1e-7);
         // Peck retracts go back inward.
@@ -160,7 +164,13 @@ describe('inside grooves', () => {
         expect(() => turnSingleGrooveToolpath(bar, tube, s({ grooveBottomRadius: 10 }))).toThrow(/outside the stock/);
         const fat = groovingTool(2, 0.1);
         fat.turningHolder = { ...fat.turningHolder, 'cutting-width': 9.5 };
-        expect(() => turnSingleGrooveToolpath(fat, tube, s())).toThrow(/does not fit the hole/);
+        expect(() => turnSingleGrooveToolpath(fat, tube, s())).toThrow(/does not fit the 10 mm hole/);
+        // A bar that fits by its cutting width, but the insert is 9.5 mm deep: it would cut the far side.
+        const deep = groovingTool(2, 0.1);
+        deep.turningHolder = { ...deep.turningHolder, 'cutting-width': 4 };
+        deep.insert = { ...deep.insert, 'head-length': 9.5 };
+        expect(turnToolReach(deep)).toBeCloseTo(9.5, 9);
+        expect(() => turnSingleGrooveToolpath(deep, tube, s())).toThrow(/does not fit the 10 mm hole.*reaches 9.5 mm.*needs 10.51 mm of room/);
         expect(() => turnSingleGrooveToolpath(bar, turnStock(20, 40, 0.5, 10, 8.5), s())).toThrow(/behind the bottom of the hole/);
     });
 
@@ -168,11 +178,17 @@ describe('inside grooves', () => {
         // Bore 8 mm, a groove out to 12 mm from Z -8 to -12, then 7 mm on; a tube drilled 6 mm through.
         const bore: TurnPoint[] = [{ z: 0, x: 4 }, { z: -8, x: 4 }, { z: -8, x: 6 }, { z: -12, x: 6 }, { z: -12, x: 3.5 }, { z: -25, x: 3.5 }];
         const drilled = turnStock(20, 40, 0.5, 6);
-        const ps = { ...newTurnProfileGrooveSettings(bar, drilled, LATHE), machineInside: true, startRadius: 3 };
-        const path = turnProfileGrooveToolpath(bar, drilled, { outer: [{ z: 0, x: 10 }, { z: -25, x: 10 }], inner: bore }, boringTool(0.2), ps);
+        // A small inside grooving bar: insert 2.5 mm deep on a bar 4 mm across, fitting the 6 mm hole.
+        const small = groovingTool(2, 0.1);
+        small.turningHolder = { ...small.turningHolder, 'cutting-width': 4 };
+        small.insert = { ...small.insert, 'head-length': 2.5 };
+        const ps = { ...newTurnProfileGrooveSettings(small, drilled, LATHE), machineInside: true, startRadius: 3 };
+        const path = turnProfileGrooveToolpath(small, drilled, { outer: [{ z: 0, x: 10 }, { z: -25, x: 10 }], inner: bore }, boringTool(0.2), ps);
         const flipped = bore.map((p) => ({ z: p.z, x: -p.x }));
         expect(insertGouge(mirrorPath(path), flipped, 2, 0.1, { radial: 0, axial: 0 }, -10)).toBeLessThanOrEqual(1e-7);
         expect(Math.max(...feedSegments(path).map((f) => f.to.x))).toBeCloseTo(6, 3);
-        expect(() => turnProfileGrooveToolpath(bar, drilled, { outer: [{ z: 0, x: 10 }, { z: -25, x: 10 }], inner: bore }, generalTool(0.4), ps)).toThrow(/boring/);
+        expect(() => turnProfileGrooveToolpath(small, drilled, { outer: [{ z: 0, x: 10 }, { z: -25, x: 10 }], inner: bore }, generalTool(0.4), ps)).toThrow(/boring/);
+        // The 6 mm deep insert of the other bar would reach the far side of this hole.
+        expect(() => turnProfileGrooveToolpath(bar, drilled, { outer: [{ z: 0, x: 10 }, { z: -25, x: 10 }], inner: bore }, boringTool(0.2), ps)).toThrow(/does not fit the 6 mm hole/);
     });
 });

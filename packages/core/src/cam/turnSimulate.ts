@@ -3,120 +3,16 @@
 // nose circles and the flat-sided body behind them, worked out exactly at each slice's middle (not by stepping along
 // the move). The player's timeline (times, positions, operations) works as the milling simulation's.
 
-import { unitScale, type Vec3 } from './job';
+import type { Vec3 } from './job';
 import {
     CELL_GOUGE, CELL_REST, CELL_TO_SIZE, type Collision, type CollisionKind, type Comparison, type Distances, type OperationSummary,
     type Position, type TimelineMove,
 } from './simulate';
 import type { Toolpath } from './toolpath';
-import { isTurning, num, str, type CamTool } from './tools';
+import type { CamTool } from './tools';
+import { turnCutter, type TurnCircle, type TurnCutter } from './turnCutter';
 import { turnPathAt } from './turnEnvelope';
-import { turnHoleAt, turnToolModel, type TurnPoint, type TurnProfile, type TurnStock } from './turning';
-
-// ---- The cutter ----
-
-export interface TurnCircle {
-    z: number;
-    x: number;
-    r: number;
-}
-
-/** A turning tool in the lathe plane, relative to its programmed point (see turning.ts), X towards the tool's back. */
-export interface TurnCutter {
-    /** The nose circles. */
-    circles: TurnCircle[];
-    /** The insert's flat-sided body behind the nose as a convex polygon (z, x); empty for a round insert. */
-    body: TurnPoint[];
-    /** The holder (or the boring bar, or the grooving blade) as a convex polygon; null when the tool does not give it. */
-    holder: TurnPoint[] | null;
-    /** False for threading inserts: a thread is a helix, which a body of revolution cannot show. */
-    cuts: boolean;
-    /** Inside work: X is mirrored, the tool reaching outwards from the bore. */
-    inside: boolean;
-}
-
-const RAD = Math.PI / 180;
-
-/**
- * The insert and holder of a turning tool as the simulation cuts with them. General and boring inserts: the nose
- * circle and the two cutting edges at the holder's lead angle and the insert's end angle, as long as the insert's
- * sides less the nose. Grooving inserts: the width with its two corner radii, as deep as the insert's head length.
- * The holder is a rectangle from the holder's cutting width and head length beyond the insert (outside tools), the
- * bar from the cutting width along Z (boring), or the blade as wide as the insert (grooving).
- */
-export function turnCutter(tool: CamTool, inside = false): TurnCutter {
-    if (!isTurning(tool.type)) {
-        throw new Error(`The turning simulation needs a turning tool, not a ${tool.type || 'tool without a type'}`);
-    }
-    const m = turnToolModel(tool, 0);
-    const k = unitScale(tool);
-    const r = m.noseRadius;
-    const mirrored = inside || m.inside;
-    const h = tool.turningHolder;
-    const across = num(h, 'cutting-width') * k;
-    const head = num(h, 'head-length') * k || across;
-    let circles: TurnCircle[] = [];
-    let body: TurnPoint[] = [];
-    let holder: TurnPoint[] | null = null;
-    let cuts = true;
-    const ic = num(tool.insert, 'diameter', 6.35) * k;
-    if (m.kind === 'grooving') {
-        const w = m.width;
-        const deep = Math.max(num(tool.insert, 'head-length') * k, r + 0.1) || 3 * w;
-        circles = r > 0 ? (w - 2 * r > 1e-9 ? [{ z: r, x: r, r }, { z: w - r, x: r, r }] : [{ z: w / 2, x: r, r }]) : [];
-        body = r > 0
-            ? [{ z: 0, x: r }, { z: r, x: 0 }, { z: w - r, x: 0 }, { z: w, x: r }, { z: w, x: deep }, { z: 0, x: deep }]
-            : [{ z: 0, x: 0 }, { z: w, x: 0 }, { z: w, x: deep }, { z: 0, x: deep }];
-        if (head > 0 && across > 0) {
-            holder = [{ z: 0, x: deep }, { z: w, x: deep }, { z: w, x: deep + head }, { z: 0, x: deep + head }];
-        }
-    } else if (m.kind === 'threading') {
-        cuts = false;
-        const half = Math.tan(m.threadAngle / 2 * RAD);
-        const deep = Math.max(ic * 0.6, 1);
-        body = [{ z: -deep * half, x: deep }, { z: 0, x: 0 }, { z: deep * half, x: deep }];
-    } else {
-        const C = { z: r, x: r };
-        const shape = str(tool.insert, 'shape', 'C');
-        if (m.includedAngle >= 180 || shape === 'R') {
-            circles = [{ z: r, x: r, r }];
-        } else {
-            const L = m.leadAngle * RAD;
-            const E = m.endAngle * RAD;
-            const inc = m.includedAngle * RAD;
-            const side = shape === 'T' ? ic * Math.sqrt(3) : ic / Math.sin(inc);
-            const along = Math.max(side - (r > 0 ? r / Math.tan(inc / 2) : 0), 0.1);
-            const tm = { z: C.z - r * Math.sin(L), x: C.x - r * Math.cos(L) };
-            const tt = { z: C.z + r * Math.sin(E), x: C.x - r * Math.cos(E) };
-            body = [tm, { z: tm.z - along * Math.cos(L), x: tm.x + along * Math.sin(L) }, { z: tt.z + along * Math.cos(E), x: tt.x + along * Math.sin(E) }, tt];
-            if (r > 0) {
-                circles = [{ z: r, x: r, r }];
-            }
-        }
-        const xs = [...body.map((p) => p.x), ...circles.map((c) => c.x + c.r)];
-        const zs = [...body.map((p) => p.z), ...circles.flatMap((c) => [c.z - c.r, c.z + c.r])];
-        const top = Math.max(...xs);
-        const front = Math.min(...zs);
-        const back = Math.max(...zs);
-        if (across > 0) {
-            if (m.kind === 'boring') {
-                // The bar runs along Z out of the bore: its far side the cutting width from the tip.
-                const thick = Math.min(num(h, 'shank-width') * k || across / 2, across);
-                const reach = Math.max(num(h, 'overall-length') * k, head, 10);
-                holder = [{ z: back, x: across - thick }, { z: back, x: across }, { z: back + reach, x: across }, { z: back + reach, x: across - thick }];
-            } else {
-                holder = [{ z: front, x: top }, { z: front + across, x: top }, { z: front + across, x: top + head }, { z: front, x: top + head }];
-            }
-        }
-    }
-    if (mirrored) {
-        const flip = (p: TurnPoint) => ({ z: p.z, x: -p.x });
-        circles = circles.map((c) => ({ ...c, x: -c.x }));
-        body = body.map(flip);
-        holder = holder ? holder.map(flip) : null;
-    }
-    return { circles, body, holder, cuts, inside: mirrored };
-}
+import { turnHoleAt, type TurnPoint, type TurnProfile, type TurnStock } from './turning';
 
 // ---- Shapes swept along a move, cut by the line of one slice ----
 
