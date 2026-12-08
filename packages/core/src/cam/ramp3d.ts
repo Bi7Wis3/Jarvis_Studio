@@ -6,7 +6,7 @@
 
 import type { P2 } from './geometry';
 import { resolveHeights, type JobGeometry, type OperationBase, type Vec3 } from './job';
-import { THIN, checkFeeds, clearAbove, endRound, enterAt, fieldFor, follow, leave, millingTool, new3dBase, round4, runStep, stockLeft, tipAt } from './link3d';
+import { checkFeeds, clearAbove, endRound, enterAt, fieldFor, follow, leave, millingTool, new3dBase, round4, runStep, stockLeft, tipAt } from './link3d';
 import { clipLoop, inRest, limitsOf, restPieces, slopeAt, slopePieces } from './limits3d';
 import { pathWriter } from './moves';
 import { insideRegion, loopLength, regionLoops, segmentInside, startNearest, toLoops, toSegment } from './offset';
@@ -229,10 +229,11 @@ export function rampToolpath(op: RampOperation, g: JobGeometry, surface: Surface
                 const x = a[0] + (b[0] - a[0]) * t;
                 const y = a[1] + (b[1] - a[1]) * t;
                 return [x, y, ride(x, y, wanted(i, t))];
-            }, a, b, tolerance / 4, endRound(profile), out);
+            }, a, b, tolerance / 8, endRound(profile), out);
             out.push(b);
         }
-        return thinPoints(out, tolerance * THIN);
+        // The outlines already use up to half the tolerance: the rest is shared so the whole stays inside it.
+        return thinPoints(out, tolerance * 0.3);
     };
 
     const w = pathWriter(op.linking);
