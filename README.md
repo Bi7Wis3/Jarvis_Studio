@@ -63,10 +63,13 @@ and speech input, install Python 3 and run **Set up voice and speech** from the 
     the studio builds the round from its true sections, also round a hole's rim that runs across several faces.
   - Threads can be shown fully modelled or as a light helix drawn on the hole or shaft while the model stays plain.
     A tapped hole that comes out through a sloped or rounded face is threaded right through, as a tap would cut it.
+    A hole drilled into a round wall is threaded from its mouth there, though that edge is no circle.
 - **Reference geometry:** planes (offset, at an angle, through points, or square to a curve at a point of it), axes
   and points, including points on a helix or spaced along it.
 - **Feature tree:** sketches sit under the features that use them, folders group steps, the Solid Bodies folder
-  lists the bodies, and steps can be hidden, suppressed, rolled back and reordered. Every step opens in a form.
+  lists the bodies, and steps can be hidden, suppressed, rolled back and reordered. Every step opens in a form. A build
+  the model has moved on from is stopped at its next step, and the state now wanted is built beside a slow step still
+  running, so rolling back does not wait for it.
 - **What Jarvis builds is yours to edit:** plates, panels and stencils come as a base sketch with an extrude, one
   named sketch per feature, cuts, patterns for repeated holes and pads, and fillet and chamfer steps. A sketch Jarvis
   wrote opens fully defined, with relations and dimensions from the origin. Code is kept for forms that sketches and

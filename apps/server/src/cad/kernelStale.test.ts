@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { DEFAULT_PRINT, type Shape, type Vec3 } from '@jarvis/core';
+import { DEFAULT_PRINT, type Feature, type Shape, type Vec3 } from '@jarvis/core';
 import { CadJobDropped, CadKernel, type MeshData } from './kernel.js';
 
 const SLOW = 600_000;
@@ -52,6 +52,56 @@ describe('queued mesh jobs of a state edited again', () => {
         const quick: MeshData[] = [];
         await kernel.mesh(box(11), DEFAULT_PRINT, undefined, 'normal', { interim: (mesh) => quick.push(mesh) });
         expect(quick).toHaveLength(0);
+    }, SLOW);
+});
+
+describe('a mesh job running for a state edited again', () => {
+    // A plate with a row of holes: each hole a step of its own, so the build has many places to stop.
+    const plate = (holes: number): { shape: Shape; features: Feature[] } => ({
+        shape: { kind: 'box', size: [200, 10, 30] as Vec3, radius: 0 },
+        features: Array.from({ length: holes }, (_, i) => ({
+            id: `h${i}`, op: 'hole', spec: { kind: 'plain', diameter: 2 }, position: [-95 + 3 * i, 5, 0], direction: [0, -1, 0],
+        })) as Feature[],
+    });
+
+    it('is stopped between steps when another job waits, and goes on from there when asked again', async () => {
+        const own = CadKernel.start();
+        try {
+            await own.mesh(box(5), DEFAULT_PRINT);
+            let wanted = true;
+            const long = own.mesh(plate(60), DEFAULT_PRINT, undefined, 'normal', { stale: () => !wanted });
+            const outcome = long.then(() => 'built', (e: unknown) => e);
+            // Let it get going, then want something else: the rolled-back state, say.
+            await new Promise((r) => setTimeout(r, 300));
+            wanted = false;
+            const started = Date.now();
+            await expect(own.mesh(plate(2), DEFAULT_PRINT)).resolves.toBeTruthy();
+            const waited = Date.now() - started;
+            expect(await outcome).toBeInstanceOf(CadJobDropped);
+            // Asked again, the long one builds (from the steps it had reached) and is whole.
+            const again = Date.now();
+            const whole = await own.mesh(plate(60), DEFAULT_PRINT);
+            expect(whole.indices.length).toBeGreaterThan(0);
+            console.log(`waited ${waited} ms for the short job; the long one then took ${Date.now() - again} ms`);
+        } finally {
+            await own.close();
+        }
+    }, SLOW);
+
+    it('runs to its end when someone without a stale check waits for it too', async () => {
+        const own = CadKernel.start();
+        try {
+            await own.mesh(box(5), DEFAULT_PRINT);
+            let wanted = true;
+            const long = own.mesh(plate(30), DEFAULT_PRINT, undefined, 'normal', { stale: () => !wanted });
+            const exported = own.mesh(plate(30), DEFAULT_PRINT);
+            await new Promise((r) => setTimeout(r, 200));
+            wanted = false;
+            await expect(own.mesh(plate(2), DEFAULT_PRINT)).resolves.toBeTruthy();
+            await expect(long).resolves.toBe(await exported);
+        } finally {
+            await own.close();
+        }
     }, SLOW);
 });
 

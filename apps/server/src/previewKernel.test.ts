@@ -13,6 +13,9 @@ class FakeKernel {
     jobs: { resolve: (m: MeshData) => void }[] = [];
     previews = 0;
 
+    /** Set by a test: the job running is one nobody wants, held up in a slow step. */
+    stuck = false;
+
     get busy(): boolean {
         return this.jobs.length > 0;
     }
@@ -64,5 +67,35 @@ describe('the kernel a tool preview is built by', () => {
         expect(main.busy).toBe(false);
         await service.preview(part('a', 4), project(4, 6), range);
         expect([main.previews, spare.previews]).toEqual([3, 1]);
+    });
+});
+
+describe('a build for the view that waits behind a slow step nobody wants', () => {
+    it('is built by the spare kernel meanwhile, and the main kernel then drops its own', async () => {
+        const main = new FakeKernel();
+        const spare = new FakeKernel();
+        const shown: (string | null)[] = [];
+        const stale: (() => boolean)[] = [];
+        main.mesh = (...args: unknown[]) => {
+            stale.push((args[4] as { stale: () => boolean }).stale);
+            return new Promise((resolve) => main.jobs.push({ resolve }));
+        };
+        const service = new MeshService(main as unknown as CadKernel, (status) => shown.push(status.keys.a ?? null), () => spare as unknown as CadKernel);
+        const one: Project = { name: 'One', parts: [part('a', 1)], view: { ...DEFAULT_VIEW } };
+        // The full part: asked of the main kernel, which is long at it.
+        service.update(one);
+        await tick();
+        expect(spare.jobs).toHaveLength(0);
+        // Rolled back to before the fillet: the main kernel is stuck in the step it was on.
+        main.stuck = true;
+        service.update({ ...one, view: { ...DEFAULT_VIEW, rollback: { partId: 'a', count: 0 } } });
+        await new Promise((resolve) => setTimeout(resolve, 1000));
+        expect(spare.jobs).toHaveLength(1);
+        spare.jobs.shift()!.resolve(mesh());
+        await tick();
+        await tick();
+        // The rolled-back part is shown, and the main kernel's copy of that build is no longer wanted.
+        expect(shown[shown.length - 1]).toBeTruthy();
+        expect(stale[stale.length - 1]()).toBe(true);
     });
 });

@@ -10,6 +10,7 @@ import type { DxfEntity } from '../export/dxf.js';
 import { Worker } from 'node:worker_threads';
 import type { Feature, Part, PrintSettings, Project } from '@jarvis/core';
 import { meshKey } from './key.js';
+import { CancelFlag } from './cancel.js';
 import { qualityKey, type MeshQuality } from './meshQuality.js';
 import type { CombineContext } from './context.js';
 import type { WorkerRequest, WorkerResponse } from './worker.js';
@@ -136,12 +137,15 @@ const featureNames = (part: Pick<Part, 'features'>): string =>
 
 /** Another caller of a mesh job: it keeps a queued job from being dropped unless it may be dropped too, and hears its interim mesh. */
 function join(job: Partial<Job>, options: MeshOptions, queued: boolean, running: boolean): void {
-    if (queued) {
+    // (A running job counts too: one a caller without `stale` waits for is not stopped half way.)
+    if (queued || running) {
         if (options.stale && job.stale) {
             job.stale.push(options.stale);
         } else {
             delete job.stale;
         }
+    }
+    if (queued) {
         if (options.interim && job.request?.type === 'mesh') {
             job.request = { ...job.request, interim: true };
         }
@@ -155,6 +159,8 @@ export class CadKernel {
     /** Mutable so tests can shorten it. */
     timeoutMs: number;
     private readonly cacheSize: number;
+    /** Tells the worker to stop the job running (cancel.ts). */
+    private readonly cancel = new CancelFlag();
     private readonly cache = new Map<string, CacheEntry>();
     private readonly projections = new Map<string, Promise<ModelSketch>>();
     private readonly entityCache = new Map<string, Promise<MateEntityAnswer[]>>();
@@ -366,6 +372,14 @@ export class CadKernel {
     }
 
     /** Whether a job is running or waiting. */
+    /**
+     * Whether the job running is one nobody wants any more. It stops at its next step (pump), but a step runs in one
+     * go inside the kernel and a slow one (a long fillet, a modelled thread) holds the worker until it ends.
+     */
+    get stuck(): boolean {
+        return !!this.current?.job.stale?.length && this.current.job.stale.every((stale) => stale());
+    }
+
     get busy(): boolean {
         return this.current !== null || this.queue.length > 0;
     }
@@ -401,8 +415,8 @@ export class CadKernel {
         const typescript = import.meta.url.endsWith('.ts');
         const progress = this.tracker.mailbox.buffer;
         const worker = typescript
-            ? new Worker(new URL('./workerDev.mjs', import.meta.url), { workerData: { progress, entry: new URL('./worker.ts', import.meta.url).href } })
-            : new Worker(new URL('./worker.js', import.meta.url), { workerData: { progress } });
+            ? new Worker(new URL('./workerDev.mjs', import.meta.url), { workerData: { progress, cancel: this.cancel.buffer, entry: new URL('./worker.ts', import.meta.url).href } })
+            : new Worker(new URL('./worker.js', import.meta.url), { workerData: { progress, cancel: this.cancel.buffer } });
         this.worker = worker;
         this.ready = false;
         worker.on('message', (message: WorkerResponse) => this.onMessage(worker, message));
@@ -451,6 +465,8 @@ export class CadKernel {
                     : 'entities' in message ? message.entities : 'measured' in message ? message.measured
                     : 'interferences' in message ? message.interferences : 'outline' in message ? message.outline
                     : 'drawing' in message ? message.drawing : 'camGeometry' in message ? message.camGeometry : message.step);
+        } else if (message.cancelled) {
+            current.job.reject(new CadJobDropped());
         } else {
             current.job.reject(new CadBuildError(message.error, message.partial));
         }
@@ -500,6 +516,10 @@ export class CadKernel {
     }
 
     private pump(): void {
+        // The job running, when nobody wants its result any more and another waits: stopped at its next step.
+        if (this.current && this.queue.length && this.current.job.stale?.length && this.current.job.stale.every((stale) => stale())) {
+            this.cancel.ask(this.current.id);
+        }
         if (!this.worker || !this.ready || this.current) {
             return;
         }

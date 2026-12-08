@@ -63,6 +63,9 @@ export function buildsAfter(part: Pick<Part, 'features'>, index: number): boolea
     return (part.features ?? []).some((f, i) => i > index && !f.suppressed && !REFERENCE_OPS.has(f.op));
 }
 
+/** A view build still waiting this long behind a job nobody wants is given to the spare kernel too. */
+const SPARE_AFTER_MS = 700;
+
 export class MeshService {
     private meshes = new Map<string, MeshData>();
     private encoded = new Map<string, Buffer>();
@@ -387,12 +390,56 @@ export class MeshService {
         return answer;
     }
 
+    /**
+     * The mesh from the kernel. A build for the view (one with `stale`) that waits behind a job nobody wants any more,
+     * held up in a slow step, is also given to the spare kernel: the model rolled back, say, is then shown without
+     * waiting for a fillet of the full part to end. The first answer is taken.
+     */
+    private meshOf(key: string, part: Part, print: NonNullable<Project['print']>, context: CombineContext | undefined,
+        quality: MeshQuality, options?: MeshOptions): Promise<MeshData> {
+        if (!this.spare || !options?.stale) {
+            return this.kernel.mesh(part, print, context, quality, options);
+        }
+        const spare = this.spare;
+        // Whichever kernel is second finds the mesh there and drops its own build.
+        const racing: MeshOptions = { ...options, stale: () => options.stale!() || this.meshes.has(key) };
+        return new Promise((resolve, reject) => {
+            let open = 1;
+            let done = false;
+            const timer = setInterval(() => {
+                if (!done && this.kernel.stuck && !racing.stale!()) {
+                    clearInterval(timer);
+                    open += 1;
+                    spare().mesh(part, print, context, quality, racing).then(win, lose);
+                }
+            }, SPARE_AFTER_MS);
+            const win = (mesh: MeshData): void => {
+                if (!done) {
+                    done = true;
+                    clearInterval(timer);
+                    resolve(mesh);
+                }
+            };
+            const lose = (error: unknown): void => {
+                open -= 1;
+                // One kernel dropping its build while the other still works on it is no answer yet.
+                if (done || (open > 0 && error instanceof CadJobDropped)) {
+                    return;
+                }
+                done = true;
+                clearInterval(timer);
+                reject(error);
+            };
+            this.kernel.mesh(part, print, context, quality, racing).then(win, lose);
+        });
+    }
+
     private async build(part: Part, print: NonNullable<Project['print']>, context?: CombineContext,
         quality: MeshQuality = this.quality, options?: MeshOptions): Promise<string> {
         const key = this.key(part, print, context, quality);
         if (!this.meshes.has(key)) {
             try {
-                this.remember(key, await this.kernel.mesh(part, print, context, quality, options));
+                this.remember(key, await this.meshOf(key, part, print, context, quality, options));
             } catch (error) {
                 // Show the solid up to the failing step, so a broken feature does not make the part vanish.
                 if (error instanceof CadBuildError && error.partial) {

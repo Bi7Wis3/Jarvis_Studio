@@ -8,7 +8,7 @@ import type { ViewGeometry } from '@jarvis/core/drawingCompose';
 import type { DxfEntity } from '../export/dxf.js';
 import { findInterferences, type Interference, type InterferenceOptions } from './interference.js';
 import { measureExact, type MeasureExactResult, type MeasureRef } from './measureExact.js';
-import { parentPort } from 'node:worker_threads';
+import { parentPort, workerData } from 'node:worker_threads';
 import { exportSTEP, type Shape3D } from 'replicad';
 import { DEFAULT_PRINT, effectivePart, type Feature, type Part, type PrintSettings, type Project } from '@jarvis/core';
 import { combineContext, type CombineContext } from './context.js';
@@ -23,6 +23,8 @@ import type { ModelQuery, ModelSketch, PlaneFrame3 } from '@jarvis/core/projecti
 import { freecadMacro, type FreecadExport } from '../export/freecadMacro.js';
 import type { BodyRecord } from './bodies.js';
 import { startProgress, type WorkerProgress } from './progress.js';
+import { CadCancelled, CancelFlag } from './cancel.js';
+import { cancelTap } from './progressTap.js';
 import { runImport, type ImportJob, type ImportJobResult } from '../import/job.js';
 import { withGraphics } from '../import/graphics.js';
 import { interimMesh } from './interimMesh.js';
@@ -75,7 +77,7 @@ export type WorkerResponse =
     | { id: number; ok: true; outline: DxfEntity[] }
     | { id: number; ok: true; drawing: ViewGeometry }
     | { id: number; ok: true; camGeometry: OperationGeometry }
-    | { id: number; ok: false; error: string; partial?: MeshData }
+    | { id: number; ok: false; error: string; partial?: MeshData; cancelled?: true }
     /** Before the answer to a mesh job: a coarse mesh of the same solid to show meanwhile. */
     | { id: number; interim: MeshData };
 
@@ -84,6 +86,8 @@ if (!port) {
     throw new Error('cad/worker.ts must run in a worker thread');
 }
 const progress = startProgress(port);
+const cancelBuffer: unknown = (workerData as { cancel?: unknown } | null)?.cancel;
+const cancel = cancelBuffer instanceof SharedArrayBuffer ? new CancelFlag(cancelBuffer) : null;
 
 interface Built {
     shape: Shape3D | null;
@@ -168,6 +172,12 @@ async function step(project: Project): Promise<Uint8Array> {
 
 async function handle(request: WorkerRequest): Promise<void> {
     progress.begin(request.id);
+    // The kernel stops a build whose result is no longer wanted (cancel.ts): looked at before every step.
+    cancelTap.check = cancel ? () => {
+        if (cancel.asked(request.id)) {
+            throw new CadCancelled();
+        }
+    } : null;
     try {
         if (request.type === 'mesh' || request.type === 'change') {
             // A preview also gets the mesh of what the steps of its range do.
@@ -258,7 +268,9 @@ async function handle(request: WorkerRequest): Promise<void> {
                 [bytes.buffer as ArrayBuffer]);
         }
     } catch (e) {
-        port!.postMessage({ id: request.id, ok: false, error: errorMessage(e) } satisfies WorkerResponse);
+        port!.postMessage({ id: request.id, ok: false, error: errorMessage(e), ...(e instanceof CadCancelled ? { cancelled: true as const } : {}) } satisfies WorkerResponse);
+    } finally {
+        cancelTap.check = null;
     }
 }
 

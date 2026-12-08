@@ -32,7 +32,7 @@ import {
 export { threadEdge } from './thread.js';
 import { toleranceFor, type MeshQuality } from './meshQuality.js';
 import { toolTap, type StepWatch, type ToolCopies } from './changeTap.js';
-import { progressTap } from './progressTap.js';
+import { cancelTap, progressTap } from './progressTap.js';
 import {
     extrudeRange, extrudeSketch, extrudeTool, isPlainExtrude, loftSketches, pathWire, revolveSketch, sweepProfile, throughRange,
     type SketchFrame,
@@ -1717,6 +1717,8 @@ export function buildPartial(part: PartSpec, print: PrintSettings, context?: Com
         if (feature.suppressed || index < start) {
             continue;
         }
+        // A build nobody wants any more stops here (the steps so far are kept in the prefix cache).
+        cancelTap.check?.();
         const was = solidsOf(shape);
         const marks = state.ghosts.length;
         try {

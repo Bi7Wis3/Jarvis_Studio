@@ -8,3 +8,6 @@
 export const progressTap: {
     on: ((index: number, step: { id: string; name?: string; op: string }, start: number, total: number, depth: number) => void) | null;
 } = { on: null };
+
+/** Called before every step that is built (not for cached ones): throws to stop a build nobody wants any more (cancel.ts). */
+export const cancelTap: { check: (() => void) | null } = { check: null };
