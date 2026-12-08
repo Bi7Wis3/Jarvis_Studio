@@ -109,10 +109,11 @@ function sameArea(a: Region2, b: Region2, within: number): boolean {
  * already cut (or at the loop's start). `first` brings the tool down into the area for the first loop and says where
  * it is; null plunges at the first loop's start. With `ramp`, a loop that can only be reached from above is entered by
  * running down along the loop itself from the height `from` at `angle` degrees, never by a straight plunge; a loop
- * too short for that (less than `least` across, or more than 500 laps) is left out. Returns how many were left out.
+ * too short for that (less than `least` across, or more than 500 laps) is left out. With `air` (rest roughing), such a
+ * loop is first entered straight down at a point of it where `air` says nothing stands. Returns how many were left out.
  */
 export function cutAreaLoops(w: PathWriter, h: Record<HeightName, number>, f: Feeds, area: Region2, loops: AreaLoop[], z: number,
-    first: () => P2 | null, ramp?: { from: number; angle: number; least: number }): number {
+    first: () => P2 | null, ramp?: { from: number; angle: number; least: number }, air?: (q: P2) => boolean): number {
     let skipped = 0;
     const left = [...loops];
     const cut: P2[][] = [];
@@ -133,7 +134,7 @@ export function cutAreaLoops(w: PathWriter, h: Record<HeightName, number>, f: Fe
             });
         }
         const loop = left.splice(pick, 1)[0];
-        const pts = down ? startNearest(loop.pts, down) : loop.pts;
+        let pts = down ? startNearest(loop.pts, down) : loop.pts;
         const start: Vec3 = [pts[0][0], pts[0][1], z];
         if (down && segmentInside(down, pts[0], [area])) {
             w.feed('cut', start, f.cutting);
@@ -142,7 +143,11 @@ export function cutAreaLoops(w: PathWriter, h: Record<HeightName, number>, f: Fe
             if (from) {
                 enterAt(w, h, f, [from[0], from[1], z]);
             }
-            if (!from && ramp && ramp.from > z + 1e-9) {
+            const open = !from && air ? pts.findIndex(air) : -1;
+            if (open >= 0) {
+                pts = [...pts.slice(open), ...pts.slice(0, open)];
+                enterAt(w, h, f, [pts[0][0], pts[0][1], z]);
+            } else if (!from && ramp && ramp.from > z + 1e-9) {
                 if (!rampAlong(w, h, f, pts, ramp.from, z, ramp.angle, ramp.least)) {
                     skipped++;
                     continue;

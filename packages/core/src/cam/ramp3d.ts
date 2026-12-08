@@ -1,11 +1,15 @@
 // 3D ramp: the contour strategy's wall finishing with the tool coming down along the wall all the time. Each turn
 // starts on one level's outline and ends on the next one's, so there are no stepdowns to leave a mark.
+// With a machining boundary, slope limits or rest machining (limits3d.ts), an outline they leave whole is ramped as
+// before, a turn down to the next one only where all of it lies within them; an outline they cut open is cut in
+// pieces at its own level, as Contour does, never ramped through what was cut away.
 
 import type { P2 } from './geometry';
 import { resolveHeights, type JobGeometry, type OperationBase, type Vec3 } from './job';
-import { THIN, checkFeeds, clearAbove, endRound, enterAt, fieldFor, follow, leave, millingTool, new3dBase, round4, runStep, stockLeft } from './link3d';
+import { THIN, checkFeeds, clearAbove, endRound, enterAt, fieldFor, follow, leave, millingTool, new3dBase, round4, runStep, stockLeft, tipAt } from './link3d';
+import { clipLoop, inRest, limitsOf, restPieces, slopeAt, slopePieces } from './limits3d';
 import { pathWriter } from './moves';
-import { loopLength, regionLoops, startNearest, toLoops, toSegment } from './offset';
+import { insideRegion, loopLength, regionLoops, segmentInside, startNearest, toLoops, toSegment } from './offset';
 import { densify, levelRegions, thinPoints, type Surface3d } from './surface3d';
 import { filletRadius, newFillets, type FilletParams } from './fillet3d';
 import { depthLevels, type Toolpath } from './toolpath';
@@ -84,7 +88,8 @@ interface Loop {
     used: boolean;
 }
 
-export function rampToolpath(op: RampOperation, g: JobGeometry, surface: Surface3d): Toolpath {
+/** `boundary`: the closed outlines of a selection boundary. */
+export function rampToolpath(op: RampOperation, g: JobGeometry, surface: Surface3d, boundary?: P2[][]): Toolpath {
     const { profile } = millingTool(op.tool, 'Ramp');
     const p = op.ramp;
     if (!(p.maxStepdown > 0)) {
@@ -124,17 +129,60 @@ export function rampToolpath(op: RampOperation, g: JobGeometry, surface: Surface
         return Math.max(wanted, need <= wanted + slack ? wanted : need, h.bottom);
     };
     const tolerance = Math.max(p.tolerance, 0.000001);
+    const { allowed, slope, rest } = limitsOf(op, g, surface, profile.radius, tolerance, boundary, { profile, radial, axial });
+    const limited = !!(allowed || slope || rest);
+    const tip = (x: number, y: number) => tipAt({ field, grid }, x, y);
+    /** Whether the tool's centre at a point is within the boundary, the slope range and the rest areas. */
+    const keep = (x: number, y: number): boolean => (!allowed || allowed.some((r) => insideRegion([x, y], r)))
+        && (!slope || (() => {
+            const a = slopeAt(tip, x, y);
+            return a >= slope.from - 1e-9 && a <= slope.to + 1e-9;
+        })())
+        && (!rest || inRest(rest, x, y));
+    /** A loop at height z cut by the limits, as Contour cuts it: whole, or open pieces. */
+    const limit = (loop: P2[], z: number): { pts: P2[]; closed: boolean }[] => {
+        let pieces = allowed ? clipLoop(loop, z, allowed) : [{ pts: loop, closed: true }];
+        const cutBy = (cut1: (line: Vec3[]) => Vec3[][]) => {
+            pieces = pieces.flatMap((piece) => {
+                const line: Vec3[] = (piece.closed ? [...piece.pts, piece.pts[0]] : piece.pts).map((q) => [q[0], q[1], z]);
+                const cut = cut1(line);
+                return cut.map((pts) => {
+                    const closed = piece.closed && cut.length === 1 && pts.length === line.length && Math.hypot(pts[0][0] - pts[pts.length - 1][0], pts[0][1] - pts[pts.length - 1][1]) < 1e-9;
+                    return { pts: (closed ? pts.slice(0, -1) : pts).map((q) => [q[0], q[1]] as P2), closed };
+                });
+            });
+        };
+        if (slope) {
+            cutBy((line) => slopePieces(line, slope, tip, () => z, 2 * runStep(grid), Math.min(tolerance, 0.01)));
+        }
+        if (rest) {
+            cutBy((line) => restPieces(line, rest, () => z, runStep(grid), Math.min(tolerance, 0.01)));
+        }
+        return pieces.filter((piece) => piece.closed || loopLength(piece.pts) - Math.hypot(piece.pts[0][0] - piece.pts[piece.pts.length - 1][0], piece.pts[0][1] - piece.pts[piece.pts.length - 1][1]) > 4 * tolerance);
+    };
     const reverse = (p.direction === 'climb') !== f.clockwise;
     // As contour: the grid's own edge bounds the areas too, and loops lying wholly on it do not touch the part.
     const [bx0, by0] = [grid.x0 + grid.cellX / 2, grid.y0 + grid.cellY / 2];
     const [bx1, by1] = [grid.x0 + (grid.nx - 0.5) * grid.cellX, grid.y0 + (grid.ny - 0.5) * grid.cellY];
     const onEdge = (q: P2) => Math.min(Math.abs(q[0] - bx0), Math.abs(q[0] - bx1), Math.abs(q[1] - by0), Math.abs(q[1] - by1)) < 1e-4;
-    const byLevel: Loop[][] = levels.map((z) => levelRegions(field, grid, z, steps.within ? tolerance / 2 : tolerance, { ...steps, exact })
+    // With limits: the open pieces of each level, cut flat at it.
+    const opened: P2[][][] = levels.map(() => []);
+    const byLevel: Loop[][] = levels.map((z, li) => levelRegions(field, grid, z, steps.within ? tolerance / 2 : tolerance, { ...steps, exact })
         .flatMap(regionLoops)
         .filter((l) => !l.every(onEdge) && loopLength(l) > 4 * tolerance)
-        .map((l) => ({ pts: reverse ? [...l].reverse() : l, used: false })));
-    if (!byLevel.some((l) => l.length)) {
-        throw new Error('There are no walls to ramp along between the top and bottom heights');
+        .map((l) => reverse ? [...l].reverse() : l)
+        .flatMap((l) => {
+            if (!limited) {
+                return [l];
+            }
+            const pieces = limit(l, z);
+            opened[li].push(...pieces.filter((piece) => !piece.closed).map((piece) => piece.pts));
+            return pieces.filter((piece) => piece.closed).map((piece) => piece.pts);
+        })
+        .map((l) => ({ pts: l, used: false })));
+    if (!byLevel.some((l) => l.length) && !opened.some((l) => l.length)) {
+        throw new Error(rest ? 'No pass is left over rest material: no level\'s outline runs where the rest material tool could not reach'
+            : 'There are no walls to ramp along between the top and bottom heights');
     }
 
     // How far sideways a turn may move to reach the next outline: farther than this is a shallow area, not a wall.
@@ -200,13 +248,17 @@ export function rampToolpath(op: RampOperation, g: JobGeometry, surface: Surface
     };
     const goTo = (start: Vec3) => {
         const at = w.at();
-        const near = at && link.keepDown && Math.hypot(start[0] - at[0], start[1] - at[1]) <= link.stayDown + 1e-9;
+        const near = at && link.keepDown && Math.hypot(start[0] - at[0], start[1] - at[1]) <= link.stayDown + 1e-9
+            && (!allowed || segmentInside([at[0], at[1]], [start[0], start[1]], allowed));
         if (near && clearAbove(field, grid, at, start, h.bottom)) {
             w.feed('cut', start, f.cutting);
         } else {
             enterAt(w, h, f, start);
         }
     };
+    /** Whether every point along the straight pieces lies within the limits. */
+    const within = (pts: Vec3[]): boolean => pts.every((q, i) => i === 0
+        || densify([pts[i - 1][0], pts[i - 1][1]], [q[0], q[1]], runStep(grid)).every(([x, y]) => keep(x, y)));
     /** The unused loop of a level nearest to a point, and where on it. */
     const nearest = (list: Loop[], q: P2): { loop: Loop; d: number } | null => {
         let best: { loop: Loop; d: number } | null = null;
@@ -243,14 +295,18 @@ export function rampToolpath(op: RampOperation, g: JobGeometry, surface: Surface
                 if (!next || next.d > reach) {
                     break;
                 }
-                next.loop.used = true;
                 const down = turn(pts, next.loop.pts, levels[k], levels[k + 1]);
+                if (limited && !within(down)) {
+                    // The turn would leave the limits: the chain ends here.
+                    break;
+                }
+                next.loop.used = true;
                 cut(down.slice(1));
                 const at = w.at()!;
                 pts = startNearest(next.loop.pts, [at[0], at[1]]);
                 // The turn ends on the next outline; the last short step makes sure of its start.
                 const joined: Vec3 = [pts[0][0], pts[0][1], ride(pts[0][0], pts[0][1], levels[k + 1])];
-                if (Math.hypot(joined[0] - at[0], joined[1] - at[1]) <= reach) {
+                if (Math.hypot(joined[0] - at[0], joined[1] - at[1]) <= reach && (!limited || within([at, joined]))) {
                     across(joined);
                 } else {
                     goTo(joined);
@@ -259,6 +315,28 @@ export function rampToolpath(op: RampOperation, g: JobGeometry, surface: Surface
             }
             // A level turn at the foot takes off what the last descent left.
             cut(turn(pts, null, levels[k], levels[k]).slice(1));
+        }
+        // The pieces the limits cut open at this level, nearest first, flat at the level.
+        const z = levels[first];
+        const left = [...opened[first]];
+        while (left.length) {
+            const at = w.at();
+            let pick = 0;
+            if (at) {
+                let best = Infinity;
+                left.forEach((l, i) => {
+                    const d = Math.hypot(l[0][0] - at[0], l[0][1] - at[1]);
+                    if (d < best) {
+                        best = d;
+                        pick = i;
+                    }
+                });
+            }
+            const piece = left.splice(pick, 1)[0];
+            goTo([piece[0][0], piece[0][1], z]);
+            for (const q of piece.slice(1)) {
+                w.feed('cut', [q[0], q[1], z], f.cutting);
+            }
         }
     });
     leave(w, h, f);

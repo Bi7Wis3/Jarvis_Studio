@@ -207,11 +207,16 @@ export interface SlopeLimit {
     to: number;
 }
 
+export const REST_SOURCES = ['tool', 'previous'] as const;
+
 /**
  * Rest machining: cut only where a larger tool, given by its end, could not reach and left material (limits3d.ts).
- * The stock to leave is what that tool is taken to have left on walls and floors.
+ * The stock to leave is what that tool is taken to have left on walls and floors. Pocket and adaptive clearing can
+ * take the rest material from the stock the job's earlier operations leave instead (source 'previous').
  */
 export interface RestMachining {
+    /** Absent: 'tool'. */
+    source?: typeof REST_SOURCES[number];
     diameter: number;
     cornerRadius: number;
     stockToLeave: number;

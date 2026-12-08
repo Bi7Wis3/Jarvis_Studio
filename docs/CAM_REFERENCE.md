@@ -348,7 +348,7 @@ themselves (`dropExact.ts`, closed form for flat, ball, bull-nose and pointed en
   on, because every placement also drops the fillet ball: measured on the owner's part (215,812 triangles, 6 mm
   ball, 3.3 mm fillet, quiet machine) a Parallel at a 4 mm stepover took 143 s against 14 s plain.
 - Machining boundary and slope (2026-12-06; Parallel, Radial, Scallop, Spiral, Morphed spiral, Pencil, Project,
-  Morph, Contour, Pocket, Horizontal (not Flow, which has no boundary in the reference form); the slope not on Pocket and Horizontal; `limits3d.ts`). Stored on the
+  Morph, Contour, Pocket, Horizontal, and since 2026-12-08 Ramp and Adaptive (not Flow, which has no boundary in the reference form); the slope not on Pocket, Horizontal and Adaptive, whose reference forms have no Slope section; `limits3d.ts`). Stored on the
   operation itself (`boundary`, `slope`); absent means none, and with none every path is as before. Boundary modes:
   None, Bounding box (the rectangle of the model's box seen along the tool), Silhouette (the outline of the part seen
   along the tool, holes through it left out: found at the cell centres, placed on the triangles' own edges by halving
@@ -361,15 +361,20 @@ themselves (`dropExact.ts`, closed form for flat, ball, bull-nose and pointed en
   where they cross it, the cut point placed on the pass and never below the tip's height there; ends carried on by
   the fragment extension are cut back at the boundary; a stay-down link is only made where the straight way between
   the runs lies within the boundary, otherwise the tool retracts. Contour loops crossed by the boundary become open
-  pieces; Pocket and Horizontal clear the areas at each level less what lies outside the boundary. Lead arcs come
+  pieces; Pocket, Horizontal and Adaptive clear the areas at each level less what lies outside the boundary (Adaptive
+  then treats material beyond the boundary like a wall: it runs its wall pass along the boundary at the load). Ramp:
+  an outline the boundary, the slope range or the rest areas leave whole is ramped as before, and a turn down to the
+  next outline is only made where every point of it (looked at every half cell) lies within them, otherwise the chain
+  ends with its level turn at the foot; an outline they cut open is cut in pieces flat at its own level, as Contour
+  does, never ramped (ramping through a cut-away piece could not be made sound). Lead arcs come
   down from above the pass and may reach past the boundary by their radius. Slope (its own tick): from and to slope
   angle in degrees, 0 level and 90 upright; only where the surface the tool's tip rides on slopes within the range is
   cut (its steepest slope from tip heights 0.001 mm either side, looked at every cell along a pass and cut where a
   limit is passed to within the tolerance, 0.01 mm at most). Stay-down links may still cross steeper ground. Not
   built: picking faces or edges of the model as the boundary (sketches stand in for them), Silhouette aperture,
-  Contact point boundary, Contact only, Reverse and tangent propagation; the boundary and slope on Adaptive and Ramp.
-- Rest machining (2026-12-07; Parallel, Radial, Scallop, Spiral, Morphed spiral, Pencil, Project, Morph, Contour;
-  `limits3d.ts` restArea). Its own tick in the Geometry tab; stored as `rest` {diameter, cornerRadius, stockToLeave},
+  Contact point boundary, Contact only, Reverse and tangent propagation.
+- Rest machining (2026-12-07; Parallel, Radial, Scallop, Spiral, Morphed spiral, Pencil, Project, Morph, Contour,
+  and since 2026-12-08 Ramp; `limits3d.ts` restArea). Its own tick in the Geometry tab; stored as `rest` {diameter, cornerRadius, stockToLeave},
   absent (or null) meaning off, and with it off every path is as before. Built: the rest material tool given by
   diameter and corner radius (0 a flat end mill, half the diameter a ball; first ticked: twice this tool's diameter,
   flat) and its stock to leave. Only where that tool could not reach and left material that this operation's tool
@@ -388,12 +393,45 @@ themselves (`dropExact.ts`, closed form for flat, ball, bull-nose and pointed en
   usual rules and may cross ground with no rest material. When no cell is rest the operation stops with "No pass is
   left: the rest material tool reaches everywhere this tool does". Fillets (rounded inside corners) are not taken
   into account in the comparison. Costs about as much again as the operation's own drop: a Parallel on a 40 x 40 mm
-  test part at 0.25 mm cells took 2.0 s against 1.0 s. Not built: the rest material source list (from the job's
-  stock, from previous operations, from a file) and the operation selection that goes with it, the rest tool's taper
-  angle and shoulder length, and the rest material adjustment (ignore cusps, adjustment offset); rest machining on
-  Pocket, Horizontal, Adaptive, Ramp and Flow.
+  test part at 0.25 mm cells took 2.0 s against 1.0 s. Ramp cuts its outlines to the rest areas as Contour does (see
+  the boundary bullet for what that does to the ramping). Not built for these: the rest material source list (only
+  the rest material tool), the rest tool's taper angle and shoulder length, and the rest material adjustment (ignore
+  cusps, adjustment offset); rest machining on Horizontal and Flow.
+- Rest roughing (2026-12-08; Pocket Clearing and Adaptive Clearing; `limits3d.ts` restRough). The Rest machining
+  section has a Rest material source list: From previous operations (stored `rest.source: 'previous'`) or From a rest
+  material tool (`'tool'`; a saved `rest` without a source means this); the tool fields show only for the tool.
+  The standing stock: from previous operations, the server runs the toolpaths of the operations above this one in
+  the job (not suppressed, failed ones taking nothing away) through the simulation and takes its heights grid (the
+  same cells as the planning grid: 0.1 mm, at most 400 x 400); the operation's kept path is planned again whenever
+  any of those operations' paths would be (its cache key holds theirs), and posting it alone still plans them first.
+  From a tool: the surface that tool leaves when taken to have cut everything it could down to the part plus its
+  stock to leave, never above the fresh stock. At each level only the part of the level area is cleared where this
+  tool, at a cell centre it may stand on at that level, would cut more than the threshold of standing stock: restThreshold,
+  the tolerance, at least 0.01 mm and a tenth of a cell, taken upwards (thinner skins are left) and sideways (the end
+  taken that much narrower, so slivers an earlier pass left within its tolerance beside a wall do not bring passes
+  along every wall). That region is grown by a cell. So where to cut is grid-accurate (about 1.5 cells); the cut
+  heights are the levels exactly and the passes keep the exact level outlines wherever they meet the part. Pocket:
+  areas at a level are cut back to that region; an area is entered straight down at an outline point over which the
+  tool's whole end meets no more than the threshold of standing stock (the 2 x 2 cell centres around it), otherwise by
+  the helix or the ramp along a pass as before (from the ramp clearance above the level before, which this
+  operation has cleared or found clear); a pass that cannot be reached from where the tool has cut is also entered
+  straight down at such a point if it has one; passes over no standing stock are left out. Adaptive: the cleared
+  area each level starts from is everything but the standing stock within the tool's reach of that region, so the
+  tool only engages what stands, at the optimal load, and comes down over cleared area. From a tool, the surface is
+  worked out twice: a little low (as restArea does) for where to cut, and a little high (tips at cell centres only)
+  for where the tool may come straight down, so it does not assume material gone where the tool may have left it.
+  With nothing to cut the operation stops with "No rest material is left for this tool: the earlier operations leave
+  nothing it can reach" (or "the rest material tool reaches everywhere this tool does"). Measured on a 40 x 40 mm test
+  part at 0.25 mm cells (busy machine): a 6 mm Pocket after a 12 mm one took 0.6 s (rest from the previous
+  operation) and 1.0 s (from a rest tool) against 0.7 s for the plain pocket; Adaptive 2.8 s and 3.3 s. On the
+  server a 20 x 20 mm part at 0.1 mm cells, an 8 mm pocket then a 4 mm rest pocket, simulation included, planned in
+  3.2 s, and in 4 ms again with nothing changed. Not built: From job stock as its own choice (the first operation of a job with From
+  previous operations sees the fresh stock, which is the same thing), From operation(s) with an operation selection,
+  Union of all dependent operations, a rest material file, the rest tool's taper angle and shoulder length, the rest
+  material adjustment (ignore cusps, adjustment offset); slivers thinner than the threshold beside the tool are not
+  counted.
 - Ours: "Also machine beside the part" (off: passes stop at the part's edge), "Centre on the part".
-- Not built in any of them: rest machining from the stock or earlier operations, shallow areas, cusp height, smoothing, feed optimisation, leads, holder
+- Not built in any of them: rest machining from the stock or earlier operations for the finishing strategies, shallow areas, cusp height, smoothing, feed optimisation, leads, holder
   checks. Multi-axis Flow is not built (3D Flow is 3-axis only).
 - Toolpaths are kept by the server until an operation's settings, picks, the stock or the part change, since the
   roughing of a large part takes about a minute to work out.

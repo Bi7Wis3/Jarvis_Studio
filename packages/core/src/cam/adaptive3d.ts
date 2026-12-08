@@ -7,14 +7,18 @@
 // centre on such a pass has the disc of radius (R - load) round it inside C, so the radial depth never exceeds the
 // load. Where nothing beside cleared area is left and material remains (a closed pocket), the tool goes down by a helix
 // and carries on from there.
+//
+// With rest machining C starts as everything but the standing stock the tool can reach at the level (limits3d.ts
+// restRough), so only that is cleared; with a machining boundary the areas are cut back to it.
 
 import ClipperLib from 'clipper-lib';
 import type { P2 } from './geometry';
 import { resolveHeights, type JobGeometry, type OperationBase } from './job';
 import { flatAreas } from './horizontal3d';
 import { checkFeeds, fieldFor, fitHelix, leave, millingTool, new3dBase, round4, stockLeft, writeHelix } from './link3d';
+import { boundaryRegions, restRough, type StandingStock } from './limits3d';
 import { pathWriter } from './moves';
-import { oriented, regionLoops, segmentInside, type Region2 } from './offset';
+import { offsetRegions, oriented, regionLoops, segmentInside, type Region2 } from './offset';
 import { combineRegions, densify, growField, levelRegions, thinPoints, type Surface3d } from './surface3d';
 import { depthLevels, type Toolpath } from './toolpath';
 import type { CamTool } from './tools';
@@ -556,7 +560,11 @@ function planArea(area: Region2, s: PlanSettings): Plan {
 
 // ---- The toolpath ----
 
-export function adaptive3dToolpath(op: Adaptive3dOperation, g: JobGeometry, surface: Surface3d): Toolpath {
+/**
+ * `boundary`: the closed outlines of a selection boundary. `before`: the stock the job's earlier operations leave, for
+ * rest machining from them.
+ */
+export function adaptive3dToolpath(op: Adaptive3dOperation, g: JobGeometry, surface: Surface3d, boundary?: P2[][], before?: StandingStock): Toolpath {
     const { profile, diameter } = millingTool(op.tool, '3D adaptive clearing');
     const p = op.adaptive3d;
     const radius = profile.radius;
@@ -590,6 +598,8 @@ export function adaptive3dToolpath(op: Adaptive3dOperation, g: JobGeometry, surf
     const tolerance = Math.max(p.tolerance, 0.001);
     // Against triangles the areas' outlines are found on the surface itself. A made-up grid alone is grown to be safe.
     const [heights, refine] = padded.triangles ? [field, steps] : [growField(field, grid), { jump: steps.jump }];
+    const bounds = boundaryRegions(op.boundary, g, surface, radius, tolerance, boundary);
+    const rough = op.rest ? restRough(op.rest, g, surface, profile, tolerance, { field: heights, grid }, before) : null;
 
     let levels = depthLevels(h.top, h.bottom, true, p.maxStepdown, 0);
     if (p.flatAreaDetection) {
@@ -604,7 +614,8 @@ export function adaptive3dToolpath(op: Adaptive3dOperation, g: JobGeometry, surf
     const margin = radius + 2 * p.optimalLoad;
     const reach: Region2 = { outer: rect(sx0 - margin, sy0 - margin, sx1 + margin, sy1 + margin), holes: [] };
     const wide = 4 * margin;
-    const beside = boolean([toPath(rect(sx0 - wide, sy0 - wide, sx1 + wide, sy1 + wide))], [toPath(rect(sx0, sy0, sx1, sy1))], ClipperLib.ClipType.ctDifference);
+    const wideRect = [toPath(rect(sx0 - wide, sy0 - wide, sx1 + wide, sy1 + wide))];
+    const beside = boolean(wideRect, [toPath(rect(sx0, sy0, sx1, sy1))], ClipperLib.ClipType.ctDifference);
     const asTheyCome = (p.direction === 'climb') === f.clockwise;
     const settings: PlanSettings = {
         stock: [toPath(rect(sx0, sy0, sx1, sy1))],
@@ -613,11 +624,11 @@ export function adaptive3dToolpath(op: Adaptive3dOperation, g: JobGeometry, surf
     };
     // Walls stand upright over many levels: the same area is planned once.
     const planned = new Map<string, Plan>();
-    const planOf = (area: Region2): Plan => {
-        const key = regionLoops(area).map((l) => l.map((q) => `${q[0].toFixed(5)},${q[1].toFixed(5)}`).join(' ')).join('|');
+    const planOf = (area: Region2, s = settings, mark = ''): Plan => {
+        const key = regionLoops(area).map((l) => l.map((q) => `${q[0].toFixed(5)},${q[1].toFixed(5)}`).join(' ')).join('|') + mark;
         let plan = planned.get(key);
         if (!plan) {
-            plan = planArea(area, settings);
+            plan = planArea(area, s);
             planned.set(key, plan);
         }
         return plan;
@@ -648,6 +659,9 @@ export function adaptive3dToolpath(op: Adaptive3dOperation, g: JobGeometry, surf
         const feedZ = Math.min(h.retract, Math.max(h.feed, z));
         const liftZ = Math.min(h.retract, z + p.liftHeight);
         let areas = combineRegions(levelRegions(heights, grid, z + 1e-5, tolerance, refine), [reach], 'intersection');
+        if (bounds) {
+            areas = combineRegions(areas, bounds, 'intersection');
+        }
         if (standing.length) {
             // A cell more than the radius: what stands is only known to about a cell.
             const clear = radius + Math.max(grid.cellX, grid.cellY) + tolerance;
@@ -657,9 +671,21 @@ export function adaptive3dToolpath(op: Adaptive3dOperation, g: JobGeometry, surf
             areas = regionsOf(boolean(pathsOf(areas), allowed, ClipperLib.ClipType.ctIntersection));
         }
         allowed = pathsOf(areas);
+        let level = settings;
+        let mark = '';
+        if (rough) {
+            // Only the standing stock the tool can reach counts as material: cleared is everything else.
+            const cut = rough.cutAt(z);
+            const near = cut.length && areas.length ? combineRegions(areas, cut, 'intersection') : [];
+            const material = near.length ? combineRegions(rough.materialAt(z), offsetRegions(near, radius, tolerance / 4), 'intersection') : [];
+            const stuff = pathsOf(material);
+            level = { ...settings, beside: boolean(wideRect, stuff, ClipperLib.ClipType.ctDifference) };
+            mark = `#${JSON.stringify(stuff)}`;
+            areas = material.length ? areas.filter((a) => combineRegions([a], near, 'intersection').length > 0) : [];
+        }
         let left: Paths = [];
         for (const area of areas) {
-            const plan = planOf(area);
+            const plan = planOf(area, level, mark);
             left = left.concat(plan.standing);
             for (const step of plan.steps) {
                 if (step.type === 'helix') {
@@ -716,7 +742,7 @@ export function adaptive3dToolpath(op: Adaptive3dOperation, g: JobGeometry, surf
         }
     });
     if (!w.at()) {
-        throw new Error('There is nothing to clear between the top and bottom heights');
+        throw new Error(rough ? rough.nothing : 'There is nothing to clear between the top and bottom heights');
     }
     leave(w, h, f);
     return w.done();

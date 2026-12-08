@@ -2,7 +2,7 @@
 
 import { DEFAULT_SETTINGS, type MachiningSettings } from '@jarvis/core/settings';
 import type { MeshQuality } from '../cad/meshQuality.js';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { DEFAULT_PRINT, effectivePart, type Part, type Project } from '@jarvis/core';
@@ -12,6 +12,7 @@ import {
     takesFinishTolerance, newHorizontalOperation, horizontalToolpath, newRadialOperation, radialToolpath, newSpiralOperation, spiralToolpath, newScallopOperation, scallopToolpath, newPencilOperation, pencilToolpath, newRampOperation, rampToolpath, newProjectOperation, projectToolpath, newMorphOperation, morphToolpath, newFlowOperation, flowToolpath, ISO_DIRECTIONS, onLines, onFaces, UP_DOWN, newMorphedSpiralOperation, morphedSpiralToolpath, newAdaptive3dOperation, adaptive3dToolpath, surfaceFromMesh, type Surface3d, newChamferOperation, chamferToolpath, newSlotOperation, slotToolpath, newThreadOperation, threadToolpath, newTraceOperation, traceToolpath, newBoreOperation, newCircularOperation, boreToolpath, circularToolpath, newDrillOperation, newFaceOperation, newPocketOperation, OPERATION_KINDS, ownSettings, fitToMachine, machineWarnings, pocketToolpath, postGrbl, RAMP_TYPES, RAPID_MODES, TAB_SHAPES, TRANSITIONS, wcsProblem, withTool,
     defaultTurning, isManualOperation, manualLines, newManualOperation, MANUAL_COMMANDS, type CuttingOperation, isTurning, isTurnOperation, isTurnType, newTurnOperation, operationMismatch, postLatheGrbl, profilingToolFor, turnJobMachine, turnJobProfile, turnJobStock,
     turnOperationPath, turnToolpath, TURN_INFEED_MODES, TURN_OPERATION_TYPES, BOUNDARY_CONTAINMENTS, BOUNDARY_MODES, loopArea, newBoundary, newRest, newSlope, num, takesBoundary, unitScale, type P2,
+    REST_SOURCES, restFromPrevious, Simulation, takesRestSource, type StandingStock,
     type CamJob, type CamOperation, type CamTool, type JobGeometry, type MillOperation, type MillOperationType, type OperationGeometry, type OperationType, type Toolpath,
     type TurnOperation, type TurnPath, type TurnProfile, type TurnStock,
 } from '@jarvis/core/cam';
@@ -116,7 +117,7 @@ const spiral = z.object({ tolerance: n.positive(), stepover: n.positive(), clock
 // The 3D strategies' machining boundary, slope limits and rest machining (limits3d.ts); operations saved before them have none.
 const boundary = z.object({ mode: z.enum(BOUNDARY_MODES), containment: z.enum(BOUNDARY_CONTAINMENTS), offset: n, sketches: z.array(z.string()).optional() });
 const slope = z.object({ on: z.boolean(), from: n.min(0).max(90), to: n.min(0).max(90) });
-const rest = z.object({ diameter: n.positive(), cornerRadius: n.min(0), stockToLeave: n.min(0) })
+const rest = z.object({ source: z.enum(REST_SOURCES).optional(), diameter: n.positive(), cornerRadius: n.min(0), stockToLeave: n.min(0) })
     .refine((r) => r.cornerRadius <= r.diameter / 2, { message: 'The rest material tool corner radius must be from 0 to half the tool diameter', path: ['cornerRadius'] });
 const common = {
     id: z.string().min(1), name: z.string(), suppressed: z.boolean(), tool: toolSchema, feeds,
@@ -332,22 +333,22 @@ function selectionLoops(op: MillOperation, part: Part, parts: Part[], frame: Job
     });
 }
 
-function pathOf(op: MillOperation, geometry: JobGeometry, picked: OperationGeometry | null, surface: () => Surface3d, boundary?: P2[][]): Toolpath {
+function pathOf(op: MillOperation, geometry: JobGeometry, picked: OperationGeometry | null, surface: () => Surface3d, boundary?: P2[][], before?: StandingStock): Toolpath {
     if (op.type === 'face') {
         return faceToolpath(op, geometry);
     }
     switch (op.type) {
         case 'parallel3d': return parallelToolpath(op, geometry, surface(), boundary);
         case 'contour3d': return contour3dToolpath(op, geometry, surface(), boundary);
-        case 'pocket3d': return pocket3dToolpath(op, geometry, surface(), boundary);
+        case 'pocket3d': return pocket3dToolpath(op, geometry, surface(), boundary, before);
         case 'horizontal3d': return horizontalToolpath(op, geometry, surface(), boundary);
         case 'radial3d': return radialToolpath(op, geometry, surface(), boundary);
         case 'spiral3d': return spiralToolpath(op, geometry, surface(), boundary);
         case 'scallop3d': return scallopToolpath(op, geometry, surface(), boundary);
         case 'pencil3d': return pencilToolpath(op, geometry, surface(), boundary);
-        case 'ramp3d': return rampToolpath(op, geometry, surface());
+        case 'ramp3d': return rampToolpath(op, geometry, surface(), boundary);
         case 'morphedSpiral3d': return morphedSpiralToolpath(op, geometry, surface(), boundary);
-        case 'adaptive3d': return adaptive3dToolpath(op, geometry, surface());
+        case 'adaptive3d': return adaptive3dToolpath(op, geometry, surface(), boundary, before);
         default:
     }
     if (!picked) {
@@ -388,6 +389,16 @@ function pathOf(op: MillOperation, geometry: JobGeometry, picked: OperationGeome
         return circularToolpath(op, geometry, picked);
     }
     return op.type === 'drill' ? drillToolpath(op, geometry, picked) : op.type === 'contour2d' ? contourToolpath(op, geometry, picked) : pocketToolpath(op, geometry, picked);
+}
+
+/**
+ * The stock as the earlier milling operations leave it: their toolpaths run through the simulation on its grid.
+ * An operation with no toolpath (an error) takes nothing away, so what it would have cut still counts as standing.
+ */
+function standingBefore(geometry: JobGeometry, earlier: { op: MillOperation; path: Toolpath | null }[]): StandingStock {
+    const sim = new Simulation({ geometry, operations: earlier.filter((e) => e.path).map((e) => ({ id: e.op.id, name: e.op.name, tool: e.op.tool, path: e.path })), checkpointBytes: 0 });
+    sim.advanceTo(sim.moves.length);
+    return { grid: sim.grid, heights: sim.heights };
 }
 
 export class CamJobs {
@@ -660,6 +671,9 @@ export class CamJobs {
         // The part as a grid of heights, for the 3D operations: made once, when the first of them asks.
         let grid: Surface3d | null = null;
         const surface = () => grid ??= surfaceFromMesh(mesh.positions, mesh.indices, geometry.frame, geometry.stock);
+        // The milling operations so far, in order, with what each path was made from: rest machining from the
+        // earlier operations depends on all of them.
+        const earlier: { op: MillOperation; path: Toolpath | null; made: string }[] = [];
         for (const op of job.operations) {
             if (!op.suppressed && isManualOperation(op)) {
                 let error: string | null = null;
@@ -675,6 +689,7 @@ export class CamJobs {
                 operations.push({ id: op.id, path: null, error: op.suppressed ? null : 'A milling job takes only milling operations' });
                 continue;
             }
+            let made = '';
             try {
                 // The exact faces picked, read off the model by the kernel.
                 const points = op.type === 'drill' ? op.geometry.points ?? [] : [];
@@ -706,14 +721,20 @@ export class CamJobs {
                 }
                 const boundary = selectionLoops(op, part, project.parts, geometry.frame, tolerance);
                 // The same operation on the same part and stock gives the same path: kept, since some take a long time.
+                // Rest machining from the earlier operations also needs them unchanged.
                 const { id: _id, name: _name, ...settings } = op;
-                const key = JSON.stringify([settings, geometry, picked, boundary ?? null]);
+                const fromEarlier = takesRestSource(op) && restFromPrevious(op);
+                const key = JSON.stringify([settings, geometry, picked, boundary ?? null, ...(fromEarlier ? [earlier.map((e) => e.made)] : [])]);
+                made = createHash('sha1').update(key).digest('hex');
                 const kept = this.paths.get(op.id);
-                const path = kept && kept.key === key && kept.mesh === mesh.positions ? kept.path : pathOf(op, geometry, picked, surface, boundary);
+                const path = kept && kept.key === key && kept.mesh === mesh.positions ? kept.path
+                    : pathOf(op, geometry, picked, surface, boundary, fromEarlier ? standingBefore(geometry, earlier) : undefined);
                 this.paths.set(op.id, { key, mesh: mesh.positions, path });
                 operations.push({ id: op.id, path, error: null });
+                earlier.push({ op, path, made });
             } catch (error) {
                 operations.push({ id: op.id, path: null, error: message(error) });
+                earlier.push({ op, path: null, made: `failed ${made}` });
             }
         }
         // The job against its machine: travel and spindle speed.
@@ -772,8 +793,10 @@ export class CamJobs {
             const out = postLatheGrbl({ program: job.program || job.name, comment: job.programComment || undefined, workOffset: job.workOffset, machine: turnJobMachine(job) }, ops, tail);
             return { code: out.code, warnings: out.warnings, fileName: `${name}.nc`, minutes: out.minutes.total };
         }
-        const { operations, warnings } = await this.preview({ ...job, operations: wanted });
-        const failed = operations.find((o) => o.error);
+        // Rest machining from the earlier operations needs those planned too, posted or not.
+        const earlier = wanted.some((o) => !isTurnOperation(o) && takesRestSource(o) && restFromPrevious(o));
+        const { operations, warnings } = await this.preview({ ...job, operations: earlier ? job.operations.filter((o) => !o.suppressed) : wanted });
+        const failed = operations.find((o) => o.error && wanted.some((w) => w.id === o.id));
         if (failed) {
             throw new Error(`${wanted.find((o) => o.id === failed.id)!.name}: ${failed.error}`);
         }
@@ -891,10 +914,11 @@ export function camJobTools(jobs: CamJobs): AnyTool[] {
                 + 'flow3d (geometry.faces only: passes along each face\'s own U or V lines, numberOfStepovers + 1 of them spread evenly across it, riding on the part; settings under flow: tolerance, isoDirection u|v, numberOfStepovers, bothWays, the pass options, stock to leave). '
                 + '3D, on the whole part with no geometry: pocket3d (roughing level by level), parallel3d, contour3d (waterlines), horizontal3d (flat areas), radial3d, spiral3d, scallop3d (passes an even distance apart along the surface; settings under scallop), pencil3d (one pass along inside corners; under pencil), ramp3d (steep walls, ramping down along them; under ramp), adaptive3d (roughing level by level at a constant load, flat-ended tools; under adaptive3d), morphedSpiral3d (one spiral from the part\'s outline inwards; under morphedSpiral); '
                 + 'their settings go under pocket3d, parallel, contour3d, horizontal, radial, spiral. '
-                + `boundary (3D strategies but ramp3d and adaptive3d): {mode ${BOUNDARY_MODES.join('|')} (box: the model's box seen along the tool; silhouette: the part's outline; selection: the closed outlines of the sketch steps in sketches, one inside another a hole), `
+                + `boundary (3D strategies but flow3d): {mode ${BOUNDARY_MODES.join('|')} (box: the model's box seen along the tool; silhouette: the part's outline; selection: the closed outlines of the sketch steps in sketches, one inside another a hole), `
                 + `containment ${BOUNDARY_CONTAINMENTS.join('|')} (the tool inside the boundary, its centre on it, or outside it), offset (mm, out; below 0 in), sketches}. `
-                + 'slope (the same strategies but pocket3d and horizontal3d): {on, from, to}, degrees from level: only where the surface slopes within them is cut. '
-                + 'rest (the same strategies as slope; null takes it off): {diameter, cornerRadius, stockToLeave} (mm) of an earlier, larger tool (cornerRadius 0 flat, half the diameter a ball): only where that tool could not reach, and left material this tool would cut, is cut. '
+                + 'slope (the same strategies but pocket3d, horizontal3d and adaptive3d): {on, from, to}, degrees from level: only where the surface slopes within them is cut. '
+                + 'rest (the same strategies as slope, and pocket3d and adaptive3d; null takes it off): {source, diameter, cornerRadius, stockToLeave}. source tool (default): diameter, cornerRadius and stockToLeave (mm) of an earlier, larger tool (cornerRadius 0 flat, half the diameter a ball): only where that tool could not reach, and left material this tool would cut, is cut. '
+                + 'source previous (pocket3d and adaptive3d only): the stock the operations above this one in the job leave (not suppressed; as the simulation works it out) is the rest material: only what still stands is cleared. '
                 + 'drill, contour2d and pocket2d need geometry: {faces: [{at: [x,y,z], normal?: [x,y,z]}], edges: [[x,y,z]]}, points on faces and at the '
                 + 'middle of edges of the part in its own frame: walls or round edges of holes along the tool for drill; for contour2d flat faces square '
                 + 'to the tool (all their outlines are cut around) or edges (the closed outline each belongs to); for pocket2d pocket floors or edges of their outline. '

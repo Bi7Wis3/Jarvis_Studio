@@ -4,7 +4,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { effectivePart, type Part } from '@jarvis/core';
 import {
     AXES, defaultTurning, DRILL_CYCLES, DRILL_LATER, isTapping, tapPitch, tapsRightHand, feedPerTooth, isTurnOperation, isTurnType, num, FILLET_TYPES, hasPassOptions, newPassShaping, onFaces, onLines, onSurface, OPERATION_KINDS, ownSettings, rpmForSurfaceSpeed, surfaceSpeed, unitScale,
-    type MillOperation, type MillOperationType, newBoundary, newRest, newSlope, takesBoundary, takesRest, takesSlope, type MachiningBoundary, type RestMachining, type SlopeLimit,
+    type MillOperation, type MillOperationType, newBoundary, newRest, newSlope, takesBoundary, takesRest, takesRestSource, takesSlope, type MachiningBoundary, type RestMachining, type SlopeLimit,
     type CamJob, type CamOperation, type ContourLead, type ContourOperation, type DrillOperation, type FaceOperation, type Height, type HeightName,
     type AdaptiveOperation, type BoreOperation, type CircularOperation, type ChamferOperation, type SlotOperation, type ThreadOperation, type TraceOperation, type ProjectOperation, type MorphOperation, type FlowOperation, type Machine, newMachine, type PocketOperation, type Side,
 } from '@jarvis/core/cam';
@@ -449,6 +449,8 @@ function Limits({ editing, op, set }: { editing: Editing; op: MillOperation; set
     // Off is saved as null, so the server takes it off; first ticked it starts from twice the tool's diameter.
     const r = op.rest ?? newRest(num(op.tool.body, 'diameter') * unitScale(op.tool));
     const putRest = (change: Partial<RestMachining>) => set({ rest: { ...r, ...change } });
+    // Rest material from a tool: always outside pocket and adaptive clearing, where it is a choice.
+    const fromTool = !takesRestSource(op) || r.source !== 'previous';
     const chosen = b.sketches ?? [];
     const gone = chosen.filter((id) => !sketches.some((f) => f.id === id));
     const choose = (id: string, on: boolean) => putBoundary({ sketches: on ? [...chosen.filter((x) => x !== id), id] : chosen.filter((x) => x !== id) });
@@ -484,10 +486,21 @@ function Limits({ editing, op, set }: { editing: Editing; op: MillOperation; set
             )}
             {takesRest(op) && (
                 <Section title="Rest machining" tick={!!op.rest} onTick={(on) => set({ rest: on ? r : null })}>
-                    <NumberField label="Rest material tool diameter" unit="mm" value={r.diameter} onChange={(diameter) => putRest({ diameter })} />
-                    <NumberField label="Rest material tool corner radius" unit="mm" value={r.cornerRadius} onChange={(cornerRadius) => putRest({ cornerRadius })} />
-                    <NumberField label="Rest material stock to leave" unit="mm" value={r.stockToLeave} onChange={(stockToLeave) => putRest({ stockToLeave })} />
-                    <p className="tb-note">Only where an earlier, larger tool could not reach and left material is cut. Corner radius 0 is a flat end mill, half the diameter a ball. The stock to leave is what that tool left on walls and floors. Taking the rest material from the stock, from earlier operations or from a file is not built yet.</p>
+                    {takesRestSource(op) && (
+                        <SelectField label="Rest material source" value={r.source ?? 'tool'} onChange={(source) => putRest({ source: source as RestMachining['source'] })}
+                            options={[['previous', 'From previous operations'], ['tool', 'From a rest material tool']]} />
+                    )}
+                    {fromTool && (
+                        <>
+                            <NumberField label="Rest material tool diameter" unit="mm" value={r.diameter} onChange={(diameter) => putRest({ diameter })} />
+                            <NumberField label="Rest material tool corner radius" unit="mm" value={r.cornerRadius} onChange={(cornerRadius) => putRest({ cornerRadius })} />
+                            <NumberField label="Rest material stock to leave" unit="mm" value={r.stockToLeave} onChange={(stockToLeave) => putRest({ stockToLeave })} />
+                        </>
+                    )}
+                    {fromTool
+                        ? <p className="tb-note">Only where an earlier, larger tool could not reach and left material is cut. Corner radius 0 is a flat end mill, half the diameter a ball. The stock to leave is what that tool left on walls and floors.{takesRestSource(op) ? '' : ' Taking the rest material from the stock, from earlier operations or from a file is not built for this strategy.'}</p>
+                        : <p className="tb-note">Only the stock still standing after the operations above this one in the job (those not suppressed) is cleared, as the simulation works it out on its grid.</p>}
+                    {takesRestSource(op) && <p className="tb-note">Choosing single operations, a rest material file, the tool's taper angle and shoulder length, and the rest material adjustment are not built yet.</p>}
                 </Section>
             )}
         </>

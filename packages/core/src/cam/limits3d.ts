@@ -1,27 +1,34 @@
 // Limits on where a 3D strategy cuts: a machining boundary seen along the tool (the model's box, the part's outline,
 // or the closed outlines of chosen sketches, moved by the tool's radius and an offset), a range of slopes of the
-// surface under the tool, and rest machining (only where a larger tool left material). Passes are cut exactly where
-// they cross the boundary.
+// surface under the tool, and rest machining (only where a larger tool, or for the two roughing strategies the job's
+// earlier operations, left material). Passes are cut exactly where they cross the boundary.
 
 import ClipperLib from 'clipper-lib';
 import type { P2 } from './geometry';
 import { BOUNDARY_CONTAINMENTS, BOUNDARY_MODES, type CamOperation, type JobGeometry, type MachiningBoundary, type OperationBase, type RestMachining, type SlopeLimit, type Vec3 } from './job';
 import { insideRegion, offsetRegions, oriented, type Region2 } from './offset';
-import { cellSize, type Grid, type ToolProfile } from './simulate';
+import { cellAt, cellSize, stockHeights, type Grid, type ToolProfile } from './simulate';
 import { dropField, growField, levelRegions, maskRegions, padSurface, toolEnd, unionLoops, type Surface3d, type ToolEnd } from './surface3d';
 import { exactDrop, type TriangleIndex } from './dropExact';
 
 /** The strategies that take a machining boundary. */
 export const BOUNDARY_TYPES: readonly CamOperation['type'][] = [
-    'parallel3d', 'radial3d', 'scallop3d', 'spiral3d', 'morphedSpiral3d', 'pencil3d', 'morph3d', 'project3d', 'contour3d', 'pocket3d', 'horizontal3d',
+    'parallel3d', 'radial3d', 'scallop3d', 'spiral3d', 'morphedSpiral3d', 'pencil3d', 'morph3d', 'project3d', 'contour3d', 'ramp3d', 'pocket3d', 'horizontal3d', 'adaptive3d',
 ];
+/** The level clearing strategies: they cut whole areas at each level. */
+const CLEARING: readonly CamOperation['type'][] = ['pocket3d', 'horizontal3d', 'adaptive3d'];
 /** The strategies that take slope limits: those that follow the surface (not the level clearing ones). */
-export const SLOPE_TYPES: readonly CamOperation['type'][] = BOUNDARY_TYPES.filter((t) => t !== 'pocket3d' && t !== 'horizontal3d');
+export const SLOPE_TYPES: readonly CamOperation['type'][] = BOUNDARY_TYPES.filter((t) => !CLEARING.includes(t));
 export const takesBoundary = (op: Pick<CamOperation, 'type'>): boolean => BOUNDARY_TYPES.includes(op.type);
 export const takesSlope = (op: Pick<CamOperation, 'type'>): boolean => SLOPE_TYPES.includes(op.type);
-/** The strategies that take rest machining: the same ones. */
-export const REST_TYPES = SLOPE_TYPES;
+/** The roughing strategies whose rest material can also come from the job's earlier operations. */
+export const REST_SOURCE_TYPES: readonly CamOperation['type'][] = ['pocket3d', 'adaptive3d'];
+/** The strategies that take rest machining: those with slope limits, and the two roughing ones. */
+export const REST_TYPES: readonly CamOperation['type'][] = [...SLOPE_TYPES, ...REST_SOURCE_TYPES];
 export const takesRest = (op: Pick<CamOperation, 'type'>): boolean => REST_TYPES.includes(op.type);
+export const takesRestSource = (op: Pick<CamOperation, 'type'>): boolean => REST_SOURCE_TYPES.includes(op.type);
+/** Whether an operation's rest material is the stock the earlier operations leave. */
+export const restFromPrevious = (op: Pick<OperationBase, 'rest'>): boolean => op.rest?.source === 'previous';
 
 export const newBoundary = (): MachiningBoundary => ({ mode: 'none', containment: 'center', offset: 0 });
 export const newSlope = (): SlopeLimit => ({ on: false, from: 0, to: 90 });
@@ -292,32 +299,17 @@ export const restThreshold = (g: Grid, tolerance: number): number => Math.max(to
  * The mask is grown by one cell all round, so a pass is cut a little into the ground beside rest material.
  */
 export function restArea(rest: RestMachining, surface: Surface3d, own: OwnTool, tolerance: number): RestMask {
+    if (rest.source === 'previous') {
+        throw new Error('Rest material from the earlier operations is only built for pocket clearing and adaptive clearing: give the rest material tool instead');
+    }
     const profile = restProfile(rest);
     const radial = rest.stockToLeave + own.radial;
     const axial = rest.stockToLeave + own.axial;
     const s = padSurface(surface, profile.radius + radial + own.profile.radius + own.radial + 3 * cellSize(surface.grid));
     const g = s.grid;
     const N = g.nx * g.ny;
-    let tip: Float32Array;
-    if (s.triangles) {
-        const drop = exactDrop(s.triangles, profile, { radial, axial, floor: s.floor });
-        tip = new Float32Array(N);
-        for (let j = 0; j < g.ny; j++) {
-            const y = g.y0 + (j + 0.5) * g.cellY;
-            for (let i = 0; i < g.nx; i++) {
-                tip[j * g.nx + i] = drop(g.x0 + (i + 0.5) * g.cellX, y);
-            }
-        }
-    } else {
-        tip = dropField(s, toolEnd(profile, radial), axial);
-    }
-    // The lowest tip of each 3 x 3: the highest of the tips turned upside down.
-    const low = growField(tip.map((v) => -v), g);
     // Its end grown by this tool's stock only: the stock it was to leave itself stays on as rest material.
-    const end = toolEnd(profile, own.radial);
-    const reach = Math.hypot(g.cellX, g.cellY) / 2;
-    const wider: ToolEnd = { radius: end.radius + reach, height: (r) => end.height(Math.max(0, r - reach)), flat: end.flat, convex: end.convex };
-    const left = dropField({ grid: g, model: low, floor: -Infinity }, wider);
+    const left = leftBy(profile, s, radial, axial, own.radial);
     // Back the right way up, never below the part (in this tool's stock terms); no part and nothing left stays empty.
     const model = new Float32Array(N);
     for (let k = 0; k < N; k++) {
@@ -356,12 +348,190 @@ export function restArea(rest: RestMachining, surface: Surface3d, own: OwnTool, 
     return { grid: g, mask };
 }
 
+/**
+ * Steps 1 and 2 of restArea: the lowest a tool's end gets over each cell of the padded surface s when its tip rides
+ * the part with these stocks (the end grown by `endRadial`), upside down (-height). A little low, as said there; with
+ * `low` false the tip stands only at the cell centres and the end is its own size, so it comes out a little high
+ * instead (more material than the tool would leave).
+ */
+function leftBy(profile: ToolProfile, s: Surface3d, radial: number, axial: number, endRadial: number, low = true): Float32Array {
+    const g = s.grid;
+    const N = g.nx * g.ny;
+    let tip: Float32Array;
+    if (s.triangles) {
+        const drop = exactDrop(s.triangles, profile, { radial, axial, floor: s.floor });
+        tip = new Float32Array(N);
+        for (let j = 0; j < g.ny; j++) {
+            const y = g.y0 + (j + 0.5) * g.cellY;
+            for (let i = 0; i < g.nx; i++) {
+                tip[j * g.nx + i] = drop(g.x0 + (i + 0.5) * g.cellX, y);
+            }
+        }
+    } else {
+        tip = dropField(s, toolEnd(profile, radial), axial);
+    }
+    const end = toolEnd(profile, endRadial);
+    if (!low) {
+        return dropField({ grid: g, model: tip.map((v) => -v), floor: -Infinity }, end);
+    }
+    // The lowest tip of each 3 x 3: the highest of the tips turned upside down.
+    const lowest = growField(tip.map((v) => -v), g);
+    const reach = Math.hypot(g.cellX, g.cellY) / 2;
+    const wider: ToolEnd = { radius: end.radius + reach, height: (r) => end.height(Math.max(0, r - reach)), flat: end.flat, convex: end.convex };
+    return dropField({ grid: g, model: lowest, floor: -Infinity }, wider);
+}
+
 /** Whether the tool's centre at a point is over rest material. */
 export function inRest(m: RestMask, x: number, y: number): boolean {
     const g = m.grid;
     const i = Math.floor((x - g.x0) / g.cellX);
     const j = Math.floor((y - g.y0) / g.cellY);
     return i >= 0 && j >= 0 && i < g.nx && j < g.ny && m.mask[j * g.nx + i] === 1;
+}
+
+// ---- Rest roughing ----
+
+/** The stock as it stands before an operation: its top height over each cell's centre (the simulation's grid). */
+export interface StandingStock {
+    grid: Grid;
+    heights: Float32Array;
+}
+
+/** What the clearing strategies ask about the standing stock at a level (restRough). */
+export interface RestRough {
+    /** How much standing stock above a level, or beside the tool, is too little to count (mm). */
+    threshold: number;
+    /** Tool centres where the tool down at z would cut more than the threshold of standing stock: [] for none. */
+    cutAt(z: number): Region2[];
+    /** Whether the tool's centre at q, down at z, meets no more than the threshold of standing stock above z (its whole end). */
+    airAt(q: P2, z: number): boolean;
+    /** The standing stock higher than z by more than the threshold, seen from above (the material itself). */
+    materialAt(z: number): Region2[];
+    /** What to say when nothing at all is left to cut. */
+    nothing: string;
+}
+
+/**
+ * The stock a rest material tool leaves when it is taken to have cut everything it could from the stock's top down
+ * to the part plus its stock to leave: the lowest its end gets over each cell (a little low between cell centres, as
+ * restArea works it out, or with `low` false a little high), never above the fresh stock, nothing outside the stock's box. Not raised to the part: the
+ * part is kept by the operation's own drop, and the grid's part heights stand a cell out from every wall.
+ */
+function toolStock(rest: RestMachining, g: JobGeometry, surface: Surface3d, ownRadius: number, low: boolean): Surface3d {
+    const profile = restProfile(rest);
+    const sL = rest.stockToLeave;
+    const s = padSurface(surface, profile.radius + sL + ownRadius + 3 * cellSize(surface.grid));
+    const sg = s.grid;
+    const left = leftBy(profile, s, sL, sL, 0, low);
+    const top = stockHeights(g, sg);
+    const [x0, y0, x1, y1] = [g.stock.min[0], g.stock.min[1], g.stock.max[0], g.stock.max[1]];
+    const model = new Float32Array(sg.nx * sg.ny);
+    for (let j = 0; j < sg.ny; j++) {
+        const y = sg.y0 + (j + 0.5) * sg.cellY;
+        for (let i = 0; i < sg.nx; i++) {
+            const x = sg.x0 + (i + 0.5) * sg.cellX;
+            const k = j * sg.nx + i;
+            model[k] = x >= x0 && x <= x1 && y >= y0 && y <= y1 ? Math.min(top[k], -left[k]) : -Infinity;
+        }
+    }
+    return { grid: sg, model, floor: -Infinity };
+}
+
+/**
+ * Rest roughing for pocket and adaptive clearing: the stock standing before the operation (from the simulation of the
+ * job's earlier operations, `before`, or as the rest material tool leaves it), and at each level where this tool,
+ * with its real end, would cut more of it than the threshold. The threshold is restThreshold, taken both upwards
+ * (thinner skins are not cut) and sideways (the end is taken that much narrower, so a sliver an earlier pass left
+ * within its tolerance beside a wall is not taken for material). Only cell centres where the tool may be at the level
+ * (`part`, the operation's own field of tip heights) count, so the part's own walls, which are standing stock too, do
+ * not make a band of passes beside them. All of it is read at the grid's cell centres.
+ */
+export function restRough(rest: RestMachining, g: JobGeometry, surface: Surface3d, profile: ToolProfile, tolerance: number,
+    part: { field: ArrayLike<number>; grid: Grid }, before?: StandingStock): RestRough {
+    // From a rest tool: where to cut from the surface it leaves worked out low, where nothing stands from it worked out high.
+    let stock: Surface3d;
+    let high: Surface3d;
+    if (rest.source === 'previous') {
+        if (!before) {
+            throw new Error('The stock the earlier operations leave is not known here, so it cannot be the rest material');
+        }
+        stock = high = padSurface({ grid: before.grid, model: before.heights, floor: -Infinity }, profile.radius + 2 * cellSize(before.grid));
+    } else {
+        stock = toolStock(rest, g, surface, profile.radius, true);
+        high = toolStock(rest, g, surface, profile.radius, false);
+    }
+    const sg = stock.grid;
+    const N = sg.nx * sg.ny;
+    const threshold = restThreshold(sg, tolerance);
+    const end = toolEnd(profile, 0);
+    const narrower: ToolEnd = { radius: Math.max(end.radius - threshold, 0.5 * end.radius), height: end.height, flat: end.flat, convex: end.convex };
+    // The lowest the tip can go over each cell without meeting the standing stock: for where to cut with the narrower
+    // end, for where to come straight down with the whole end.
+    const drop = dropField(stock, narrower);
+    const whole = dropField(high, end);
+    // The operation's own lowest tip height at each cell's centre, against the part.
+    const own = new Float32Array(N).fill(Infinity);
+    for (let j = 0; j < sg.ny; j++) {
+        for (let i = 0; i < sg.nx; i++) {
+            const c = cellAt(part.grid, sg.x0 + (i + 0.5) * sg.cellX, sg.y0 + (j + 0.5) * sg.cellY);
+            if (c >= 0) {
+                own[j * sg.nx + i] = part.field[c];
+            }
+        }
+    }
+    const regions = (on: (k: number) => boolean, grow: boolean): Region2[] => {
+        const mask = new Uint8Array(N);
+        let any = false;
+        for (let j = 0; j < sg.ny; j++) {
+            for (let i = 0; i < sg.nx; i++) {
+                if (!on(j * sg.nx + i)) {
+                    continue;
+                }
+                any = true;
+                if (!grow) {
+                    mask[j * sg.nx + i] = 1;
+                    continue;
+                }
+                for (let jj = Math.max(0, j - 1); jj <= Math.min(sg.ny - 1, j + 1); jj++) {
+                    for (let ii = Math.max(0, i - 1); ii <= Math.min(sg.nx - 1, i + 1); ii++) {
+                        mask[jj * sg.nx + ii] = 1;
+                    }
+                }
+            }
+        }
+        return any ? maskRegions(mask, sg, tolerance) : [];
+    };
+    const cuts = new Map<number, Region2[]>();
+    return {
+        threshold,
+        // Grown by a cell, so the passes reach a little past the last cell centre over material.
+        cutAt: (z) => {
+            let found = cuts.get(z);
+            if (!found) {
+                found = regions((k) => drop[k] > z + threshold && own[k] <= z + 1e-5, true);
+                cuts.set(z, found);
+            }
+            return found;
+        },
+        airAt: (q, z) => {
+            const fx = (q[0] - sg.x0) / sg.cellX - 0.5;
+            const fy = (q[1] - sg.y0) / sg.cellY - 0.5;
+            const i0 = Math.floor(fx);
+            const j0 = Math.floor(fy);
+            for (let j = j0; j <= j0 + 1; j++) {
+                for (let i = i0; i <= i0 + 1; i++) {
+                    if (i >= 0 && j >= 0 && i < sg.nx && j < sg.ny && whole[j * sg.nx + i] > z + threshold) {
+                        return false;
+                    }
+                }
+            }
+            return true;
+        },
+        materialAt: (z) => regions((k) => stock.model[k] > z + threshold, false),
+        nothing: rest.source === 'previous'
+            ? 'No rest material is left for this tool: the earlier operations leave nothing it can reach between the top and bottom heights'
+            : 'No rest material is left for this tool: the rest material tool reaches everywhere this tool does between the top and bottom heights',
+    };
 }
 
 // ---- Cutting passes at the boundary ----

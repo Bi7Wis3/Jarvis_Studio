@@ -15,8 +15,8 @@ import { ToolStore } from './toolStore.js';
 const dir = mkdtempSync(join(tmpdir(), 'cam-jobs-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
-/** One part at x = 100, a 40 x 10 x 20 mm block about its own origin. */
-function setup() {
+/** One part at x = 100, a 40 x 10 x 20 mm block about its own origin (or the mesh given, as triangles). */
+function setup(mesh?: Float32Array) {
     const part = { id: 'p', name: 'Block', position: [100, 0, 0], rotation: [0, 0, 0], features: [] } as unknown as Part;
     let project = { name: 'Test', parts: [part], view: {} } as unknown as Project;
     const store = {
@@ -29,7 +29,7 @@ function setup() {
     } as unknown as ProjectStore;
     const meshes = {
         ready: async () => { },
-        meshFor: () => ({ positions: new Float32Array([-20, 0, -10, 20, 10, 10]) }),
+        meshFor: () => ({ positions: mesh ?? new Float32Array([-20, 0, -10, 20, 10, 10]) }),
     } as unknown as MeshService;
     const tools = new ToolStore(join(dir, `${Math.random()}.json`));
     const library = tools.addLibrary('Mills');
@@ -348,6 +348,73 @@ describe('CAM jobs', () => {
         delete op.feeds.retract;
         expect((await jobs.preview(stored)).operations[0].path).toEqual(now);
         expect(asked[asked.length - 1]).not.toHaveProperty('mergeSegments');
+    });
+});
+
+/**
+ * A plate 20 x 20 with two blocks 4 high on it and a slot 5 wide between them, as triangles in the model's frame
+ * (Y up): machining X is model X, machining Y is -Z.
+ */
+function slotMesh(): Float32Array {
+    const out: number[] = [];
+    const box = (x0: number, y0: number, z0: number, x1: number, y1: number, z1: number) => {
+        const p = (x: number, y: number, z: number) => [x, z, -y];
+        const quad = (a: number[], b: number[], c: number[], d: number[]) => out.push(...a, ...b, ...c, ...a, ...c, ...d);
+        quad(p(x0, y0, z1), p(x1, y0, z1), p(x1, y1, z1), p(x0, y1, z1));
+        quad(p(x0, y0, z0), p(x0, y1, z0), p(x1, y1, z0), p(x1, y0, z0));
+        quad(p(x0, y0, z0), p(x1, y0, z0), p(x1, y0, z1), p(x0, y0, z1));
+        quad(p(x1, y0, z0), p(x1, y1, z0), p(x1, y1, z1), p(x1, y0, z1));
+        quad(p(x1, y1, z0), p(x0, y1, z0), p(x0, y1, z1), p(x1, y1, z1));
+        quad(p(x0, y1, z0), p(x0, y0, z0), p(x0, y0, z1), p(x0, y1, z1));
+    };
+    box(-10, -10, -3, 10, 10, 0);
+    box(-8, -6, -3, -2.5, 6, 4);
+    box(2.5, -6, -3, 8, 6, 4);
+    return new Float32Array(out);
+}
+
+describe('CAM rest roughing from the earlier operations', () => {
+    it('clears only what the pocket before it left, and is planned again when that pocket changes', { timeout: 300000 }, async () => {
+        const jobs = setup(slotMesh());
+        const mill = (id: string, diameter: number) => {
+            const t = newTool('flat end mill', id, 2);
+            t.body = { ...t.body, diameter, 'corner-radius': 0 };
+            return t;
+        };
+        const settings = { stockToLeave: false, flatAreaDetection: true, maxStepdown: 2 };
+        const first = jobs.saveOperation(undefined, { type: 'pocket3d', tool: mill('t8', 8), pocket3d: settings });
+        const second = jobs.saveOperation(first.job.id, { type: 'pocket3d', tool: mill('t4', 4), pocket3d: settings, rest: { source: 'previous' } });
+        expect(second.operation).toMatchObject({ rest: { source: 'previous', diameter: 8, cornerRadius: 0, stockToLeave: 0 } });
+        expect(() => jobs.saveOperation(first.job.id, { id: second.operation.id, rest: { source: 'stock' } })).toThrow('rest source');
+        let t = performance.now();
+        const planned = await jobs.preview(second.job);
+        console.log(`pocket 8 mm then rest pocket 4 mm planned in ${(performance.now() - t).toFixed(0)} ms`);
+        expect(planned.operations.map((o) => o.error)).toEqual([null, null]);
+        const rest = planned.operations[1].path!;
+        const cuts = rest.moves.filter((m) => m.kind === 'cut');
+        expect(cuts.length).toBeGreaterThan(10);
+        // The stock's top is the origin: the plate's top at -5, the slot |x| < 2.5 and |y| < 6.
+        cuts.forEach((m) => expect(Math.abs(m.to[0]) < 2.5 && Math.abs(m.to[1]) < 9, `${m.to}`).toBe(true));
+        expect(cuts.some((m) => Math.abs(m.to[2] + 5) < 1e-6 && Math.abs(Math.abs(m.to[0]) - 0.5) < 0.03)).toBe(true);
+        // Nothing changed: the kept path.
+        t = performance.now();
+        expect((await jobs.preview(jobs.job(first.job.id))).operations[1].path).toBe(rest);
+        console.log(`planned again with nothing changed in ${(performance.now() - t).toFixed(0)} ms`);
+        // The first pocket with a smaller tool reaches further into the slot's mouths: less is left.
+        const smaller = jobs.saveOperation(first.job.id, { id: first.operation.id, tool: mill('t6', 6) });
+        expect((smaller.operation as unknown as { pocket3d: { stockToLeave: boolean } }).pocket3d.stockToLeave).toBe(false);
+        const again = (await jobs.preview(smaller.job)).operations[1].path!;
+        expect(again).not.toEqual(rest);
+        const length = (path: typeof rest) => path.moves.reduce((sum, m, i) => sum + (i && m.kind === 'cut' ? Math.hypot(m.to[0] - path.moves[i - 1].to[0], m.to[1] - path.moves[i - 1].to[1]) : 0), 0);
+        expect(length(again)).toBeLessThan(length(rest));
+        // Suppressed, the first pocket takes nothing away: everything is cleared.
+        const off = jobs.saveOperation(first.job.id, { id: first.operation.id, suppressed: true });
+        const all = (await jobs.preview(off.job)).operations[1].path!;
+        expect(all.moves.some((m) => m.kind === 'cut' && Math.abs(m.to[0]) > 9)).toBe(true);
+        // Posted on its own, it is still planned after the first pocket.
+        const on = jobs.saveOperation(first.job.id, { id: first.operation.id, suppressed: false });
+        expect((await jobs.preview(on.job)).operations[1].path).toEqual(again);
+        expect((await jobs.post(on.job.id, [second.operation.id])).code).toContain('M30');
     });
 });
 

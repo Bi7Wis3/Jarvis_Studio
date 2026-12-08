@@ -1,16 +1,17 @@
 // 3D pocket clearing (roughing): level by level from the stock's top down, everything the tool can reach at the level
-// is cleared with concentric passes, entering from outside the stock where it can, by a helix where it cannot.
+// is cleared with concentric passes, entering from outside the stock where it can, by a helix where it cannot. With
+// rest machining only what still stands is cleared, entering where nothing stands where it can.
 
 import type { P2 } from './geometry';
 import { resolveHeights, type JobGeometry, type OperationBase } from './job';
 import { areaLoops, cutAreaLoops, type RingCache } from './clear3d';
 import { flatAreas } from './horizontal3d';
 import { checkFeeds, enterAt, fieldFor, fitHelix, leave, millingTool, new3dBase, round4, stockLeft, writeHelix } from './link3d';
-import { boundaryRegions } from './limits3d';
+import { boundaryRegions, restRough, type StandingStock } from './limits3d';
 import { pathWriter } from './moves';
 import { segmentInside, startNearest, toLoops, type Region2 } from './offset';
 import { cellSize } from './simulate';
-import { combineRegions, growField, levelRegions, type Surface3d } from './surface3d';
+import { combineRegions, densify, growField, levelRegions, type Surface3d } from './surface3d';
 import { depthLevels, type Toolpath } from './toolpath';
 import type { CamTool } from './tools';
 
@@ -61,7 +62,11 @@ export function newPocket3dOperation(id: string, name: string, tool: CamTool): P
     };
 }
 
-export function pocket3dToolpath(op: Pocket3dOperation, g: JobGeometry, surface: Surface3d, boundary?: P2[][]): Toolpath {
+/**
+ * `boundary`: the closed outlines of a selection boundary. `before`: the stock the job's earlier operations leave, for
+ * rest machining from them.
+ */
+export function pocket3dToolpath(op: Pocket3dOperation, g: JobGeometry, surface: Surface3d, boundary?: P2[][], before?: StandingStock): Toolpath {
     const { profile, diameter } = millingTool(op.tool, 'Pocket clearing');
     const p = op.pocket3d;
     if (!(p.stepover > 0)) {
@@ -87,6 +92,7 @@ export function pocket3dToolpath(op: Pocket3dOperation, g: JobGeometry, surface:
     const tolerance = Math.max(p.tolerance, 0.000001);
     const R = profile.radius;
     const allowed = boundaryRegions(op.boundary, g, surface, R, tolerance, boundary);
+    const rough = op.rest ? restRough(op.rest, g, surface, profile, tolerance, { field: heights, grid }, before) : null;
 
     let levels = depthLevels(h.top, h.bottom, true, p.maxStepdown, 0);
     if (p.flatAreaDetection) {
@@ -112,21 +118,33 @@ export function pocket3dToolpath(op: Pocket3dOperation, g: JobGeometry, surface:
     levels.forEach((z, li) => {
         const above = li === 0 ? h.top : levels[li - 1];
         const reach = combineRegions(levelRegions(heights, grid, z + 1e-5, padded.triangles ? tolerance / 2 : tolerance, refine), [reachStock], 'intersection');
-        const areas = allowed ? combineRegions(reach, allowed, 'intersection') : reach;
+        let areas = allowed ? combineRegions(reach, allowed, 'intersection') : reach;
+        if (rough) {
+            // Only where the tool would cut standing stock.
+            const cut = rough.cutAt(z);
+            areas = cut.length && areas.length ? combineRegions(areas, cut, 'intersection') : [];
+        }
+        const air = rough ? (q: P2) => rough.airAt(q, z) : null;
+        /** Whether a loop cuts nothing: every point of it beside the stock, or with rest machining over no standing stock. */
+        const idle = (pts: P2[]): boolean => air
+            ? pts.every((q, i) => densify(q, pts[(i + 1) % pts.length], cellSize(grid)).every(air))
+            : pts.every(inAir);
         for (const area of areas) {
             // Open to the outside: some of the area lies beyond the stock, where the tool can come down in the air.
+            // With rest machining: some of its outline lies where nothing stands.
             let entry: P2 | null = null;
             let farthest = -1;
             for (const q of area.outer) {
-                const d = outside(q);
+                // Points over no standing stock first (the stock's box lies within a million mm).
+                const d = air ? (air(q) ? 1e6 : 0) + outside(q) : outside(q);
                 if (d > farthest) {
                     farthest = d;
                     entry = q;
                 }
             }
-            const open = !!entry && inAir(entry);
+            const open = !!entry && (air ? air(entry) : inAir(entry));
             const loops = areaLoops(area, p.stepover, cleanReach, tolerance, open, ringCache)
-                .filter((l) => !l.pts.every(inAir))
+                .filter((l) => !idle(l.pts))
                 .map((l) => reverse ? { ...l, pts: [...l.pts].reverse() } : l);
             if (!loops.length) {
                 continue;
@@ -160,13 +178,16 @@ export function pocket3dToolpath(op: Pocket3dOperation, g: JobGeometry, surface:
                 const at = w.at()!;
                 const end: P2 = [at[0], at[1]];
                 return segmentInside(end, target, [area]) ? end : null;
-            }, { from: start, angle: p.rampAngle, least: 0.1 * diameter });
+            }, { from: start, angle: p.rampAngle, least: 0.1 * diameter }, air ?? undefined);
         }
         const at = w.at();
         if (at && at[2] < h.retract) {
             w.retract([at[0], at[1], h.retract], f.cutting);
         }
     });
+    if (rough && !w.at()) {
+        throw new Error(rough.nothing);
+    }
     leave(w, h, f);
     const path = w.done();
     return skipped ? { ...path, warnings: [`${skipped} ${skipped === 1 ? 'pass is' : 'passes are'} left uncut: too narrow to ramp into with this tool`] } : path;
