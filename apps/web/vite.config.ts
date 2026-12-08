@@ -9,6 +9,9 @@ export default defineConfig({
         host: '127.0.0.1',
         port: Number(process.env.WEB_PORT ?? 4719),
         strictPort: true,
+        // A file read while it is still being written gave a stale or empty module (white page) that stayed until
+        // the next change: wait until a saved file has stopped growing before reloading it.
+        watch: { awaitWriteFinish: { stabilityThreshold: 300, pollInterval: 50 } },
         proxy: {
             '/api': server,
             '/mcp': server,
