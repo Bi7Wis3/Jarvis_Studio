@@ -114,7 +114,29 @@ export interface CamJob {
     machine?: string;
     /** Turning jobs only: their stock and spindle (stock and wcs above are then not used). */
     turning?: TurnJobSettings;
+    /** Free text kept with the job; written as comments at the top of the program. */
+    notes?: string;
+    /** Folders grouping the operations in the operation manager (manager.ts); none when absent. */
+    folders?: CamFolder[];
+    /** The folder new operations go into, if one is set. */
+    defaultFolder?: string;
     operations: CamOperation[];
+}
+
+/** A folder of a job's operations. Its operations stay next to each other in the machining order. */
+export interface CamFolder {
+    id: string;
+    name: string;
+}
+
+/** What the operation manager keeps on every operation; all absent on operations saved before it. */
+export interface OperationFlags {
+    /** Free text; written as comments under the operation's name in the program. */
+    notes?: string;
+    /** The toolpath is kept as it is and the settings cannot be changed until it is unprotected. */
+    protected?: boolean;
+    /** The id of the job's folder it is in. */
+    folder?: string;
 }
 
 /** 'hole top', 'hole bottom' and 'contour' refer to the geometry picked for the operation. */
@@ -223,7 +245,7 @@ export interface RestMachining {
 }
 
 /** What every operation has. */
-export interface OperationBase {
+export interface OperationBase extends OperationFlags {
     id: string;
     name: string;
     suppressed: boolean;
@@ -572,7 +594,7 @@ export type MillOperation = FaceOperation | DrillOperation | ContourOperation | 
     | ParallelOperation | Contour3dOperation | Pocket3dOperation | HorizontalOperation | RadialOperation | SpiralOperation | ScallopOperation | PencilOperation | RampOperation | Adaptive3dOperation | MorphedSpiralOperation | ProjectOperation | MorphOperation | FlowOperation;
 
 /** What a turning operation has: no milling feeds, heights or linking; its speeds are in its own settings. */
-export interface TurnOperationBase {
+export interface TurnOperationBase extends OperationFlags {
     id: string;
     name: string;
     suppressed: boolean;
@@ -596,7 +618,7 @@ export const MANUAL_COMMANDS = ['comment', 'stop', 'optional stop', 'dwell', 'pa
 export type ManualCommand = typeof MANUAL_COMMANDS[number];
 
 /** A step between operations that cuts nothing: a comment, a stop, a dwell or a line of the user's own. */
-export interface ManualOperation {
+export interface ManualOperation extends OperationFlags {
     id: string;
     name: string;
     suppressed: boolean;

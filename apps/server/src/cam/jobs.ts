@@ -3,6 +3,8 @@
 import { DEFAULT_SETTINGS, type MachiningSettings } from '@jarvis/core/settings';
 import type { MeshQuality } from '../cad/meshQuality.js';
 import { createHash, randomUUID } from 'node:crypto';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { DEFAULT_PRINT, effectivePart, type Part, type Project } from '@jarvis/core';
@@ -13,6 +15,7 @@ import {
     defaultTurning, isManualOperation, manualLines, newManualOperation, MANUAL_COMMANDS, type CuttingOperation, isTurning, isTurnOperation, isTurnType, newTurnOperation, operationMismatch, postLatheGrbl, profilingToolFor, turnJobMachine, turnJobProfile, turnJobStock,
     turnOperationPath, turnToolpath, TURN_INFEED_MODES, TURN_OPERATION_TYPES, BOUNDARY_CONTAINMENTS, BOUNDARY_MODES, loopArea, newBoundary, newRest, newSlope, num, takesBoundary, unitScale, type P2,
     REST_SOURCES, restFromPrevious, Simulation, takesRestSource, type StandingStock,
+    inFolderOrder, noteComments, pasteOperations, stepRows, type CamFolder,
     type CamJob, type CamOperation, type CamTool, type JobGeometry, type MillOperation, type MillOperationType, type OperationGeometry, type OperationType, type Toolpath,
     type TurnOperation, type TurnPath, type TurnProfile, type TurnStock,
 } from '@jarvis/core/cam';
@@ -119,8 +122,10 @@ const boundary = z.object({ mode: z.enum(BOUNDARY_MODES), containment: z.enum(BO
 const slope = z.object({ on: z.boolean(), from: n.min(0).max(90), to: n.min(0).max(90) });
 const rest = z.object({ source: z.enum(REST_SOURCES).optional(), diameter: n.positive(), cornerRadius: n.min(0), stockToLeave: n.min(0) })
     .refine((r) => r.cornerRadius <= r.diameter / 2, { message: 'The rest material tool corner radius must be from 0 to half the tool diameter', path: ['cornerRadius'] });
+// The operation manager's own keys (manager.ts); operations saved before them have none.
+const flags = { notes: z.string().max(4000).optional(), protected: z.boolean().optional(), folder: z.string().min(1).optional() };
 const common = {
-    id: z.string().min(1), name: z.string(), suppressed: z.boolean(), tool: toolSchema, feeds,
+    id: z.string().min(1), name: z.string(), suppressed: z.boolean(), ...flags, tool: toolSchema, feeds,
     heights: z.object({ clearance: height, retract: height, feed: height, top: height, bottom: height }), linking,
     boundary: boundary.optional(), slope: slope.optional(), rest: rest.nullish(),
 };
@@ -170,9 +175,9 @@ const turnChamfer = z.object({
     radialStockToLeave: n.min(0), axialStockToLeave: n.min(0), safeDistance: n.positive(), toolClearanceAngleBack: clearanceBack,
 });
 type ManualStep = Extract<CamOperation, { type: 'manualNc' }>;
-const turnCommon = { id: z.string().min(1), name: z.string(), suppressed: z.boolean(), tool: toolSchema };
+const turnCommon = { id: z.string().min(1), name: z.string(), suppressed: z.boolean(), ...flags, tool: toolSchema };
 const operationSchema = z.discriminatedUnion('type', [
-    z.object({ id: z.string().min(1), name: z.string(), suppressed: z.boolean(), type: z.literal('manualNc'),
+    z.object({ id: z.string().min(1), name: z.string(), suppressed: z.boolean(), ...flags, type: z.literal('manualNc'),
         manual: z.object({ command: z.enum(MANUAL_COMMANDS), text: z.string().max(200), seconds: n.min(0).max(3600) }) }),
     z.object({ ...turnCommon, type: z.literal('turnFace'), turn: turnFace }),
     z.object({ ...turnCommon, type: z.literal('turnProfile'), turn: turnProfile }),
@@ -236,8 +241,34 @@ const turning = z.object({
 const jobSchema = z.object({
     id: z.string().min(1), name: z.string(), type: z.enum(['milling', 'turning']), comment: z.string(), part: z.string().min(1),
     stock, wcs, program: z.string(), programComment: z.string(), workOffset: n.int().min(1).max(6), machine: z.string().optional(),
-    turning: turning.optional(), operations: z.array(operationSchema),
+    turning: turning.optional(), notes: z.string().max(4000).optional(),
+    folders: z.array(z.object({ id: z.string().min(1), name: z.string().trim().min(1).max(80) })).optional(), defaultFolder: z.string().optional(),
+    operations: z.array(operationSchema),
 });
+
+/** What an operation is cut with: everything but its id, name and the operation manager's keys. */
+function settingsOf(op: CamOperation): string {
+    const { id: _id, name: _name, suppressed: _suppressed, notes: _notes, protected: _protected, folder: _folder, ...settings } = op;
+    return canonical(settings);
+}
+
+/** JSON with the keys of every object sorted, so equal settings give equal text. */
+function canonical(value: unknown): string {
+    return JSON.stringify(value, (_key, v: unknown) => v && typeof v === 'object' && !Array.isArray(v)
+        ? Object.fromEntries(Object.entries(v as Record<string, unknown>).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)) : v);
+}
+
+const sha1 = (text: string): string => createHash('sha1').update(text).digest('hex');
+
+/** An operation with the operation manager's keys of `change` laid over its own (null or '' takes one away). */
+function withFlags(base: CamOperation, change: Record<string, unknown>): Record<string, unknown> {
+    const { notes, protected: kept, folder, ...rest } = base;
+    const pick = <T>(key: string, old: T): T | null | undefined => change[key] !== undefined ? change[key] as T | null : old;
+    const nextNotes = pick('notes', notes);
+    const nextFolder = pick('folder', folder);
+    const nextProtected = pick('protected', kept);
+    return { ...rest, ...(nextNotes ? { notes: nextNotes } : {}), ...(nextFolder ? { folder: nextFolder } : {}), ...(nextProtected ? { protected: true } : {}) };
+}
 
 function checkedJob(input: unknown): CamJob {
     const parsed = jobSchema.safeParse(input);
@@ -262,7 +293,61 @@ function checkedJob(input: unknown): CamJob {
             throw new Error(`${op.name}: ${wrong}`);
         }
     }
-    return job;
+    if (new Set(job.operations.map((o) => o.id)).size !== job.operations.length) {
+        throw new Error('Two operations of the job have the same id');
+    }
+    return tidyFolders(job);
+}
+
+/** A job's folders made consistent: unknown folders left out, and each folder's operations together. */
+function tidyFolders(job: CamJob): CamJob {
+    const folders = job.folders ?? [];
+    if (new Set(folders.map((f) => f.id)).size !== folders.length) {
+        throw new Error('Two folders of the job have the same id');
+    }
+    const known = new Set(folders.map((f) => f.id));
+    const operations = job.operations.map((o) => {
+        if (o.folder && !known.has(o.folder)) {
+            const { folder: _gone, ...rest } = o;
+            return rest as CamOperation;
+        }
+        return o;
+    });
+    const { defaultFolder, folders: _folders, ...rest } = job;
+    return {
+        ...rest, ...(folders.length ? { folders } : {}), ...(defaultFolder && known.has(defaultFolder) ? { defaultFolder } : {}),
+        operations: inFolderOrder(operations, folders),
+    };
+}
+
+/** A protected operation's toolpath as it was kept, with what it was made from (hashes). */
+interface KeptPath {
+    kind: 'mill' | 'turn';
+    /** Its settings when it was made; another (Undo past a change) makes it again. */
+    settings: string;
+    /** The model and job it was made on: when they change the path is still kept, with a warning. */
+    context: string;
+    /** What later rest machining reads it as. */
+    made: string;
+    path: Toolpath | TurnPath;
+}
+
+/** Hashes of model meshes, kept while the mesh is. */
+const meshHashes = new WeakMap<object, string>();
+function meshHash(positions: ArrayLike<number>): string {
+    const known = meshHashes.get(positions as object);
+    if (known) {
+        return known;
+    }
+    const hash = createHash('sha1');
+    if (ArrayBuffer.isView(positions)) {
+        hash.update(new Uint8Array(positions.buffer, positions.byteOffset, positions.byteLength));
+    } else {
+        hash.update(JSON.stringify(Array.from(positions)));
+    }
+    const out = hash.digest('hex');
+    meshHashes.set(positions as object, out);
+    return out;
 }
 
 /** A turning job's bar and the part's outline, with the lathe moves of each operation. */
@@ -270,6 +355,8 @@ interface TurnResult {
     stock: TurnStock;
     profile: TurnProfile;
     paths: { id: string; path: TurnPath | null; error: string | null }[];
+    /** Protected operations kept on a part or bar that has changed. */
+    warnings: string[];
 }
 
 /** The part a job machines (an instance: its source design). */
@@ -403,7 +490,58 @@ function standingBefore(geometry: JobGeometry, earlier: { op: MillOperation; pat
 
 export class CamJobs {
     constructor(private store: ProjectStore, private meshes: MeshService, private tools: ToolStore, private kernel: CadKernel, private machines: MachineStore,
-        private machining: () => MachiningSettings = () => DEFAULT_SETTINGS.machining) { }
+        private machining: () => MachiningSettings = () => DEFAULT_SETTINGS.machining,
+        /** Where protected toolpaths are kept, one file per operation, so they outlast a restart; memory only when absent. */
+        private protectedDir?: string) { }
+
+    /** Protected toolpaths read so far or kept now, by operation id (null: none kept). */
+    private readonly keptPaths = new Map<string, KeptPath | null>();
+
+    private keptFile = (id: string): string | null => this.protectedDir ? join(this.protectedDir, `${sha1(id)}.json`) : null;
+
+    /** The kept toolpath of a protected operation, when it was made with these settings. */
+    private keptPath(op: CamOperation, kind: KeptPath['kind']): KeptPath | null {
+        if (!this.keptPaths.has(op.id)) {
+            const file = this.keptFile(op.id);
+            let found: KeptPath | null = null;
+            try {
+                found = file && existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) as KeptPath : null;
+            } catch {
+                found = null;
+            }
+            this.keptPaths.set(op.id, found);
+        }
+        const kept = this.keptPaths.get(op.id);
+        return kept && kept.kind === kind && kept.settings === sha1(settingsOf(op)) ? kept : null;
+    }
+
+    private keepPath(id: string, kept: KeptPath | null): void {
+        this.keptPaths.set(id, kept);
+        const file = this.keptFile(id);
+        if (!file) {
+            return;
+        }
+        try {
+            if (kept) {
+                mkdirSync(this.protectedDir!, { recursive: true });
+                writeFileSync(file, JSON.stringify(kept));
+            } else {
+                rmSync(file, { force: true });
+            }
+        } catch {
+            // Still kept in memory for this session.
+        }
+    }
+
+    /**
+     * An operation was just protected: the toolpath now shown is kept (the last one planned with these settings),
+     * else the next one planned is. A path kept from an earlier protection is not used again.
+     */
+    private protect(op: CamOperation): void {
+        const last = this.paths.get(op.id);
+        this.keepPath(op.id, last && last.settings === sha1(settingsOf(op))
+            ? { kind: 'mill', settings: last.settings, context: last.context, made: last.made, path: last.path } : null);
+    }
 
     /** The mesh toolpaths are worked out on (Options > Machining). */
     private quality(): MeshQuality {
@@ -420,7 +558,8 @@ export class CamJobs {
         return found;
     }
 
-    private put(job: CamJob): void {
+    private put(given: CamJob): void {
+        const job = tidyFolders(given);
         this.store.mutate((draft) => {
             const jobs = draft.cam?.jobs ?? [];
             const at = jobs.findIndex((j) => j.id === job.id);
@@ -461,6 +600,25 @@ export class CamJobs {
         return job;
     }
 
+    /** Moves a job up (-1) or down (1) among the jobs of its part. */
+    moveJob(id: string, by: -1 | 1): void {
+        const job = this.job(id);
+        const all = this.list();
+        const same = all.filter((j) => j.part === job.part);
+        const at = same.indexOf(job);
+        const other = same[at + by];
+        if (!other) {
+            return;
+        }
+        const i = all.indexOf(job);
+        const k = all.indexOf(other);
+        this.store.mutate((draft) => {
+            const jobs = [...draft.cam!.jobs];
+            [jobs[i], jobs[k]] = [jobs[k], jobs[i]];
+            draft.cam = { jobs };
+        });
+    }
+
     remove(id: string): void {
         const job = this.job(id);
         this.store.mutate((draft) => {
@@ -491,14 +649,14 @@ export class CamJobs {
         if (type === 'manualNc') {
             const base = old && isManualOperation(old) ? old : newManualOperation(change.id ? String(change.id) : randomUUID(), `${kind.label}${job.operations.length + 1}`);
             const parsed = operationSchema.safeParse({
-                ...base, name: change.name ?? base.name, suppressed: change.suppressed ?? base.suppressed, manual: { ...base.manual, ...(change.manual as object | undefined) },
+                ...withFlags(base, change), name: change.name ?? base.name, suppressed: change.suppressed ?? base.suppressed, manual: { ...base.manual, ...(change.manual as object | undefined) },
             });
             if (!parsed.success) {
                 const issue = parsed.error.issues[0];
                 throw new Error(`${issue.path.join(' ')}: ${issue.message}`);
             }
             manualLines(parsed.data as ManualStep);
-            return this.keep(job, old, parsed.data as CamOperation);
+            return this.keep(job, old, this.guarded(job, old, parsed.data as CamOperation, change));
         }
         if (old && isManualOperation(old)) {
             throw new Error('The type of an operation cannot be changed: add a new one');
@@ -538,7 +696,7 @@ export class CamJobs {
             ? { ...newRest(num((tool ?? base.tool).body, 'diameter') * unitScale(tool ?? base.tool)), ...oldRest, ...(change.rest as object) }
             : null;
         const parsed = operationSchema.safeParse({
-            ...kept, name: change.name ?? base.name, suppressed: change.suppressed ?? base.suppressed, tool: tool ?? base.tool,
+            ...withFlags(kept as CamOperation, change), name: change.name ?? base.name, suppressed: change.suppressed ?? base.suppressed, tool: tool ?? base.tool,
             feeds: { ...base.feeds, ...(change.feeds as object | undefined) },
             heights: { ...base.heights, ...(change.heights as object | undefined) },
             [kind.key]: { ...own(base), ...(change[kind.key] as object | undefined) },
@@ -552,7 +710,30 @@ export class CamJobs {
             const issue = parsed.error.issues[0];
             throw new Error(`${issue.path.join(' ')}: ${issue.message}`);
         }
-        return this.keep(job, old, parsed.data as CamOperation);
+        return this.keep(job, old, this.guarded(job, old, parsed.data as CamOperation, change));
+    }
+
+    /**
+     * The checks of the operation manager's keys on a saved operation: its folder must be in the job, a protected
+     * operation's settings stay as they are until it is unprotected, and protecting one keeps its toolpath.
+     */
+    private guarded(job: CamJob, old: CamOperation | undefined, next: CamOperation, change: Record<string, unknown>): CamOperation {
+        if (next.folder && !job.folders?.some((f) => f.id === next.folder)) {
+            throw new Error(`The job has no folder ${next.folder}`);
+        }
+        if (next.protected && isManualOperation(next)) {
+            throw new Error('A manual NC step has no toolpath to protect');
+        }
+        if (old?.protected && change.protected !== false) {
+            const before = operationSchema.safeParse(old);
+            if (settingsOf(before.success ? before.data as CamOperation : old) !== settingsOf(next)) {
+                throw new Error(`${old.name} is protected: unprotect it to change its settings`);
+            }
+        }
+        if (next.protected && !old?.protected) {
+            this.protect(next);
+        }
+        return next;
     }
 
     private keep(job: CamJob, old: CamOperation | undefined, operation: CamOperation): { job: CamJob; operation: CamOperation } {
@@ -601,38 +782,137 @@ export class CamJobs {
             const issue = parsed.error.issues[0];
             throw new Error(`${issue.path.join(' ')}: ${issue.message}`);
         }
-        return this.keep(job, old, parsed.data as CamOperation);
+        return this.keep(job, old, this.guarded(job, old, parsed.data as CamOperation, change));
     }
 
-    /** Moves an operation up (-1) or down (1) in its job: the order they are cut in. */
+    /**
+     * Moves an operation (or folder: key folder:<id>) up (-1) or down (1) one place per step in its job: the order
+     * they are cut in. An operation leaves its folder past either end of it.
+     */
     moveOperation(jobId: string, id: string, by: number): void {
         const job = this.job(jobId);
-        const from = job.operations.findIndex((o) => o.id === id);
-        if (from < 0) {
+        if (!job.operations.some((o) => o.id === id) && !job.folders?.some((f) => `folder:${f.id}` === id)) {
             throw new Error(`There is no operation ${id}`);
         }
-        const to = Math.max(0, Math.min(job.operations.length - 1, from + Math.round(by)));
-        const operations = [...job.operations];
-        operations.splice(to, 0, ...operations.splice(from, 1));
+        let operations = job.operations;
+        for (let i = 0; i < Math.abs(Math.round(by)); i++) {
+            operations = stepRows({ ...job, operations }, [id], by < 0 ? -1 : 1);
+        }
         this.put({ ...job, operations });
     }
 
-    removeOperation(jobId: string, id: string): void {
+    removeOperation(jobId: string, ids: string | string[]): void {
         const job = this.job(jobId);
-        if (!job.operations.some((o) => o.id === id)) {
-            throw new Error(`There is no operation ${id}`);
+        const list = typeof ids === 'string' ? [ids] : ids;
+        const missing = list.find((id) => !job.operations.some((o) => o.id === id));
+        if (missing) {
+            throw new Error(`There is no operation ${missing}`);
         }
-        this.put({ ...job, operations: job.operations.filter((o) => o.id !== id) });
+        this.put({ ...job, operations: job.operations.filter((o) => !list.includes(o.id)) });
+    }
+
+    /**
+     * Sets a job's machining order, its folders and which folder each operation is in, at once (drag and drop,
+     * move up and down, folders made, renamed or taken away). `operations`: every operation of the job, in order.
+     */
+    arrange(jobId: string, change: { operations?: { id: string; folder?: string | null }[]; folders?: CamFolder[]; defaultFolder?: string | null }): CamJob {
+        const job = this.job(jobId);
+        const folders = change.folders ?? job.folders ?? [];
+        let operations = job.operations;
+        if (change.operations) {
+            const ids = change.operations.map((o) => o.id);
+            if (ids.length !== job.operations.length || new Set(ids).size !== ids.length || ids.some((id) => !job.operations.some((o) => o.id === id))) {
+                throw new Error('Give every operation of the job once, in the new order');
+            }
+            operations = change.operations.map((place) => {
+                const { folder: _old, ...op } = job.operations.find((o) => o.id === place.id)!;
+                const folder = place.folder === undefined ? _old : place.folder;
+                if (folder && !folders.some((f) => f.id === folder)) {
+                    throw new Error(`There is no folder ${folder}`);
+                }
+                return (folder ? { ...op, folder } : op) as CamOperation;
+            });
+        }
+        const defaultFolder = change.defaultFolder === undefined ? job.defaultFolder : change.defaultFolder ?? undefined;
+        const { defaultFolder: _d, folders: _f, ...rest } = job;
+        const arranged = checkedJob({ ...rest, ...(folders.length ? { folders } : {}), ...(defaultFolder ? { defaultFolder } : {}), operations });
+        this.put(arranged);
+        return arranged;
+    }
+
+    /** Copies of operations (from this or another job) put into a job: see `pasteOperations`. */
+    paste(jobId: string, given: unknown[], options: { after?: string; folder?: string | null; keepNames?: boolean; newFolder?: CamFolder } = {}): { job: CamJob; ids: string[] } {
+        const found = this.job(jobId);
+        const { newFolder, ...placing } = options;
+        if (newFolder && (found.folders?.some((f) => f.id === newFolder.id) || !newFolder.name.trim())) {
+            throw new Error('The new folder needs a name and an id not used in the job');
+        }
+        // A new folder (a folder duplicated) holds the copies.
+        const job = newFolder ? { ...found, folders: [...found.folders ?? [], { id: newFolder.id, name: newFolder.name.trim() }] } : found;
+        if (newFolder) {
+            placing.folder = newFolder.id;
+        }
+        const copies = given.map((raw) => {
+            const parsed = operationSchema.safeParse(raw);
+            if (!parsed.success) {
+                const issue = parsed.error.issues[0];
+                throw new Error(`${issue.path.join(' ')}: ${issue.message}`);
+            }
+            const op = parsed.data as CamOperation;
+            const wrong = operationMismatch(job.type, op.type);
+            if (wrong) {
+                throw new Error(`${op.name}: ${wrong}`);
+            }
+            return op;
+        });
+        if (placing.folder && !job.folders?.some((f) => f.id === placing.folder)) {
+            throw new Error(`There is no folder ${placing.folder}`);
+        }
+        const { operations, ids } = pasteOperations(job, copies, { ...placing, newId: randomUUID });
+        const pasted = checkedJob({ ...job, operations });
+        this.put(pasted);
+        return { job: pasted, ids };
+    }
+
+    /** Suppresses or protects (or the reverse) several operations at once. Manual NC steps are not protected. */
+    flag(jobId: string, ids: string[], change: { suppressed?: boolean; protected?: boolean }): CamJob {
+        const job = this.job(jobId);
+        const missing = ids.find((id) => !job.operations.some((o) => o.id === id));
+        if (missing) {
+            throw new Error(`There is no operation ${missing}`);
+        }
+        if (change.protected && ids.every((id) => isManualOperation(job.operations.find((o) => o.id === id)!))) {
+            throw new Error('A manual NC step has no toolpath to protect');
+        }
+        const operations = job.operations.map((op) => {
+            if (!ids.includes(op.id)) {
+                return op;
+            }
+            let next: CamOperation = change.suppressed === undefined ? op : { ...op, suppressed: change.suppressed };
+            if (change.protected !== undefined && !isManualOperation(op)) {
+                const { protected: was, ...rest } = next;
+                next = (change.protected ? { ...rest, protected: true } : rest) as CamOperation;
+                if (change.protected && !was) {
+                    this.protect(next);
+                }
+            }
+            return next;
+        });
+        const flagged = { ...job, operations };
+        this.put(flagged);
+        return flagged;
     }
 
     /** Geometry and toolpaths of a job as given (saved or still being edited). */
     /** The last toolpath of each operation, with what it was made from. */
-    private readonly paths = new Map<string, { key: string; mesh: ArrayLike<number>; path: Toolpath }>();
+    private readonly paths = new Map<string, { key: string; mesh: ArrayLike<number>; path: Toolpath; settings: string; context: string; made: string }>();
 
     /** The lathe moves of a turning job's operations, with errors per operation as for milling. */
     private turnPaths(job: CamJob, mesh: { positions: ArrayLike<number>; indices?: ArrayLike<number> }, geometry: JobGeometry): TurnResult {
         const stock = turnJobStock(geometry);
         const profile = turnJobProfile(mesh.positions, mesh.indices ?? null, geometry);
+        const context = sha1(canonical([stock, profile]));
+        const warnings: string[] = [];
         const paths = job.operations.map((op) => {
             if (op.suppressed) {
                 return { id: op.id, path: null, error: null };
@@ -645,13 +925,25 @@ export class CamJobs {
                 if (!isTurnOperation(op)) {
                     throw new Error('A turning job takes only turning operations');
                 }
+                // A protected operation keeps the lathe moves it had when it was protected.
+                const kept = op.protected ? this.keptPath(op, 'turn') : null;
+                if (kept) {
+                    if (kept.context !== context) {
+                        warnings.push(`${op.name} is protected: its toolpath was kept, though the part or the bar has changed since`);
+                    }
+                    return { id: op.id, path: kept.path as TurnPath, error: null };
+                }
                 const profiling = op.type === 'turnProfileGroove' ? profilingToolFor(op, job.operations.filter((o): o is CuttingOperation => !isManualOperation(o))) : undefined;
-                return { id: op.id, path: turnOperationPath(op, stock, profile, profiling), error: null };
+                const path = turnOperationPath(op, stock, profile, profiling);
+                if (op.protected) {
+                    this.keepPath(op.id, { kind: 'turn', settings: sha1(settingsOf(op)), context, made: context, path });
+                }
+                return { id: op.id, path, error: null };
             } catch (error) {
                 return { id: op.id, path: null, error: message(error) };
             }
         });
-        return { stock, profile, paths };
+        return { stock, profile, paths, warnings };
     }
 
     async preview(input: unknown): Promise<{ geometry: JobGeometry; operations: OperationPath[]; warnings: string[]; turning?: { profile: TurnProfile; stock: TurnStock } }> {
@@ -660,9 +952,9 @@ export class CamJobs {
         const mesh = await modelMesh(project, this.meshes, job, this.quality());
         const geometry = jobGeometry(job, mesh.positions);
         if (job.type === 'turning') {
-            const { stock, profile, paths } = this.turnPaths(job, mesh, geometry);
+            const { stock, profile, paths, warnings } = this.turnPaths(job, mesh, geometry);
             return {
-                geometry, warnings: [], turning: { profile, stock },
+                geometry, warnings, turning: { profile, stock },
                 operations: paths.map((p) => ({ id: p.id, path: p.path ? turnToolpath(p.path) : null, error: p.error })),
             };
         }
@@ -674,6 +966,9 @@ export class CamJobs {
         // The milling operations so far, in order, with what each path was made from: rest machining from the
         // earlier operations depends on all of them.
         const earlier: { op: MillOperation; path: Toolpath | null; made: string }[] = [];
+        // What protected operations' kept toolpaths are checked against: the model and the job's stock and frame.
+        const context = sha1(meshHash(mesh.positions) + canonical(geometry));
+        const keptWarnings: string[] = [];
         for (const op of job.operations) {
             if (!op.suppressed && isManualOperation(op)) {
                 let error: string | null = null;
@@ -690,6 +985,16 @@ export class CamJobs {
                 continue;
             }
             let made = '';
+            // A protected operation keeps the toolpath it had when it was protected, whatever has changed since.
+            const kept = op.protected ? this.keptPath(op, 'mill') : null;
+            if (kept) {
+                if (kept.context !== context) {
+                    keptWarnings.push(`${op.name} is protected: its toolpath was kept, though the model or the job's stock or WCS has changed since`);
+                }
+                operations.push({ id: op.id, path: kept.path as Toolpath, error: null });
+                earlier.push({ op, path: kept.path as Toolpath, made: kept.made });
+                continue;
+            }
             try {
                 // The exact faces picked, read off the model by the kernel.
                 const points = op.type === 'drill' ? op.geometry.points ?? [] : [];
@@ -722,14 +1027,18 @@ export class CamJobs {
                 const boundary = selectionLoops(op, part, project.parts, geometry.frame, tolerance);
                 // The same operation on the same part and stock gives the same path: kept, since some take a long time.
                 // Rest machining from the earlier operations also needs them unchanged.
-                const { id: _id, name: _name, ...settings } = op;
+                const settings = settingsOf(op);
                 const fromEarlier = takesRestSource(op) && restFromPrevious(op);
                 const key = JSON.stringify([settings, geometry, picked, boundary ?? null, ...(fromEarlier ? [earlier.map((e) => e.made)] : [])]);
-                made = createHash('sha1').update(key).digest('hex');
-                const kept = this.paths.get(op.id);
-                const path = kept && kept.key === key && kept.mesh === mesh.positions ? kept.path
+                made = sha1(key);
+                const last = this.paths.get(op.id);
+                const path = last && last.key === key && last.mesh === mesh.positions ? last.path
                     : pathOf(op, geometry, picked, surface, boundary, fromEarlier ? standingBefore(geometry, earlier) : undefined);
-                this.paths.set(op.id, { key, mesh: mesh.positions, path });
+                this.paths.set(op.id, { key, mesh: mesh.positions, path, settings: sha1(settings), context, made });
+                if (op.protected) {
+                    // Protected before it had a toolpath (or after a restart without a kept one): this one is kept.
+                    this.keepPath(op.id, { kind: 'mill', settings: sha1(settings), context, made, path });
+                }
                 operations.push({ id: op.id, path, error: null });
                 earlier.push({ op, path, made });
             } catch (error) {
@@ -753,6 +1062,7 @@ export class CamJobs {
                 warnings.push(`${op.name}: ${told}`);
             }
         }
+        warnings.push(...keptWarnings);
         return { geometry, operations, warnings };
     }
 
@@ -766,7 +1076,7 @@ export class CamJobs {
         const wanted: CuttingOperation[] = [];
         for (const o of all) {
             if (isManualOperation(o)) {
-                pending.push(...manualLines(o));
+                pending.push(...noteComments(o.notes), ...manualLines(o));
             } else {
                 before.set(o.id, pending);
                 pending = [];
@@ -782,16 +1092,16 @@ export class CamJobs {
             const draft = checkedJob(job);
             const mesh = await modelMesh(this.store.get(), this.meshes, draft, this.quality());
             // The whole job's operations, so a profile groove still finds the profile before it.
-            const { paths } = this.turnPaths(draft, mesh, jobGeometry(draft, mesh.positions));
+            const { paths, warnings: kept } = this.turnPaths(draft, mesh, jobGeometry(draft, mesh.positions));
             const ops = wanted.map((operation) => {
                 const found = paths.find((p) => p.id === operation.id)!;
                 if (found.error || !found.path) {
                     throw new Error(`${operation.name}: ${found.error ?? 'no toolpath'}`);
                 }
-                return { name: operation.name, tool: operation.tool, path: found.path, before: before.get(operation.id) };
+                return { name: operation.name, notes: operation.notes, tool: operation.tool, path: found.path, before: before.get(operation.id) };
             });
-            const out = postLatheGrbl({ program: job.program || job.name, comment: job.programComment || undefined, workOffset: job.workOffset, machine: turnJobMachine(job) }, ops, tail);
-            return { code: out.code, warnings: out.warnings, fileName: `${name}.nc`, minutes: out.minutes.total };
+            const out = postLatheGrbl({ program: job.program || job.name, comment: job.programComment || undefined, notes: job.notes, workOffset: job.workOffset, machine: turnJobMachine(job) }, ops, tail);
+            return { code: out.code, warnings: [...kept, ...out.warnings], fileName: `${name}.nc`, minutes: out.minutes.total };
         }
         // Rest machining from the earlier operations needs those planned too, posted or not.
         const earlier = wanted.some((o) => !isTurnOperation(o) && takesRestSource(o) && restFromPrevious(o));
@@ -846,8 +1156,11 @@ export function registerCamJobRoutes(app: FastifyInstance, jobs: CamJobs, machin
 const some = z.record(z.string(), z.unknown()).optional();
 
 export function camJobTools(jobs: CamJobs): AnyTool[] {
-    const describe = (job: CamJob) => [`${job.name} (${job.type}, id ${job.id}, G${53 + job.workOffset})`,
-        ...job.operations.map((o) => `  ${o.name} (${o.type}, id ${o.id})${o.suppressed ? ' suppressed' : ''}: ` + (isManualOperation(o) ? `${o.manual.command} ${o.manual.command === 'dwell' ? o.manual.seconds : o.manual.text}`
+    const folderName = (job: CamJob, id?: string) => job.folders?.find((f) => f.id === id)?.name;
+    const describe = (job: CamJob) => [`${job.name} (${job.type}, id ${job.id}, G${53 + job.workOffset})${job.notes ? `, notes: ${job.notes}` : ''}`,
+        ...(job.folders?.length ? [`  folders: ${job.folders.map((f) => `${f.name} (id ${f.id})${f.id === job.defaultFolder ? ' default' : ''}`).join(', ')}`] : []),
+        ...job.operations.map((o) => `  ${o.name} (${o.type}, id ${o.id})${o.suppressed ? ' suppressed' : ''}${o.protected ? ' protected' : ''}`
+            + `${o.folder ? ` in folder ${folderName(job, o.folder)}` : ''}${o.notes ? ` notes: ${o.notes}` : ''}: ` + (isManualOperation(o) ? `${o.manual.command} ${o.manual.command === 'dwell' ? o.manual.seconds : o.manual.text}`
             : `T${o.tool.nc.number} ${o.tool.description}, `)
             + (isManualOperation(o) ? '' : isTurnOperation(o) ? `S${o.turn.speed.spindleSpeed}` : `S${o.feeds.rpm}, F${o.feeds.cutting}`))].join('\n');
     return [
@@ -867,12 +1180,13 @@ export function camJobTools(jobs: CamJobs): AnyTool[] {
                 + 'the model is Y-up), from stock|model, point [x,y,z] each min|center|max. machine: id of a machine profile (the user manages them in the job form). '
                 + 'Turning: turning: axis (the model axis from the chuck towards the part\'s free front end), stockDiameter (0: the part\'s largest '
                 + 'diameter plus 2 x sideStock), sideStock (radial), frontStock, backStock, maxRpm, minRpm, maxThreadingRpm. The spindle line runs through '
-                + 'the middle of the part\'s box; X0 is that line (X a radius) and Z0 the part\'s front face.',
+                + 'the middle of the part\'s box; X0 is that line (X a radius) and Z0 the part\'s front face. notes: free text, written as comments at the top of the program.',
             schema: {
                 id: z.string().optional(), name: z.string().optional(), comment: z.string().optional(), part: z.string().optional(),
                 type: z.enum(['milling', 'turning']).optional(), turning: some,
                 stock: some, wcs: some, program: z.string().optional(), programComment: z.string().optional(), workOffset: z.number().optional(),
-                machine: z.string().optional(),
+                machine: z.string().optional(), notes: z.string().optional(),
+                folders: z.array(z.object({ id: z.string(), name: z.string() })).optional(), defaultFolder: z.string().optional(),
             },
             run: (args) => describe(jobs.save(Object.fromEntries(Object.entries(args).filter(([, v]) => v !== undefined)))),
         },
@@ -887,7 +1201,9 @@ export function camJobTools(jobs: CamJobs): AnyTool[] {
         },
         {
             name: 'cam_operation_save',
-            description: 'Adds an operation (give type and toolId from cam_tools_list) or changes one (give id). In either kind of job, type manualNc (no tool) puts a step between '
+            description: 'Adds an operation (give type and toolId from cam_tools_list) or changes one (give id). name, notes (free text, written as comments under '
+                + 'the operation\'s name in the program; \'\' takes them away), folder (id of a folder of the job; null takes it out), protected (true: its '
+                + 'toolpath is kept as it is now, whatever changes, and its settings cannot be changed until protected is set false). In either kind of job, type manualNc (no tool) puts a step between '
                 + 'operations: manual {command: comment|stop|optional stop|dwell|pass through, text, seconds}. A milling job takes milling types, a turning job '
                 + 'only the turning types turnFace, turnProfile, turnGroove (one groove), turnProfileGroove (undercuts the tool of an earlier turnProfile cannot reach), '
                 + 'turnPart, turnThread, turnChamfer, with settings under turn (lathe Z from the part\'s front face, X a radius): '
@@ -954,7 +1270,7 @@ export function camJobTools(jobs: CamJobs): AnyTool[] {
                 job: z.string().optional(), id: z.string().optional(), toolId: z.string().optional(), name: z.string().optional(),
                 type: z.enum(['face', 'drill', 'contour2d', 'pocket2d', 'bore', 'circular', 'adaptive2d', 'chamfer2d', 'slot', 'thread', 'trace', 'parallel3d', 'contour3d', 'pocket3d', 'horizontal3d', 'radial3d', 'spiral3d', 'scallop3d', 'pencil3d', 'ramp3d', 'adaptive3d', 'morphedSpiral3d', 'project3d', 'morph3d', 'flow3d',
                     ...TURN_OPERATION_TYPES, 'manualNc']).optional(),
-                suppressed: z.boolean().optional(), tool: some, feeds: some, heights: some, face: some, linking: some, turn: some, manual: some, boundary: some, slope: some, rest: z.record(z.string(), z.unknown()).nullish(),
+                suppressed: z.boolean().optional(), notes: z.string().optional(), folder: z.string().nullish(), protected: z.boolean().optional(), tool: some, feeds: some, heights: some, face: some, linking: some, turn: some, manual: some, boundary: some, slope: some, rest: z.record(z.string(), z.unknown()).nullish(),
                 geometry: some, drill: some, contour: some, pocket: some, bore: some, circular: some, adaptive: some, chamfer: some, slot: some, thread: some, trace: some, parallel: some, contour3d: some, pocket3d: some, horizontal: some, radial: some, spiral: some, scallop: some, pencil: some, ramp: some, adaptive3d: some, morphedSpiral: some, project: some, morph: some, flow: some,
             },
             run: async ({ job, ...args }) => {
@@ -966,7 +1282,8 @@ export function camJobTools(jobs: CamJobs): AnyTool[] {
         },
         {
             name: 'cam_operation_move',
-            description: 'Moves an operation within its CAM job, which sets the order of cutting. by: places up (negative) or down (positive).',
+            description: 'Moves an operation (or a folder, id folder:<folder id>) within its CAM job, which sets the order of cutting. by: places up (negative) '
+                + 'or down (positive); an operation in a folder leaves it past either end, one at the top level steps over a whole folder.',
             schema: { job: z.string(), id: z.string(), by: z.number() },
             run: ({ job, id, by }) => {
                 jobs.moveOperation(job, id, by);
@@ -975,12 +1292,52 @@ export function camJobTools(jobs: CamJobs): AnyTool[] {
         },
         {
             name: 'cam_operation_remove',
-            description: 'Removes an operation from a CAM job.',
-            schema: { job: z.string(), id: z.string() },
-            run: ({ job, id }) => {
-                jobs.removeOperation(job, id);
+            description: 'Removes an operation (id) or several (ids) from a CAM job.',
+            schema: { job: z.string(), id: z.string().optional(), ids: z.array(z.string()).optional() },
+            run: ({ job, id, ids }) => {
+                jobs.removeOperation(job, ids ?? (id ? [id] : []));
                 return 'Removed.';
             },
+        },
+        {
+            name: 'cam_operations_arrange',
+            description: 'Sets the machining order and folders of a CAM job at once. operations: every operation of the job once, in the new order, '
+                + 'each {id, folder?} (folder: a folder id, null for none, absent to keep its folder). folders: the job\'s folders [{id, name}] (an id of '
+                + 'your own for a new one; one left out is taken away and its operations stay, out of it). defaultFolder: the folder new operations go '
+                + 'into (null for none). A folder\'s operations are cut together, where its first one stands.',
+            schema: {
+                job: z.string(), operations: z.array(z.object({ id: z.string(), folder: z.string().nullish() })).optional(),
+                folders: z.array(z.object({ id: z.string(), name: z.string() })).optional(), defaultFolder: z.string().nullish(),
+            },
+            run: ({ job, operations, folders, defaultFolder }) => describe(jobs.arrange(job, { operations, folders, defaultFolder })),
+        },
+        {
+            name: 'cam_operations_paste',
+            description: 'Puts copies of operations into a CAM job (copy and paste, duplicate): operations are full operations as cam_job_list gives them, '
+                + 'from this job or another of the same kind. Each copy gets a new id and, unless keepNames, a name told apart ("Face1 copy"); copies are '
+                + 'not protected. after: the operation they go after (into its folder); folder: a folder id (null: none); else at the end. newFolder {id, name}: '
+                + 'a new folder made to hold them (duplicating a folder).',
+            schema: {
+                job: z.string(), operations: z.array(z.record(z.string(), z.unknown())), after: z.string().optional(), folder: z.string().nullish(), keepNames: z.boolean().optional(),
+                newFolder: z.object({ id: z.string(), name: z.string() }).optional(),
+            },
+            run: ({ job, operations, after, folder, keepNames, newFolder }) => describe(jobs.paste(job, operations, { after, folder, keepNames, newFolder }).job),
+        },
+        {
+            name: 'cam_job_move',
+            description: 'Moves a CAM job up (by -1) or down (by 1) among the jobs of its part.',
+            schema: { job: z.string(), by: z.union([z.literal(-1), z.literal(1)]) },
+            run: ({ job, by }) => {
+                jobs.moveJob(job, by);
+                return jobs.list().map((j) => j.name).join(', ');
+            },
+        },
+        {
+            name: 'cam_operations_flag',
+            description: 'Suppresses or unsuppresses, protects or unprotects several operations of a CAM job at once (ids). A protected operation keeps the '
+                + 'toolpath it has now, whatever changes, and its settings cannot be changed until it is unprotected; manual NC steps are not protected.',
+            schema: { job: z.string(), ids: z.array(z.string()), suppressed: z.boolean().optional(), protected: z.boolean().optional() },
+            run: ({ job, ids, suppressed, protected: kept }) => describe(jobs.flag(job, ids, { suppressed, protected: kept })),
         },
         {
             name: 'cam_post',

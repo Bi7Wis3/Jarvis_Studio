@@ -1,7 +1,8 @@
 // The pieces every CAM form is made of: the PropertyManager-style form, its collapsible sections and its icon tabs.
 
 import { useState, type ReactNode } from 'react';
-import { cancelEditing, saveEditing, useJobs } from './camJobs';
+import type { CamOperation } from '@jarvis/core/cam';
+import { cancelEditing, saveEditing, useJobs, type Editing } from './camJobs';
 
 /** `soon`: a section of the reference form that is not built yet: shown in its place, greyed, and it cannot be turned on. */
 export function Section({ title, tick, onTick, soon, children }: { title: string; tick?: boolean; onTick?: (on: boolean) => void; soon?: boolean; children?: ReactNode }) {
@@ -30,6 +31,10 @@ export function Section({ title, tick, onTick, soon, children }: { title: string
 export function Form({ name, kind, children, tabs }: { name: string; kind: string; children: ReactNode; tabs?: ReactNode }) {
     const message = useJobs((s) => s.message);
     const problem = useJobs((s) => s.problem);
+    const editing = useJobs((s) => s.editing);
+    // A protected operation's settings stay as they are; its name and notes can still change.
+    const locked = editing?.kind === 'operation' && !!editing.operation?.protected;
+    const notes = editing && (editing.kind === 'job' || editing.operation) ? <NotesSection editing={editing} /> : null;
     return (
         <form className="cam-form" onSubmit={(e) => { e.preventDefault(); void saveEditing(); }}
             onKeyDown={(e) => { if (e.key === 'Escape') { e.stopPropagation(); cancelEditing(); } }}>
@@ -42,9 +47,29 @@ export function Form({ name, kind, children, tabs }: { name: string; kind: strin
             <div className="cam-form-body">
                 {message?.error && <p className="cam-error">{message.text}</p>}
                 {problem && <p className="cam-error">{problem}</p>}
-                {children}
+                {locked && <p className="tb-note">Protected: the toolpath is kept as it is. Unprotect it (right-click it in the tree) to change its settings.</p>}
+                {editing?.notes && notes}
+                {locked ? <fieldset className="cam-locked" disabled>{children}</fieldset> : children}
+                {!editing?.notes && notes}
             </div>
         </form>
+    );
+}
+
+/** The notes of the job or operation in the form: kept with it and written as comments in the program. */
+function NotesSection({ editing }: { editing: Editing }) {
+    const text = editing.kind === 'job' ? editing.job.notes ?? '' : editing.operation?.notes ?? '';
+    const put = (notes: string) => useJobs.setState({
+        editing: editing.kind === 'job' ? { ...editing, job: { ...editing.job, notes } } : { ...editing, operation: { ...editing.operation!, notes } as CamOperation },
+    });
+    return (
+        <Section title="Notes">
+            <label className="cam-field cam-notes">
+                <textarea value={text} rows={4} maxLength={4000} autoFocus={editing.notes} aria-label="Notes"
+                    onChange={(e) => put(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') { e.stopPropagation(); } }} />
+            </label>
+            <p className="tb-note">Written as comments {editing.kind === 'job' ? 'at the top of the program' : 'under the operation\'s name in the program'}.</p>
+        </Section>
     );
 }
 

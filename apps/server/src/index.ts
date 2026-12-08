@@ -27,7 +27,7 @@ import { registerMcpHttp } from './mcpHttp.js';
 import { guardHost } from './hostGuard.js';
 import { exitWhenIdle } from './idleExit.js';
 import { registerWebApp } from './webApp.js';
-import { EXPORTS_DIR } from './paths.js';
+import { EXPORTS_DIR, PROJECTS_DIR } from './paths.js';
 import { PreviewRejected, runPreview } from './preview.js';
 import { ProjectStore, slug } from './store.js';
 import { SettingsStore } from './settings.js';
@@ -143,7 +143,8 @@ const drawingGeometry = new DrawingGeometry(kernel);
 // Cutting tools are kept apart from the projects.
 const toolLibrary = new ToolStore();
 const machines = new MachineStore();
-const camJobs = new CamJobs(store, meshes, toolLibrary, kernel, machines, () => settings.get().machining);
+// Protected toolpaths are kept beside the projects, one file per operation.
+const camJobs = new CamJobs(store, meshes, toolLibrary, kernel, machines, () => settings.get().machining, join(PROJECTS_DIR, '.studio', 'cam-protected'));
 const tools = [
     ...createTools(store),
     ...createHostTools(store, host),

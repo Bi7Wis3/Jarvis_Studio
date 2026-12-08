@@ -2,6 +2,7 @@
 
 import type { CamJob, MillOperation, Vec3 } from './job';
 import type { Toolpath } from './toolpath';
+import { noteComments } from './manager';
 import { num } from './tools';
 
 export interface PostResult {
@@ -33,6 +34,7 @@ export function postGrbl(job: CamJob, paths: { operation: MillOperation; path: T
     if (job.programComment) {
         lines.push(comment(job.programComment));
     }
+    lines.push(...noteComments(job.notes));
     const tools = new Map<number, string>();
     for (const { operation: op, path } of paths) {
         const t = op.tool;
@@ -61,7 +63,7 @@ export function postGrbl(job: CamJob, paths: { operation: MillOperation; path: T
             // A line of the user's own may have changed the feedrate.
             feed = '';
         }
-        lines.push(comment(op.name));
+        lines.push(comment(op.name), ...noteComments(op.notes));
         if (tool !== null && tool !== n) {
             lines.push('M5', 'M9', comment(`Change to T${n}, set Z zero again, then resume`), 'M0');
             spindle = '';

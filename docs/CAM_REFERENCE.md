@@ -68,8 +68,8 @@ match HSMWorks line for line.
 
 **Not built.** Job: stock from a solid or sketch, fixtures, machine, picking the origin or axes in
 the view, multiple work offsets. Face: stock contours, tool orientation, contour and selection heights, ramp feed and
-ramp spindle speed, use chip thinning, both sides, extend before retract. Operation manager: folders, notes, protect,
-optional, copy and paste, rename, move up and down, select all. No simulation yet.
+ramp spindle speed, use chip thinning, both sides, extend before retract. Operation manager: Optional, Create from
+template (see "Operation manager" below). The simulation came later (see "Simulation" below).
 
 ## Drill, 2D Contour, 2D Pocket and machines (first version, 2026-12-04)
 
@@ -552,3 +552,52 @@ grooving, backoff distance, up/down direction, horizontal lead radii and lead ex
 cycles, transfer stock, the secondary spindle, groove side and tip alignment, tool orientation; the owner's .cps
 posts and output scripts; rapid rates for the time estimate.
 
+## Operation manager (2026-12-08)
+
+Sources: the owner's screens of the job's right-click menu (docs/CAM_OPTIONS.md, "Operation manager"), which give the
+commands, their order and keys but not what each does in full; where no behaviour text was seen, the standard meaning
+of the command is used and marked "our reading".
+
+**Built.** The tree shows each job, its folders and operations in machining order: the order in the tree is the order
+the toolpaths are planned in (rest machining from the operations above included), simulated and posted. Rows are
+selected by click, Ctrl+click and Shift+click; the commands act on all selected rows. Double-click edits (folders:
+opens or closes them). The job menu and the operation and folder menu follow the owner's screen: Edit..., Edit
+notes..., Protect, Optional (greyed), Suppress, New operation, Create from template (greyed), New folder, Make default
+folder (ticked), Expand all, Collapse all, Duplicate (Ctrl+D), Copy (Ctrl+C), Paste (Ctrl+V, ours: the screen has no
+Paste on the job), Rename (F2), Delete (Delete), Move up (Alt+Up), Move down (Alt+Down), Select all (Ctrl+A). Enter
+edits and the arrow keys move the selection.
+- **Rename:** in place, as in the history tree: F2, the menu, or two slow clicks on the name; Enter keeps it, Esc
+  leaves it. Jobs, operations and folders.
+- **Order:** Move up and down step a row past its neighbour: an operation within its folder, out of the folder past
+  either end (our reading), and over a whole folder at the top level; a folder past its neighbours. Rows can be
+  dragged: onto an operation's upper or lower half to go before or after it (into its folder), onto a folder to go
+  into it at its end, onto a folder's top edge to go above it. Dragging works within one job; jobs move up and down
+  among the jobs of their part.
+- **Copy, paste, duplicate:** copies get a new id and a name told apart ("Face1 copy", "Face1 copy 2"); Paste puts
+  them after the last selected operation (in its folder), into a selected folder, or at the end of the job, also into
+  another job of the same kind (milling or turning). Duplicate puts copies right after the originals; a folder is
+  duplicated as "<name> copy" holding copies of its operations under their own names; a job is duplicated with its
+  folders. Copies are not protected (our reading: a copy has no kept toolpath of its own). Copying a whole job is
+  Duplicate (Copy is greyed on the job).
+- **Suppress:** as before, now from the menu for several rows at once; on a folder or job it suppresses all their
+  operations, and a folder shows suppressed when all its operations are (as feature folders do).
+- **Protect** (our reading of the command: the toolpath is locked): a protected operation keeps the toolpath it had
+  when it was protected, however the model, stock, WCS or earlier operations change since, and its settings cannot be
+  changed until it is unprotected (its form opens greyed; name, notes, folder and suppression can still change). A
+  lock marks it in the tree. The kept toolpath is written to one file per operation beside the projects
+  (`projects/.studio/cam-protected`), so it outlasts a restart; when the model or job has changed since, the preview
+  and the post say that the toolpath was kept. Milling and turning operations; a manual NC step has nothing to protect.
+- **Notes:** a Notes section in the job and operation forms (Edit notes... opens the form with it first). The job's
+  notes are written as comments at the top of the program, an operation's under its name (manual NC steps: before
+  their lines); long lines are broken at spaces, and characters a control cannot read become "?".
+- **Folders:** one level of folders within a job. New folder makes one holding the selected operations, where the
+  first of them stands (empty, at the end, with nothing selected), and names it at once. A folder's operations are
+  always cut together. Delete takes a folder away and keeps its operations, out of it (our reading, as feature folders
+  do). Make default folder: new operations go into that folder (on the job: into the job itself).
+- Old projects load unchanged: the new keys are absent until used, and a job without them plans and posts as before.
+
+**Not built.** Optional: the reference posts an optional operation between block-delete markers so it can be skipped
+at the control, but GRBL has no block delete, so it cannot be posted soundly and
+the entry stays greyed. Create from template. Folders within folders. Pasting jobs (Duplicate copies one). A kept
+toolpath does not travel in a .jarvis file: on another computer a protected operation is planned once more and that
+toolpath is then kept.

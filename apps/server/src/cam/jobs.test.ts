@@ -16,7 +16,7 @@ const dir = mkdtempSync(join(tmpdir(), 'cam-jobs-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
 /** One part at x = 100, a 40 x 10 x 20 mm block about its own origin (or the mesh given, as triangles). */
-function setup(mesh?: Float32Array) {
+function setup(mesh?: Float32Array, protectedDir?: string) {
     const part = { id: 'p', name: 'Block', position: [100, 0, 0], rotation: [0, 0, 0], features: [] } as unknown as Part;
     let project = { name: 'Test', parts: [part], view: {} } as unknown as Project;
     const store = {
@@ -45,7 +45,13 @@ function setup(mesh?: Float32Array) {
     } as unknown as CadKernel;
     const machines = new MachineStore(join(dir, `${Math.random()}-machines.json`));
     machines.save({ id: 'm1', name: 'Small', maker: '', kind: 'milling', travel: [30, 0, 0], maxRpm: 0, maxFeed: 0, post: 'grbl' });
-    return new CamJobs(store, meshes, tools, kernel, machines, () => machining);
+    return new CamJobs(store, meshes, tools, kernel, machines, () => machining, protectedDir);
+}
+
+/** The same project and stores in a new CamJobs, as after a restart of the server. */
+function restarted(jobs: CamJobs): CamJobs {
+    const o = jobs as unknown as { store: ProjectStore; meshes: MeshService; tools: ToolStore; kernel: CadKernel; machines: MachineStore; protectedDir?: string };
+    return new CamJobs(o.store, o.meshes, o.tools, o.kernel, o.machines, () => machining, o.protectedDir);
 }
 
 /** Options > Machining, as the tests set it. */
@@ -551,5 +557,123 @@ describe('manual NC steps', () => {
         expect(code[stop - 1]).toBe('(Check the clamps)');
         expect(stop).toBeLessThan(code.findIndex((l) => l.startsWith('S')));
         expect(code.slice(-6)).toEqual(['G4 P2.5', 'M5', 'M9', 'M30', '%', '']);
+    });
+});
+
+describe('operation manager', () => {
+    /** A job of two faces, the second with a wider stepover so their paths differ. */
+    function twoFaces(jobs: CamJobs) {
+        const job = jobs.save({});
+        const a = jobs.saveOperation(job.id, { toolId: 't1', name: 'First' }).operation;
+        const b = jobs.saveOperation(job.id, { toolId: 't1', name: 'Second', face: { stepover: 3 } }).operation;
+        return { id: job.id, a: a.id, b: b.id };
+    }
+    const named = (code: string) => code.split('\n').filter((l) => l === '(First)' || l === '(Second)');
+
+    it('plans and posts in the order set, folders keeping their operations together', async () => {
+        const jobs = setup();
+        const { id, a, b } = twoFaces(jobs);
+        expect(named((await jobs.post(id)).code)).toEqual(['(First)', '(Second)']);
+        jobs.arrange(id, { operations: [{ id: b }, { id: a }] });
+        expect((await jobs.preview(jobs.job(id))).operations.map((o) => o.id)).toEqual([b, a]);
+        expect(named((await jobs.post(id)).code)).toEqual(['(Second)', '(First)']);
+        jobs.moveOperation(id, a, -1);
+        expect(named((await jobs.post(id)).code)).toEqual(['(First)', '(Second)']);
+        // A folder's operations stand together; every operation must be given once.
+        const c = jobs.saveOperation(id, { toolId: 't1', name: 'Third' }).operation.id;
+        const foldered = jobs.arrange(id, { folders: [{ id: 'f', name: 'Finishing' }], operations: [{ id: a, folder: 'f' }, { id: b }, { id: c, folder: 'f' }] });
+        expect(foldered.operations.map((o) => o.id)).toEqual([a, c, b]);
+        expect(jobs.job(id).operations.map((o) => o.folder ?? null)).toEqual(['f', 'f', null]);
+        expect(() => jobs.arrange(id, { operations: [{ id: a }] })).toThrow('every operation');
+        expect(() => jobs.arrange(id, { operations: [{ id: a, folder: 'x' }, { id: b }, { id: c }] })).toThrow('no folder x');
+        // A new operation goes into a folder given; taking the folder away keeps its operations.
+        const d = jobs.saveOperation(id, { toolId: 't1', name: 'Fourth', folder: 'f' }).operation.id;
+        expect(jobs.job(id).operations.map((o) => o.id)).toEqual([a, c, d, b]);
+        expect(() => jobs.saveOperation(id, { id: d, folder: 'nope' })).toThrow('no folder nope');
+        jobs.arrange(id, { folders: [] });
+        expect(jobs.job(id).operations.map((o) => o.folder ?? null)).toEqual([null, null, null, null]);
+        expect(jobs.job(id).folders).toBeUndefined();
+    });
+
+    it('writes the notes of the job and its operations as comments in the program', async () => {
+        const jobs = setup();
+        const { id, a } = twoFaces(jobs);
+        jobs.save({ id, notes: 'Vice jaws at Y0\nSoft jaws' });
+        jobs.saveOperation(id, { id: a, notes: 'Watch the (left) clamp' });
+        jobs.saveOperation(id, { type: 'manualNc', manual: { command: 'stop' }, notes: 'Turn the part over' });
+        const code = (await jobs.post(id)).code.split('\n');
+        expect(code.slice(1, 4)).toEqual(['(Test)', '(Vice jaws at Y0)', '(Soft jaws)']);
+        expect(code[code.indexOf('(First)') + 1]).toBe('(Watch the  left  clamp)');
+        expect(code[code.indexOf('M0') - 1]).toBe('(Turn the part over)');
+        // Notes taken away are gone from the program.
+        jobs.saveOperation(id, { id: a, notes: '' });
+        expect(jobs.job(id).operations[0].notes).toBeUndefined();
+    });
+
+    it('keeps a protected toolpath through a change that would make another, refuses its settings, and keeps it after a restart', async () => {
+        const dir = mkdtempSync(join(tmpdir(), 'cam-protected-'));
+        try {
+            const jobs = setup(undefined, dir);
+            const { id, a, b } = twoFaces(jobs);
+            const before = (await jobs.preview(jobs.job(id))).operations;
+            jobs.flag(id, [a], { protected: true });
+            expect(jobs.job(id).operations[0].protected).toBe(true);
+            // More stock on top makes new paths for what is not protected.
+            jobs.save({ id, stock: { top: 4 } });
+            const after = await jobs.preview(jobs.job(id));
+            expect(after.operations[1].path).not.toEqual(before[1].path);
+            expect(after.operations[0].path).toEqual(before[0].path);
+            expect(after.warnings.some((w) => w.startsWith('First is protected'))).toBe(true);
+            // Its settings stay; its name and notes may change, and it can be suppressed.
+            expect(() => jobs.saveOperation(id, { id: a, face: { stepover: 1 } })).toThrow('First is protected');
+            jobs.saveOperation(id, { ...jobs.job(id).operations[0], name: 'Kept', notes: 'Do not touch' });
+            // After a restart the kept path is read back.
+            const again = restarted(jobs);
+            expect((await again.preview(again.job(id))).operations[0].path).toEqual(before[0].path);
+            // Unprotected, it is planned again on the stock as it is now.
+            again.saveOperation(id, { id: a, protected: false, face: { stepover: 1 } });
+            expect((await again.preview(again.job(id))).operations[0].path).not.toEqual(before[0].path);
+            expect(() => again.flag(id, [b], { protected: true })).not.toThrow();
+            const step = again.saveOperation(id, { type: 'manualNc', manual: { command: 'stop' } }).operation.id;
+            expect(() => again.flag(id, [step], { protected: true })).toThrow('no toolpath to protect');
+        } finally {
+            rmSync(dir, { recursive: true, force: true });
+        }
+    });
+
+    it('pastes copies with new ids and names into this job or another, and suppresses several at once', async () => {
+        const jobs = setup();
+        const { id, a, b } = twoFaces(jobs);
+        jobs.flag(id, [a], { protected: true });
+        const pasted = jobs.paste(id, [jobs.job(id).operations[0]], { after: a });
+        expect(pasted.ids).toHaveLength(1);
+        const copy = jobs.job(id).operations[1];
+        expect(copy).toMatchObject({ id: pasted.ids[0], name: 'First copy' });
+        expect(copy.protected).toBeUndefined();
+        const other = jobs.save({ name: 'Other side' });
+        jobs.paste(other.id, jobs.job(id).operations, { keepNames: true });
+        expect(jobs.job(other.id).operations.map((o) => o.name)).toEqual(['First', 'First copy', 'Second']);
+        expect(new Set([...jobs.job(id).operations, ...jobs.job(other.id).operations].map((o) => o.id)).size).toBe(6);
+        // A folder duplicated: its copies in a new folder.
+        jobs.paste(id, [jobs.job(id).operations[2]], { newFolder: { id: 'nf', name: 'Second copy' } });
+        expect(jobs.job(id).folders).toEqual([{ id: 'nf', name: 'Second copy' }]);
+        jobs.flag(id, [a, b], { suppressed: true });
+        expect(named((await jobs.post(id)).code)).toEqual([]);
+        const turning = jobs.save({ type: 'turning' });
+        expect(() => jobs.paste(turning.id, [jobs.job(id).operations[0]])).toThrow('turning');
+    });
+
+    it('loads and plans a job saved before the operation manager as it was', async () => {
+        const jobs = setup();
+        const { id } = twoFaces(jobs);
+        const old = structuredClone(jobs.job(id));
+        expect(Object.keys(old)).not.toContain('folders');
+        expect(old.operations.every((o) => !('notes' in o) && !('folder' in o) && !('protected' in o))).toBe(true);
+        const planned = await jobs.preview(old);
+        // Arranged in the same order, nothing is added to it, and it plans and posts the same.
+        jobs.arrange(id, { operations: old.operations.map((o) => ({ id: o.id })) });
+        expect(jobs.job(id)).toEqual(old);
+        expect(await jobs.preview(jobs.job(id))).toEqual(planned);
+        expect(await restarted(jobs).preview(old)).toEqual(planned);
     });
 });

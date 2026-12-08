@@ -24,6 +24,8 @@ export interface Editing {
     operationName: string;
     isNew: boolean;
     newJob: boolean;
+    /** Opened by Edit notes: the notes come first, ready to type in. */
+    notes?: boolean;
 }
 
 export interface Preview {
@@ -48,10 +50,17 @@ interface JobsState {
     generation: number;
     /** The machine profiles of this computer; null until asked for. */
     machines: Machine[] | null;
+    /** Rows of the current job selected together (operation ids, folder keys); `operationId` is the one last clicked. */
+    selected: string[];
+    /** The job, operation or folder key whose name is being typed in the tree. */
+    renaming: string | null;
+    /** Jobs and folders (by key) shown closed in the tree. */
+    closed: Record<string, boolean>;
 }
 
 export const useJobs = create<JobsState>(() => ({
     jobId: null, operationId: null, editing: null, preview: null, problem: null, message: null, generation: 0, machines: null,
+    selected: [], renaming: null, closed: {},
 }));
 
 const part = (): string | null => useStudio.getState().activePart;
@@ -120,12 +129,12 @@ export function newOperation(type: OperationType): void {
     }
 }
 
-export const editJob = (job: CamJob): void => useJobs.setState({
-    editing: { kind: 'job', job, operation: null, type: 'face', operationId: '', operationName: '', isNew: false, newJob: false }, jobId: job.id, message: null,
+export const editJob = (job: CamJob, notes = false): void => useJobs.setState({
+    editing: { kind: 'job', job, operation: null, type: 'face', operationId: '', operationName: '', isNew: false, newJob: false, notes }, jobId: job.id, message: null,
 });
 
-export const editOperation = (job: CamJob, operation: CamOperation): void => useJobs.setState({
-    editing: { kind: 'operation', job, operation, type: operation.type, operationId: operation.id, operationName: operation.name, isNew: false, newJob: false },
+export const editOperation = (job: CamJob, operation: CamOperation, notes = false): void => useJobs.setState({
+    editing: { kind: 'operation', job, operation, type: operation.type, operationId: operation.id, operationName: operation.name, isNew: false, newJob: false, notes },
     jobId: job.id, operationId: operation.id, message: null,
 });
 
@@ -214,7 +223,9 @@ export async function saveEditing(): Promise<void> {
             failed('Choose a tool first');
             return;
         }
-        const saved = await runTool('cam_operation_save', { ...e.operation, job: e.job.id });
+        // A new operation goes into the job's default folder, if it has one.
+        const into = e.isNew && !e.operation.folder && e.job.folders?.some((f) => f.id === e.job.defaultFolder) ? { folder: e.job.defaultFolder } : {};
+        const saved = await runTool('cam_operation_save', { ...e.operation, ...into, job: e.job.id });
         if (saved.isError) {
             failed(saved.text);
             return;

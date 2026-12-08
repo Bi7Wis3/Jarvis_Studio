@@ -152,6 +152,7 @@ export const NOT_FOR_BUILDERS = new Set([
     'components_move', 'component_folders_add', 'component_folders_rename', 'component_folders_remove', 'component_folders_get',
     'cam_tool_save', 'cam_tool_remove', 'cam_library_import',
     'cam_job_save', 'cam_job_remove', 'cam_operation_save', 'cam_operation_move', 'cam_operation_remove', 'cam_post',
+    'cam_operations_arrange', 'cam_operations_paste', 'cam_operations_flag', 'cam_job_move',
 ]);
 
 /** The part-builder subagent: the shared modelling rules, the studio's part tools, the session's Fast model. */

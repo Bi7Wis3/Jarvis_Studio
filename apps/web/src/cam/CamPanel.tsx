@@ -11,15 +11,15 @@ import {
 import { PickList, usePickBoxes } from '../PickList';
 import { edgePoints, faceRefs, itemsOf, type PickItem } from '../pickField';
 import type { Ctx, Field, ToolDef, Values } from '../toolDefs';
-import { runTool, useStudio } from '../state';
+import { useStudio } from '../state';
 import { featureName } from '../historyText';
 import {
-    chooseTool, draftJob, editJob, editOperation, jobsOfPart, machineRequest, newJob, useJobs, withJobType, type Editing,
+    chooseTool, draftJob, jobsOfPart, machineRequest, newJob, useJobs, withJobType, type Editing,
 } from './camJobs';
 import { COOLANTS, Form, Section, TABS } from './camForm';
 import { TurnOperationForm } from './TurnForm';
 import { ManualForm } from './ManualForm';
-import { jobMenu, operationMenu } from './camMenus';
+import { CamTree } from './CamTree';
 import { CheckField, NumberField, SelectField, TextField } from './fields';
 import { ToolPreview } from './ToolPreview';
 import './cam.css';
@@ -70,7 +70,6 @@ export function CamPanel({ part }: { part: Part }) {
             : open.type === 'manualNc' ? <ManualForm editing={open} /> : isTurnType(open.type) ? <TurnOperationForm editing={open} /> : <OperationForm editing={open} />;
     }
     const shown = jobs.find((j) => j.id === jobId) ?? jobs[0];
-    const errorOf = (id: string) => preview?.operations.find((o) => o.id === id)?.error;
     return (
         <div className="cam-tree-panel">
             <div className="cam-pm-head"><b>CAM</b><span>{part.name}</span></div>
@@ -78,31 +77,7 @@ export function CamPanel({ part }: { part: Part }) {
                 <button type="button" className="sk-small" onClick={newJob}>New job</button>
             </div>
             {!jobs.length && <p className="tb-note">No jobs yet. A job sets the stock and where the machine's zero is.</p>}
-            {jobs.map((job) => (
-                <div key={job.id}>
-                    <div className={`cam-node ${shown?.id === job.id ? 'on' : ''}`} onContextMenu={(e) => jobMenu(e, job)}>
-                        <button type="button" title="Double-click to edit, right-click for the menu" onClick={() => useJobs.setState({ jobId: job.id, operationId: null })} onDoubleClick={() => editJob(job)}>
-                            {job.name} <em>G{53 + job.workOffset}</em>
-                        </button>
-                        <button type="button" title="Edit job" onClick={() => editJob(job)}>✎</button>
-                        <button type="button" title="Delete job (Undo brings it back)" onClick={() => void runTool('cam_job_remove', { job: job.id })}>×</button>
-                    </div>
-                    {job.operations.map((op) => (
-                        <div key={op.id} className={`cam-node op ${operationId === op.id ? 'on' : ''} ${op.suppressed ? 'off' : ''}`}
-                            onContextMenu={(e) => operationMenu(e, job, op)}>
-                            <button type="button" title={errorOf(op.id) ?? 'Double-click to edit'} onClick={() => useJobs.setState({ jobId: job.id, operationId: op.id })} onDoubleClick={() => editOperation(job, op)}>
-                                {errorOf(op.id) ? <i className="cam-error">!</i> : null} {op.name} {'tool' in op && <em>T{num(op.tool.nc, 'number')}</em>}
-                            </button>
-                            <button type="button" title="Edit operation" onClick={() => editOperation(job, op)}>✎</button>
-                            <button type="button" title={op.suppressed ? 'Unsuppress' : 'Suppress: leave out of toolpaths and output'}
-                                onClick={() => void runTool('cam_operation_save', { job: job.id, id: op.id, suppressed: !op.suppressed })}>
-                                {op.suppressed ? '▷' : '⊘'}
-                            </button>
-                            <button type="button" title="Delete operation (Undo brings it back)" onClick={() => void runTool('cam_operation_remove', { job: job.id, id: op.id })}>×</button>
-                        </div>
-                    ))}
-                </div>
-            ))}
+            {jobs.length > 0 && <CamTree jobs={jobs} />}
             {shown && preview?.operations.filter((o) => o.error).map((o) => (
                 <p key={o.id} className="cam-error">{shown.operations.find((op) => op.id === o.id)?.name}: {o.error}</p>
             ))}

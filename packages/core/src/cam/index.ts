@@ -39,4 +39,5 @@ export * from './limits3d';
 export { newMorphedSpiralOperation, morphedSpiralToolpath, type MorphedSpiralOperation, type MorphedSpiralParams } from './morphedSpiral3d';
 export { newAdaptive3dOperation, adaptive3dToolpath, type Adaptive3dOperation, type Adaptive3dParams } from './adaptive3d';
 export * from './machine';
+export * from './manager';
 export * from './turnAll';

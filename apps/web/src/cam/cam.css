@@ -450,11 +450,6 @@
     background: rgba(139, 92, 246, 0.22);
 }
 
-.cam-node.off > button:first-child {
-    opacity: 0.45;
-    text-decoration: line-through;
-}
-
 .cam-node button,
 .cam-section .cam-sec-head button,
 .cam-icon-tabs button,
@@ -467,7 +462,7 @@
     cursor: pointer;
 }
 
-.cam-node button:first-child {
+.cam-node button:first-child:not(.cam-toggle) {
     flex: 1;
     min-width: 0;
     overflow: hidden;
@@ -657,4 +652,108 @@
     color: var(--muted);
     font-size: 11px;
     text-align: right;
+}
+
+/* The operation manager's tree. */
+.cam-tree {
+    display: flex;
+    flex-direction: column;
+    outline: none;
+}
+
+.cam-node {
+    align-items: center;
+    cursor: default;
+    user-select: none;
+}
+
+.cam-node.depth1 {
+    padding-left: 14px;
+}
+
+.cam-node.depth2 {
+    padding-left: 30px;
+}
+
+.cam-node.cam-job.within {
+    background: rgba(139, 92, 246, 0.08);
+}
+
+.cam-tree:focus .cam-node.on {
+    background: rgba(139, 92, 246, 0.32);
+}
+
+.cam-node .cam-label {
+    display: flex;
+    flex: 1;
+    align-items: center;
+    gap: 4px;
+    min-width: 0;
+    overflow: hidden;
+    white-space: nowrap;
+}
+
+.cam-node .cam-name {
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.cam-node.off .cam-label {
+    opacity: 0.45;
+    text-decoration: line-through;
+}
+
+.cam-node .cam-toggle {
+    width: 14px;
+    padding: 0;
+    color: var(--muted);
+}
+
+.cam-node button:disabled {
+    opacity: 0.35;
+    cursor: default;
+}
+
+.cam-node .cam-rename {
+    flex: 1;
+    min-width: 0;
+}
+
+.cam-lock {
+    flex: none;
+    color: #fbbf24;
+}
+
+.cam-has-notes {
+    font-size: 11px;
+}
+
+.cam-node.drop-before {
+    box-shadow: inset 0 2px 0 var(--accent, #8b5cf6);
+}
+
+.cam-node.drop-after {
+    box-shadow: inset 0 -2px 0 var(--accent, #8b5cf6);
+}
+
+.cam-node.drop-into {
+    outline: 1px solid var(--accent, #8b5cf6);
+    outline-offset: -1px;
+}
+
+.cam-locked {
+    display: contents;
+    border: 0;
+    margin: 0;
+    padding: 0;
+}
+
+.cam-notes textarea {
+    width: 100%;
+    resize: vertical;
+    border: 1px solid var(--line);
+    border-radius: 4px;
+    background: var(--panel-2, rgba(255, 255, 255, 0.04));
+    color: var(--text);
+    font: inherit;
 }

@@ -6,12 +6,15 @@
 // revolution; an F word on a G33 line is refused; each G33 line waits for index pulses and starts in sync, so one
 // pass is one line. G33 needs $40 (pulses per revolution) set and hard limits on.
 
+import { noteComments } from './manager';
 import { num, type CamTool } from './tools';
 import type { TurnMachine, TurnPath, TurnPoint } from './turning';
 
 export interface TurnPostHeader {
     program: string;
     comment?: string;
+    /** The job's notes, written as comments at the top. */
+    notes?: string;
     /** 1 is G54. */
     workOffset: number;
     machine?: TurnMachine;
@@ -23,6 +26,8 @@ export interface TurnPostOperation {
     name: string;
     tool: CamTool;
     path: TurnPath;
+    /** The operation's notes, written as comments under its name. */
+    notes?: string;
     /** Lines of manual NC steps that come before this operation. */
     before?: string[];
 }
@@ -68,6 +73,7 @@ export function postLatheGrbl(header: TurnPostHeader, ops: TurnPostOperation[], 
     if (header.comment) {
         lines.push(comment(header.comment));
     }
+    lines.push(...noteComments(header.notes));
     const tools = new Map<number, string>();
     for (const { tool, path } of ops) {
         const n = num(tool.nc, 'number');
@@ -97,7 +103,7 @@ export function postLatheGrbl(header: TurnPostHeader, ops: TurnPostOperation[], 
     let rpm = 0;
     for (const op of ops) {
         const n = num(op.tool.nc, 'number');
-        lines.push(...(op.before ?? []), comment(op.name));
+        lines.push(...(op.before ?? []), comment(op.name), ...noteComments(op.notes));
         if (tool !== null && tool !== n) {
             lines.push('M5', 'M9', comment(`Change to T${n}, set its X and Z, then resume`), 'M0');
             spindle = '';
