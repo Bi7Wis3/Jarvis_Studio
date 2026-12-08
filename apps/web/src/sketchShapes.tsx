@@ -16,7 +16,7 @@ import { isModelReference } from './sketchModel';
 import { LineBatch, PointBatch, type BatchLine, type BatchPoint } from './sketchBatch';
 
 export const FREE = '#5aa9ff';
-export const FIXED = '#f2f5f9';
+export const FIXED = '#9aa5b3';
 export const CONSTRUCTION = '#ffb347';
 export const SELECTED = '#c48bff';
 export const PICKED = '#ffd166';

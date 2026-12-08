@@ -505,6 +505,8 @@ Source: https://help.solidworks.com/2024/English/SolidWorks/sldworks/HIDD_DVE_SK
 
 ### Sketch status and colours
 Whole-sketch states (shown in the status bar): Fully Defined | Over Defined | Under Defined | No Solution Found | Invalid Solution Found (zero-length line, zero-radius arc, self-intersecting spline). Entity colours: black = fully defined, blue = under defined, red = over defined (and unsolvable items), yellow = item conflicts or invalid, brown = dangling (a reference was deleted), grey = driven dimension. A sketch need not be fully defined before a feature uses it; System Options > Sketch > Use fully defined sketches makes that a requirement. Hovering or selecting a dangling relation or dimension can show a ghost of the missing reference. Dimensions that would over-define a closed profile become driven (grey) automatically; for a conflict made another way the Make this dimension driven choice is offered.
+
+**In Jarvis Studio** (dark theme): under defined is blue and fully defined a darker grey (black would not show). Each entity has its own state; in a sketch of more than 160 points it is worked out part by part (the entities joined by points and relations), and pattern instances follow their original. Not told apart per entity, so all blue until the whole sketch is fully defined: large sketches with blocks, text, equation curves, offsets, paths or fit splines.
 Source: https://help.solidworks.com/2024/English/SolidWorks/sldworks/c_Sketch_Geometry_Status.htm ; .../c_Sketch_Status_Conventions.htm ; .../c_Resolving_Over_Defined_Sketches.htm ; .../t_displaying_ghost_image.htm
 
 ### SketchXpert
