@@ -1350,7 +1350,7 @@ export function camJobTools(jobs: CamJobs): AnyTool[] {
                 + 'fromOtherSide, multipleDepths, maxStepdown, finishingStep, finishStepdown, finishFeed, stockToLeave, axialStock, tolerance. '
                 + `linking: rapidMode ${RAPID_MODES.join('|')}, highFeed, rapidRetract, keepDown, stayDown, leadIn, leadRadius, leadOut, `
                 + `sameAsLeadIn, leadOutRadius, transition ${TRANSITIONS.join('|')}, `
-                + `retraction ${RETRACTIONS.join('|')} (3D finishing: between passes it does not stay down between, up to the retract height, only as high as the way across needs plus safeDistance, or straight across safeDistance above the part where that clears; default full), safeDistance (mm). `
+                + `retraction ${RETRACTIONS.join('|')} (3D finishing: between passes it does not stay down between, up to the retract height, only as high as the way across needs plus safeDistance, or straight across safeDistance above the part where that clears; both keep safeDistance from the part and from the stock the earlier operations leave; default full), safeDistance (mm). `
                 + `drill: cycle ${DRILL_CYCLES.join('|')}, sameDiameter, optimizeOrder, orderByDepth, tipThroughBottom, breakThrough, peckDepth, peckReduction, `
                 + 'minPeck, accumulatedPeck, chipBreak, dwell, dwellSeconds, mergeSegments (auto-merge: a picked hole starts at the top of the coaxial wider segments over it), '
                 + 'insideOut (holes nearest the middle first), pitch (tapping, mm, when the tool has no thread-pitch), breakThroughLength and breakThroughFeed '

@@ -14,6 +14,7 @@ import { densify, levelRegions, thinPoints, type Surface3d } from './surface3d';
 import { filletRadius, newFillets, type FilletParams } from './fillet3d';
 import { depthLevels, type Toolpath } from './toolpath';
 import type { CamTool } from './tools';
+import { linkStock } from './linkStock';
 
 export interface RampParams extends FilletParams {
     /** How far the straight pieces may stray from the true outline. */
@@ -89,7 +90,7 @@ interface Loop {
 }
 
 /** `boundary`: the closed outlines of a selection boundary. */
-export function rampToolpath(op: RampOperation, g: JobGeometry, surface: Surface3d, boundary?: P2[][], before?: StandingStock): Toolpath {
+export function rampToolpath(op: RampOperation, g: JobGeometry, surface: Surface3d, boundary?: P2[][], before?: StandingStock, standing?: StandingStock): Toolpath {
     const { profile } = millingTool(op.tool, 'Ramp');
     const p = op.ramp;
     if (!(p.maxStepdown > 0)) {
@@ -132,6 +133,7 @@ export function rampToolpath(op: RampOperation, g: JobGeometry, surface: Surface
     const { allowed, slope, rest } = limitsOf(op, g, surface, profile.radius, tolerance, boundary, { profile, radial, axial, before });
     const limited = !!(allowed || slope || rest);
     const tip = (x: number, y: number) => tipAt({ field, grid }, x, y);
+    const stock = linkStock(g, profile, standing);
     /** Whether the tool's centre at a point is within the boundary, the slope range and the rest areas. */
     const keep = (x: number, y: number): boolean => (!allowed || allowed.some((r) => insideRegion([x, y], r)))
         && (!slope || (() => {
@@ -254,7 +256,7 @@ export function rampToolpath(op: RampOperation, g: JobGeometry, surface: Surface
         if (near && clearAbove(field, grid, at, start, h.bottom)) {
             w.feed('cut', start, f.cutting);
         } else {
-            linkTo(w, { field, grid, heights: h, feeds: f, linking: link }, start);
+            linkTo(w, { field, grid, heights: h, feeds: f, linking: link, stock }, start);
         }
     };
     /** Whether every point along the straight pieces lies within the limits. */

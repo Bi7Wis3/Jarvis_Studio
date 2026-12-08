@@ -10,6 +10,7 @@ import { densify, type Surface3d } from './surface3d';
 import { filletRadius, newFillets, type FilletParams } from './fillet3d';
 import type { Toolpath } from './toolpath';
 import type { CamTool } from './tools';
+import { linkStock } from './linkStock';
 
 export interface ProjectParams extends PassShaping, FilletParams {
     /** How far the straight pieces may stray from the surface. */
@@ -64,7 +65,7 @@ export function projectOffsets(p: ProjectParams): number[] {
     return Array.from({ length: count }, (_, i) => p.axialOffset + (count - 1 - i) * (p.axialPasses ? p.maxStepdown : 0));
 }
 
-export function projectToolpath(op: ProjectOperation, g: JobGeometry, picked: OperationGeometry, surface: Surface3d, boundary?: P2[][], before?: StandingStock): Toolpath {
+export function projectToolpath(op: ProjectOperation, g: JobGeometry, picked: OperationGeometry, surface: Surface3d, boundary?: P2[][], before?: StandingStock, standing?: StandingStock): Toolpath {
     const { profile } = millingTool(op.tool, 'Project');
     // An operation saved before the pass options existed has none: as new.
     const p = { ...newPassShaping(), ...op.project };
@@ -92,7 +93,7 @@ export function projectToolpath(op: ProjectOperation, g: JobGeometry, picked: Op
     });
     const { field, grid, floor } = fieldFor(surface, profile, radial, axial, filletRadius(p));
     const tolerance = Math.max(p.tolerance, 0.000001);
-    const ctx: RunContext = { field, grid, floor, heights: h, feeds: f, linking: op.linking, step: runStep(grid), tolerance, machineOutside: false,
+    const ctx: RunContext = { field, grid, floor, heights: h, feeds: f, linking: op.linking, stock: linkStock(g, profile, standing), step: runStep(grid), tolerance, machineOutside: false,
         ...limitsOf(op, g, surface, profile.radius, tolerance, boundary, { profile, radial, axial, before }) };
 
     // Each line on the part: the edges seen from above, with the tip's height below every point.

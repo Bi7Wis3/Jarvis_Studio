@@ -12,6 +12,7 @@ import { levelRegions, type Surface3d } from './surface3d';
 import { filletRadius, newFillets, type FilletParams } from './fillet3d';
 import { depthLevels, type Toolpath } from './toolpath';
 import type { CamTool } from './tools';
+import { linkStock } from './linkStock';
 
 export interface Contour3dParams extends FilletParams {
     /** How far the straight pieces may stray from the true outline. */
@@ -51,7 +52,7 @@ export function newContour3dOperation(id: string, name: string, tool: CamTool): 
     };
 }
 
-export function contour3dToolpath(op: Contour3dOperation, g: JobGeometry, surface: Surface3d, boundary?: P2[][], before?: StandingStock): Toolpath {
+export function contour3dToolpath(op: Contour3dOperation, g: JobGeometry, surface: Surface3d, boundary?: P2[][], before?: StandingStock, standing?: StandingStock): Toolpath {
     const { profile } = millingTool(op.tool, 'Contour');
     const p = op.contour3d;
     if (!(p.maxStepdown > 0)) {
@@ -76,6 +77,7 @@ export function contour3dToolpath(op: Contour3dOperation, g: JobGeometry, surfac
     }
     const { allowed, slope, rest } = limitsOf(op, g, surface, profile.radius, tolerance, boundary, { profile, radial, axial, before });
     const tip = (x: number, y: number) => tipAt({ field, grid }, x, y);
+    const stock = linkStock(g, profile, standing);
     /** A loop at height z cut by the boundary, the slope range and the rest areas: whole, or open pieces. */
     const limit = (loop: P2[], z: number): { pts: P2[]; closed: boolean }[] => {
         let pieces = allowed ? clipLoop(loop, z, allowed) : [{ pts: loop, closed: true }];
@@ -136,7 +138,7 @@ export function contour3dToolpath(op: Contour3dOperation, g: JobGeometry, surfac
                 w.feed('cut', start, f.cutting);
             } else {
                 // Down at the loop's start, by the retraction policy.
-                linkTo(w, { field, grid, heights: h, feeds: f, linking: link }, start);
+                linkTo(w, { field, grid, heights: h, feeds: f, linking: link, stock }, start);
             }
             for (const q of item.closed ? [...pts.slice(1), pts[0]] : pts.slice(1)) {
                 w.feed('cut', [q[0], q[1], z], f.cutting);

@@ -9,6 +9,7 @@ import { radialLayout } from './radial3d';
 import type { Surface3d } from './surface3d';
 import { depthLevels, type Toolpath } from './toolpath';
 import type { CamTool } from './tools';
+import { linkStock } from './linkStock';
 
 export interface SpiralParams {
     /** How far the straight pieces may stray from the surface. */
@@ -69,7 +70,7 @@ export function newSpiralOperation(id: string, name: string, tool: CamTool): Spi
     };
 }
 
-export function spiralToolpath(op: SpiralOperation, g: JobGeometry, surface: Surface3d, boundary?: P2[][], before?: StandingStock): Toolpath {
+export function spiralToolpath(op: SpiralOperation, g: JobGeometry, surface: Surface3d, boundary?: P2[][], before?: StandingStock, standing?: StandingStock): Toolpath {
     const { profile } = millingTool(op.tool, 'Spiral');
     const p = op.spiral;
     if (!(p.stepover > 0)) {
@@ -97,7 +98,7 @@ export function spiralToolpath(op: SpiralOperation, g: JobGeometry, surface: Sur
     const { field, grid, floor } = fieldFor(surface, profile, radial, axial);
     const tolerance = Math.max(p.tolerance, 0.000001);
     const step = runStep(grid);
-    const ctx: RunContext = { field, grid, floor, heights: h, feeds: f, linking: op.linking, step, tolerance, machineOutside: p.machineOutside,
+    const ctx: RunContext = { field, grid, floor, heights: h, feeds: f, linking: op.linking, stock: linkStock(g, profile, standing), step, tolerance, machineOutside: p.machineOutside,
         ...limitsOf(op, g, surface, profile.radius, tolerance, boundary, { profile, radial, axial, before }) };
 
     // r = inner + stepover * t / (2 pi); points no further apart than the step along the curve.

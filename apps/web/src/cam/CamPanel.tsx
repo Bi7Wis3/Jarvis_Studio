@@ -677,8 +677,8 @@ function OperationForm({ editing }: { editing: Editing }) {
                     {op.type !== 'project3d' && l.keepDown && l.stayDown > 0
                         ? 'Between passes no farther apart than the stay-down distance the tool stays down, following the part; otherwise, ' : 'Between passes '}
                     {policy === 'full' ? 'it goes up to the retract height, across and down again.'
-                        : policy === 'minimum' ? 'it goes straight up only as high as the way across needs to clear the part by the safe distance, across, and down.'
-                            : 'it goes up by the safe distance and straight across to the next pass where that line keeps the safe distance from the part, otherwise as minimum retraction.'}
+                        : policy === 'minimum' ? 'it goes straight up only as high as the way across needs to clear the part and the stock left by the operations before by the safe distance, across, and down.'
+                            : 'it goes up by the safe distance and straight across to the next pass where that line keeps the safe distance from the part and the stock left by the operations before, otherwise as minimum retraction.'}
                     {policy === 'full' ? '' : ' Never above the retract height.'}
                 </p>
             )}

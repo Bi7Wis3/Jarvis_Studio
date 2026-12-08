@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { JobGeometry, Linking, Vec3 } from './job';
+import { linkStock } from './linkStock';
 import { resolveHeights } from './job';
 import { contour3dToolpath, newContour3dOperation } from './contour3d';
 import { holderGuard, shaftHolderPath } from './holder3d';
@@ -7,7 +8,7 @@ import { type StandingStock } from './limits3d';
 import { newParallelOperation, parallelToolpath } from './parallel3d';
 import { newPocket3dOperation, pocket3dToolpath } from './pocket3d';
 import { ballMill, domeShape, feedPieces, flatMill, jobFor, prismShape, surfaceOf, worstGouge, type Shape } from './shapes3d.fixtures';
-import { Simulation, toolProfile } from './simulate';
+import { profileHeight, Simulation, stockGrid, stockHeights, toolProfile } from './simulate';
 import type { Surface3d } from './surface3d';
 import type { Toolpath } from './toolpath';
 import type { CamTool } from './tools';
@@ -126,6 +127,170 @@ describe('3D retraction policy', { timeout: 300000 }, () => {
             const path = contour3dToolpath(c, g, s);
             expect(linkGap(path, c.tool, boxes, 1), retraction).toBeGreaterThanOrEqual(1 - 1e-3);
             expect(worstGouge(path, c.tool, boxes, Math.SQRT2 * RES, 0.08, c.contour3d.tolerance).depth).toBeLessThan(1e-3);
+        }
+    });
+});
+
+/**
+ * Each rapid of a path sampled every 0.05 mm. Straight up is left out: the tool goes up out of where it has just
+ * cut (with rapid retract allowed a retract is a rapid).
+ */
+function eachRapidPoint(path: Toolpath, visit: (q: Vec3, where: string) => void): void {
+    path.moves.forEach((m, i) => {
+        if (i === 0 || m.kind !== 'rapid') {
+            return;
+        }
+        const a = path.moves[i - 1].to;
+        const b = m.to;
+        if (Math.hypot(b[0] - a[0], b[1] - a[1]) <= 1e-9 && b[2] >= a[2]) {
+            return;
+        }
+        const n = Math.max(1, Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]) / 0.05));
+        for (let k = 0; k <= n; k++) {
+            const t = k / n;
+            visit([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t], `rapid ${i} ${a} -> ${b}`);
+        }
+    });
+}
+
+/** The lowest the tool's end comes over the uncut stock box on any rapid (the box's top edge and corners exactly). */
+function boxGap(path: Toolpath, tool: CamTool, g: JobGeometry): number {
+    const p = toolProfile(tool);
+    const { min, max } = g.stock;
+    let least = Infinity;
+    let where = '';
+    eachRapidPoint(path, (q, w) => {
+        const d = Math.hypot(Math.max(min[0] - q[0], 0, q[0] - max[0]), Math.max(min[1] - q[1], 0, q[1] - max[1]));
+        if (d < p.radius) {
+            const gap = q[2] + profileHeight(p, d) - max[2];
+            if (gap < least) {
+                least = gap;
+                where = `${w} at ${q}`;
+            }
+        }
+    });
+    if (least < 0.5) {
+        console.log(`nearest the stock: ${least} on ${where}`);
+    }
+    return least;
+}
+
+/** The lowest the tool's end comes over a height-field stock on any rapid, looked at on every cell centre within its reach. */
+function fieldGap(path: Toolpath, tool: CamTool, stock: StandingStock): number {
+    const p = toolProfile(tool);
+    const g = stock.grid;
+    let least = Infinity;
+    eachRapidPoint(path, (q) => {
+        const i0 = Math.max(0, Math.floor((q[0] - p.radius - g.x0) / g.cellX));
+        const i1 = Math.min(g.nx - 1, Math.ceil((q[0] + p.radius - g.x0) / g.cellX));
+        const j0 = Math.max(0, Math.floor((q[1] - p.radius - g.y0) / g.cellY));
+        const j1 = Math.min(g.ny - 1, Math.ceil((q[1] + p.radius - g.y0) / g.cellY));
+        for (let j = j0; j <= j1; j++) {
+            for (let i = i0; i <= i1; i++) {
+                const d = Math.hypot(g.x0 + (i + 0.5) * g.cellX - q[0], g.y0 + (j + 0.5) * g.cellY - q[1]);
+                if (d <= p.radius) {
+                    least = Math.min(least, q[2] + profileHeight(p, d) - stock.heights[j * g.nx + i]);
+                }
+            }
+        }
+    });
+    return least;
+}
+
+/** How far a path goes at rapid. */
+const air = (t: Toolpath) => t.moves.reduce((sum, m, i) => sum + (i > 0 && m.kind === 'rapid'
+    ? Math.hypot(m.to[0] - t.moves[i - 1].to[0], m.to[1] - t.moves[i - 1].to[1], m.to[2] - t.moves[i - 1].to[2]) : 0), 0);
+
+/** The stock after a 6 mm pocket cleared down to the part, leaving nothing. */
+const cleared = new Map<Shape, StandingStock>();
+function roughed(shape: Shape): StandingStock {
+    if (!cleared.has(shape)) {
+        const { g, s } = setup(shape);
+        const r = newPocket3dOperation('r', 'Pocket', flatMill(6));
+        r.pocket3d.stockToLeave = false;
+        r.pocket3d.maxStepdown = 2;
+        const sim = new Simulation({ geometry: g, operations: [{ id: 'r', name: 'Pocket', tool: r.tool, path: pocket3dToolpath(r, g, s) }], resolution: RES, maxCells: 1e6 });
+        sim.advanceTo(sim.moves.length);
+        cleared.set(shape, { grid: sim.grid, heights: sim.heights });
+    }
+    return cleared.get(shape)!;
+}
+
+describe('3D links over the standing stock', { timeout: 600000 }, () => {
+    it('keeps the safe distance from uncut stock, not only from the part', () => {
+        for (const shape of [dome, boxes]) {
+            const { g, s } = setup(shape);
+            const h = resolveHeights(newParallelOperation('p', 'P', ballMill(6)).heights, g);
+            const full = parallelToolpath(parallel(ballMill(6)), g, s);
+            const grid = stockGrid(g.stock);
+            const fresh: StandingStock = { grid, heights: stockHeights(g, grid) };
+            for (const retraction of ['minimum', 'shortest'] as const) {
+                for (const safe of [0.5, 2]) {
+                    const o = parallel(ballMill(6), { retraction, safeDistance: safe });
+                    const path = parallelToolpath(o, g, s);
+                    // Without the stock earlier operations leave, the fresh stock: the same as given it.
+                    expect(parallelToolpath(o, g, s, undefined, undefined, fresh)).toEqual(path);
+                    expect(feedPieces(path, ['cut'])).toEqual(feedPieces(full, ['cut']));
+                    expect(boxGap(path, o.tool, g), `${retraction} ${safe}`).toBeGreaterThanOrEqual(safe - 1e-6);
+                    expect(linkGap(path, o.tool, shape, safe)).toBeGreaterThanOrEqual(safe - 1e-3);
+                    // Still below the retract height where the stock allows it.
+                    expect(path.moves.some((m) => m.kind === 'rapid' && m.to[2] < h.retract - 1e-6)).toBe(true);
+                    expect(worstGouge(path, o.tool, shape, Math.SQRT2 * RES, 0.08, o.parallel.tolerance).depth).toBeLessThan(1e-3);
+                }
+            }
+        }
+        // Contour levels too.
+        const { g, s } = setup(boxes);
+        for (const retraction of ['minimum', 'shortest'] as const) {
+            const c = newContour3dOperation('c', 'Contour', flatMill(6));
+            c.linking = { ...c.linking, keepDown: false, retraction, safeDistance: 1 };
+            expect(boxGap(contour3dToolpath(c, g, s), c.tool, g), retraction).toBeGreaterThanOrEqual(1 - 1e-6);
+        }
+    });
+
+    it('goes lower again where an earlier operation cleared the stock, still clear of what it left', () => {
+        for (const shape of [dome, boxes]) {
+            const { g, s } = setup(shape);
+            const before = roughed(shape);
+            const full = air(parallelToolpath(parallel(ballMill(6)), g, s));
+            const lengths: string[] = [`full ${full.toFixed(1)}`];
+            for (const retraction of ['minimum', 'shortest'] as const) {
+                const o = parallel(ballMill(6), { retraction, safeDistance: 1 });
+                const uncut = parallelToolpath(o, g, s);
+                let t = performance.now();
+                const path = parallelToolpath(o, g, s, undefined, undefined, before);
+                t = performance.now() - t;
+                expect(feedPieces(path, ['cut'])).toEqual(feedPieces(uncut, ['cut']));
+                expect(fieldGap(path, o.tool, before), retraction).toBeGreaterThanOrEqual(1 - 1e-6);
+                expect(linkGap(path, o.tool, shape, 1)).toBeGreaterThanOrEqual(1 - 1e-3);
+                expect(worstGouge(path, o.tool, shape, Math.SQRT2 * RES, 0.08, o.parallel.tolerance).depth).toBeLessThan(1e-3);
+                // Shorter through the air than over the uncut stock, which is shorter than full retraction.
+                expect(air(path)).toBeLessThan(air(uncut) - 1);
+                expect(air(uncut)).toBeLessThan(full);
+                lengths.push(`${retraction}: uncut ${air(uncut).toFixed(1)}, cleared ${air(path).toFixed(1)} (${t.toFixed(0)} ms)`);
+            }
+            console.log(`rapids over the ${shape === dome ? 'dome' : 'boxes'} in mm: ${lengths.join('; ')}`);
+        }
+    });
+
+    it('takes the tool\'s end into account beside a stock edge, and never less than the box itself asks', () => {
+        const g: JobGeometry = { ...jobFor(dome, 2, 1) };
+        const grid = stockGrid(g.stock);
+        const fresh: StandingStock = { grid, heights: stockHeights(g, grid) };
+        const top = g.stock.max[2];
+        for (const tool of [ballMill(6), flatMill(6)]) {
+            const p = toolProfile(tool);
+            const at = linkStock(g, p, fresh)();
+            // Over the stock: its top. Far beside it: nothing.
+            expect(at(0, 0)).toBeCloseTo(top, 6);
+            expect(at(g.stock.max[0] + 3.5, 0)).toBe(-Infinity);
+            // Beside the edge, within the radius: never lower than the end really needs.
+            for (const d of [0.2, 1, 2, 2.9]) {
+                const need = top - profileHeight(p, d);
+                const got = at(g.stock.max[0] + d, 0);
+                expect(got, `${tool.type} ${d}`).toBeGreaterThanOrEqual(need - 1e-9);
+                expect(got - need, `${tool.type} ${d}`).toBeLessThan(1.5);
+            }
         }
     });
 });

@@ -14,6 +14,7 @@ import { densify, levelRegions, type Surface3d } from './surface3d';
 import { filletRadius, newFillets, type FilletParams } from './fillet3d';
 import type { Toolpath } from './toolpath';
 import type { CamTool } from './tools';
+import { linkStock } from './linkStock';
 
 export interface ScallopParams extends PassShaping, FilletParams {
     /** How far the straight pieces may stray from the surface. */
@@ -205,7 +206,7 @@ function deadEnds(dist: Float64Array, g: Grid, deep: Int32Array, count: number, 
     return out;
 }
 
-export function scallopToolpath(op: ScallopOperation, g: JobGeometry, surface: Surface3d, boundary?: P2[][], before?: StandingStock): Toolpath {
+export function scallopToolpath(op: ScallopOperation, g: JobGeometry, surface: Surface3d, boundary?: P2[][], before?: StandingStock, standing?: StandingStock): Toolpath {
     const { profile } = millingTool(op.tool, 'Scallop');
     const p = op.scallop;
     if (!(p.stepover > 0)) {
@@ -220,7 +221,7 @@ export function scallopToolpath(op: ScallopOperation, g: JobGeometry, surface: S
     const h = resolveHeights(op.heights, g);
     const { field, grid, floor } = fieldFor(surface, profile, radial, axial, filletRadius(p));
     const tolerance = Math.max(p.tolerance, 0.000001);
-    const ctx: RunContext = { field, grid, floor, heights: h, feeds: f, linking: op.linking, step: runStep(grid), tolerance, machineOutside: true,
+    const ctx: RunContext = { field, grid, floor, heights: h, feeds: f, linking: op.linking, stock: linkStock(g, profile, standing), step: runStep(grid), tolerance, machineOutside: true,
         ...limitsOf(op, g, surface, profile.radius, tolerance, boundary, { profile, radial, axial, before }) };
 
     const N = grid.nx * grid.ny;

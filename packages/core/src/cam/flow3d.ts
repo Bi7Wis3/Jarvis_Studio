@@ -4,12 +4,13 @@
 import type { FlowFace, OperationGeometry, P2 } from './geometry';
 import { resolveHeights, type JobGeometry, type OperationBase, type OperationPicks, type Vec3 } from './job';
 import { checkFeeds, fieldFor, limitRuns, millingTool, new3dBase, runsAlong, runStep, stockLeft, tipAt, writeRuns, type Run, type RunContext } from './link3d';
-import { limitsOf } from './limits3d';
+import { limitsOf, type StandingStock } from './limits3d';
 import { checkPassShaping, newPassShaping, shapePasses, type PassShaping } from './passes3d';
 import { pathWriter } from './moves';
 import { densify, type Surface3d } from './surface3d';
 import type { Toolpath } from './toolpath';
 import type { CamTool } from './tools';
+import { linkStock } from './linkStock';
 
 /** Along U: passes run along the face's U direction, spread across V; along V the other way. */
 export const ISO_DIRECTIONS = ['u', 'v'] as const;
@@ -148,7 +149,7 @@ function flatDense(pts: Vec3[], step: number): P2[] {
     return out;
 }
 
-export function flowToolpath(op: FlowOperation, g: JobGeometry, picked: OperationGeometry, surface: Surface3d, boundary?: P2[][]): Toolpath {
+export function flowToolpath(op: FlowOperation, g: JobGeometry, picked: OperationGeometry, surface: Surface3d, boundary?: P2[][], standing?: StandingStock): Toolpath {
     const { profile } = millingTool(op.tool, 'Flow');
     const p = { ...newPassShaping(), ...op.flow };
     const f = op.feeds;
@@ -178,7 +179,7 @@ export function flowToolpath(op: FlowOperation, g: JobGeometry, picked: Operatio
     const h = resolveHeights(op.heights, g, { top: Math.max(...zs), bottom: Math.min(...zs) });
     const { field, grid, floor } = fieldFor(surface, profile, radial, axial);
     const tolerance = Math.max(p.tolerance, 0.000001);
-    const ctx: RunContext = { field, grid, floor, heights: h, feeds: f, linking: op.linking, step: runStep(grid), tolerance, machineOutside: false, leads: { in: p.leadInRadius, out: p.leadOutRadius },
+    const ctx: RunContext = { field, grid, floor, heights: h, feeds: f, linking: op.linking, stock: linkStock(g, profile, standing), step: runStep(grid), tolerance, machineOutside: false, leads: { in: p.leadInRadius, out: p.leadOutRadius },
         ...limitsOf(op, g, surface, profile.radius, tolerance, boundary) };
     const runs: Run[] = [];
     passes.forEach((pass, k) => {

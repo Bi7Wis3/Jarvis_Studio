@@ -576,7 +576,15 @@ themselves (`dropExact.ts`, closed form for flat, ball, bull-nose and pointed en
   above the next pass and down at the plunge feedrate) and Shortest path (up by the safe distance, straight across to
   the safe distance above the next pass where that line keeps the safe distance from the part all the way, otherwise
   as minimum). The way across is checked against the triangles every quarter of a run step, the part grown by the
-  stock to leave (the safe distance is measured after it, as the help says). Neither goes above the retract height:
+  stock to leave (the safe distance is measured after it, as the help says), and against the stock standing when the
+  operation runs (2026-12-08, fix from the browser check: before, rapids kept clear of the finished part only and ran
+  through uncut stock): the job's stock less what the earlier unsuppressed operations cut, from the simulation's height
+  field (`plan.ts` standingBefore, `linkStock.ts`; an operation using these policies is planned again when an earlier
+  one changes). Each cell counts as a column over its whole square and the tool's end is looked at in rings, so the
+  clearance is never less than the safe distance and at most about a cell (and a sixth of the end's height) more. With
+  no stock known (the core functions called on their own) the fresh job stock counts. What the operation itself cuts
+  is not taken away while it runs: over stock nothing cleared before, the links stay the safe distance above the stock
+  top, which is still lower than full retraction when the retract height is higher. Neither goes above the retract height:
   where that would be needed, full retraction. Safe distance (`linking.safeDistance`, default 2 mm) shows for
   those two. Maximum stay-down distance is the existing stay-down distance (`keepDown`, `stayDown`; 0 is off), shown
   on these forms (not Project, which links each picked curve on its own); stay-down links follow the part and

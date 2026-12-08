@@ -12,6 +12,7 @@ import { surfaceDistance } from './scallop3d';
 import { densify, levelRegions, type Surface3d } from './surface3d';
 import type { Toolpath } from './toolpath';
 import type { CamTool } from './tools';
+import { linkStock } from './linkStock';
 
 export interface MorphedSpiralParams {
     /** How far the straight pieces may stray from the surface. */
@@ -88,7 +89,7 @@ interface Loop {
     used: boolean;
 }
 
-export function morphedSpiralToolpath(op: MorphedSpiralOperation, g: JobGeometry, surface: Surface3d, boundary?: P2[][], before?: StandingStock): Toolpath {
+export function morphedSpiralToolpath(op: MorphedSpiralOperation, g: JobGeometry, surface: Surface3d, boundary?: P2[][], before?: StandingStock, standing?: StandingStock): Toolpath {
     const { profile } = millingTool(op.tool, 'Morphed spiral');
     const p = op.morphedSpiral;
     if (!(p.stepover > 0)) {
@@ -100,7 +101,7 @@ export function morphedSpiralToolpath(op: MorphedSpiralOperation, g: JobGeometry
     const h = resolveHeights(op.heights, g);
     const { field, grid, floor } = fieldFor(surface, profile, radial, axial);
     const tolerance = Math.max(p.tolerance, 0.000001);
-    const ctx: RunContext = { field, grid, floor, heights: h, feeds: f, linking: op.linking, step: runStep(grid), tolerance, machineOutside: true,
+    const ctx: RunContext = { field, grid, floor, heights: h, feeds: f, linking: op.linking, stock: linkStock(g, profile, standing), step: runStep(grid), tolerance, machineOutside: true,
         ...limitsOf(op, g, surface, profile.radius, tolerance, boundary, { profile, radial, axial, before }) };
 
     const N = grid.nx * grid.ny;

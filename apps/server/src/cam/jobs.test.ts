@@ -508,6 +508,51 @@ describe('CAM rest roughing from the earlier operations', () => {
     });
 });
 
+describe('CAM 3D links over the stock the earlier operations leave', () => {
+    it('keeps rapids clear of uncut stock, and lower where a pocket before cleared it', { timeout: 600000 }, async () => {
+        const jobs = setup(slotMesh());
+        const mill = newTool('flat end mill', 't8', 2);
+        mill.body = { ...mill.body, diameter: 8, 'corner-radius': 0 };
+        const ball = newTool('ball end mill', 'b4', 3);
+        ball.body = { ...ball.body, diameter: 4 };
+        const first = jobs.saveOperation(undefined, { type: 'pocket3d', tool: mill, pocket3d: { stockToLeave: false, flatAreaDetection: true, maxStepdown: 2 } });
+        const second = jobs.saveOperation(first.job.id, { type: 'parallel3d', tool: ball, linking: { keepDown: false, retraction: 'minimum', safeDistance: 1 } });
+        expect((second.operation as MillOperation).linking).toMatchObject({ retraction: 'minimum', safeDistance: 1 });
+        const air = (path: { moves: { kind: string; to: number[] }[] }) => path.moves.reduce((sum, m, i) => sum + (i && m.kind === 'rapid'
+            ? Math.hypot(m.to[0] - path.moves[i - 1].to[0], m.to[1] - path.moves[i - 1].to[1], m.to[2] - path.moves[i - 1].to[2]) : 0), 0);
+        const cleared = await jobs.preview(second.job);
+        expect(cleared.operations.map((o) => o.error)).toEqual([null, null]);
+        const after = cleared.operations[1].path!;
+        // With the pocket suppressed the stock is uncut: every rapid keeps the ball 1 clear of the stock box.
+        const off = jobs.saveOperation(first.job.id, { id: first.operation.id, suppressed: true });
+        const uncut = await jobs.preview(off.job);
+        const alone = uncut.operations[1].path!;
+        const { min, max } = uncut.geometry.stock;
+        let least = Infinity;
+        alone.moves.forEach((m, i) => {
+            const a = i ? alone.moves[i - 1].to : null;
+            if (!a || m.kind !== 'rapid' || (Math.hypot(m.to[0] - a[0], m.to[1] - a[1]) <= 1e-9 && m.to[2] >= a[2])) {
+                return;
+            }
+            const n = Math.max(1, Math.ceil(Math.hypot(m.to[0] - a[0], m.to[1] - a[1], m.to[2] - a[2]) / 0.05));
+            for (let k = 0; k <= n; k++) {
+                const q = [0, 1, 2].map((c) => a[c] + (m.to[c] - a[c]) * k / n);
+                const d = Math.hypot(Math.max(min[0] - q[0], 0, q[0] - max[0]), Math.max(min[1] - q[1], 0, q[1] - max[1]));
+                if (d < 2) {
+                    least = Math.min(least, q[2] + 2 - Math.sqrt(4 - d * d) - max[2]);
+                }
+            }
+        });
+        expect(least).toBeGreaterThanOrEqual(1 - 1e-6);
+        // Over the cleared stock the links go lower: less way through the air.
+        expect(air(after)).toBeLessThan(air(alone) - 1);
+        expect(after.moves.filter((m) => m.kind === 'cut')).toEqual(alone.moves.filter((m) => m.kind === 'cut'));
+        // The pocket back on: planned again over what it leaves.
+        const on = jobs.saveOperation(first.job.id, { id: first.operation.id, suppressed: false });
+        expect((await jobs.preview(on.job)).operations[1].path).toEqual(after);
+    });
+});
+
 /** A stepped shaft along model X, front (free end) at x = 30: radius 5 for 10 mm, then 8, then 9.5 to x = 0. */
 function shaftMesh(segments = 48) {
     const profile: [number, number][] = [[30, 5], [20, 5], [20, 8], [10, 8], [10, 9.5], [0, 9.5]];

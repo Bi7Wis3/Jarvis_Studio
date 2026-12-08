@@ -11,6 +11,7 @@ import { densify } from './surface3d';
 import { filletRadius, newFillets, type FilletParams } from './fillet3d';
 import { depthLevels, type Toolpath } from './toolpath';
 import type { CamTool } from './tools';
+import { linkStock } from './linkStock';
 
 export interface ParallelParams extends PassShaping, FilletParams {
     /** How far the straight pieces may stray from the surface. */
@@ -60,7 +61,7 @@ export function newParallelOperation(id: string, name: string, tool: CamTool): P
     };
 }
 
-export function parallelToolpath(op: ParallelOperation, g: JobGeometry, surface: Surface3d, boundary?: P2[][], before?: StandingStock): Toolpath {
+export function parallelToolpath(op: ParallelOperation, g: JobGeometry, surface: Surface3d, boundary?: P2[][], before?: StandingStock, standing?: StandingStock): Toolpath {
     const { profile } = millingTool(op.tool, 'Parallel');
     const p = op.parallel;
     if (!(p.stepover > 0)) {
@@ -76,7 +77,7 @@ export function parallelToolpath(op: ParallelOperation, g: JobGeometry, surface:
     const levels = p.multipleDepths ? depthLevels(h.top, h.bottom, true, p.maxStepdown, 0) : [h.bottom];
     const { field, grid, floor } = fieldFor(surface, profile, radial, axial, filletRadius(p));
     const tolerance = Math.max(p.tolerance, 0.000001);
-    const ctx: RunContext = { field, grid, floor, heights: h, feeds: f, linking: op.linking, step: runStep(grid), tolerance, machineOutside: p.machineOutside,
+    const ctx: RunContext = { field, grid, floor, heights: h, feeds: f, linking: op.linking, stock: linkStock(g, profile, standing), step: runStep(grid), tolerance, machineOutside: p.machineOutside,
         ...limitsOf(op, g, surface, profile.radius, tolerance, boundary, { profile, radial, axial, before }) };
 
     const grow = profile.radius + radial;

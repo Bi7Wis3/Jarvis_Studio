@@ -10,6 +10,7 @@ import { densify, type Surface3d } from './surface3d';
 import { filletRadius, newFillets, type FilletParams } from './fillet3d';
 import type { Toolpath } from './toolpath';
 import type { CamTool } from './tools';
+import { linkStock } from './linkStock';
 
 export interface MorphParams extends PassShaping, FilletParams {
     /** How far the straight pieces may stray from the surface. */
@@ -154,7 +155,7 @@ export function morphPasses(first: Chain, second: Chain, p: Pick<MorphParams, 'u
     return passes;
 }
 
-export function morphToolpath(op: MorphOperation, g: JobGeometry, picked: OperationGeometry, surface: Surface3d, boundary?: P2[][], before?: StandingStock): Toolpath {
+export function morphToolpath(op: MorphOperation, g: JobGeometry, picked: OperationGeometry, surface: Surface3d, boundary?: P2[][], before?: StandingStock, standing?: StandingStock): Toolpath {
     const { profile } = millingTool(op.tool, 'Morph');
     // An operation saved before the pass options existed has none: as new.
     const p = { ...newPassShaping(), ...op.morph };
@@ -194,7 +195,7 @@ export function morphToolpath(op: MorphOperation, g: JobGeometry, picked: Operat
     for (let level = count - 1; level >= 0; level--) {
         // Each depth has the tool on the part with that much more left on it.
         const { field, grid, floor } = fieldFor(surface, profile, radial, axial + level * (p.axialPasses ? p.maxStepdown : 0), filletRadius(p));
-        const ctx: RunContext = { field, grid, floor, heights: h, feeds: f, linking: op.linking, step: runStep(grid), tolerance, machineOutside: false, leads: { in: p.leadInRadius, out: p.leadOutRadius }, ...limits };
+        const ctx: RunContext = { field, grid, floor, heights: h, feeds: f, linking: op.linking, stock: linkStock(g, profile, standing), step: runStep(grid), tolerance, machineOutside: false, leads: { in: p.leadInRadius, out: p.leadOutRadius }, ...limits };
         passes ??= morphPasses(chains[0], chains[1], p, ctx.step);
         const runs: Run[] = [];
         passes.forEach((pass, k) => {

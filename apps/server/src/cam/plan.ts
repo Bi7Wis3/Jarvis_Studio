@@ -5,7 +5,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import {
     adaptive3dToolpath, adaptiveToolpath, boreToolpath, chamferToolpath, circularToolpath, contour3dToolpath, contourToolpath, drillFeed, drillToolpath,
     faceToolpath, fixtureWarnings, flowToolpath, horizontalToolpath, machineWarnings, morphedSpiralToolpath, morphToolpath, parallelToolpath, partIndex,
-    partWarning, pencilToolpath, pocket3dToolpath, pocketToolpath, projectToolpath, radialToolpath, rampToolpath, restFromPrevious, restOperationIds, scallopToolpath,
+    linksNeedStock, partWarning, pencilToolpath, pocket3dToolpath, pocketToolpath, projectToolpath, radialToolpath, rampToolpath, restFromPrevious, restOperationIds, scallopToolpath,
     ownSettings, shaftHolderPath, Simulation, slotToolpath, spiralToolpath, surfaceFromMesh, takesRestSource, takesShaftHolder, threadToolpath, traceToolpath,
     type CamOperation, type FixtureBody, type JobGeometry, type Machine, type MillOperation, type OperationGeometry, type P2, type PartIndex, type StandingStock,
     type Surface3d, type Toolpath,
@@ -80,21 +80,21 @@ export interface MillPlanResult {
 /** Each operation's last toolpath, with what it was made from. */
 export type PlanCache = Map<string, { key: string; mesh: string; path: Toolpath; token: string }>;
 
-function pathOf(op: MillOperation, geometry: JobGeometry, picked: OperationGeometry | null, surface: () => Surface3d, boundary?: P2[][], before?: StandingStock): Toolpath {
+function pathOf(op: MillOperation, geometry: JobGeometry, picked: OperationGeometry | null, surface: () => Surface3d, boundary?: P2[][], before?: StandingStock, standing?: StandingStock): Toolpath {
     if (op.type === 'face') {
         return faceToolpath(op, geometry);
     }
     switch (op.type) {
-        case 'parallel3d': return parallelToolpath(op, geometry, surface(), boundary, before);
-        case 'contour3d': return contour3dToolpath(op, geometry, surface(), boundary, before);
+        case 'parallel3d': return parallelToolpath(op, geometry, surface(), boundary, before, standing);
+        case 'contour3d': return contour3dToolpath(op, geometry, surface(), boundary, before, standing);
         case 'pocket3d': return pocket3dToolpath(op, geometry, surface(), boundary, before);
         case 'horizontal3d': return horizontalToolpath(op, geometry, surface(), boundary);
-        case 'radial3d': return radialToolpath(op, geometry, surface(), boundary, before);
-        case 'spiral3d': return spiralToolpath(op, geometry, surface(), boundary, before);
-        case 'scallop3d': return scallopToolpath(op, geometry, surface(), boundary, before);
-        case 'pencil3d': return pencilToolpath(op, geometry, surface(), boundary, before);
-        case 'ramp3d': return rampToolpath(op, geometry, surface(), boundary, before);
-        case 'morphedSpiral3d': return morphedSpiralToolpath(op, geometry, surface(), boundary, before);
+        case 'radial3d': return radialToolpath(op, geometry, surface(), boundary, before, standing);
+        case 'spiral3d': return spiralToolpath(op, geometry, surface(), boundary, before, standing);
+        case 'scallop3d': return scallopToolpath(op, geometry, surface(), boundary, before, standing);
+        case 'pencil3d': return pencilToolpath(op, geometry, surface(), boundary, before, standing);
+        case 'ramp3d': return rampToolpath(op, geometry, surface(), boundary, before, standing);
+        case 'morphedSpiral3d': return morphedSpiralToolpath(op, geometry, surface(), boundary, before, standing);
         case 'adaptive3d': return adaptive3dToolpath(op, geometry, surface(), boundary, before);
         default:
     }
@@ -121,13 +121,13 @@ function pathOf(op: MillOperation, geometry: JobGeometry, picked: OperationGeome
         return traceToolpath(op, geometry, picked);
     }
     if (op.type === 'project3d') {
-        return projectToolpath(op, geometry, picked, surface(), boundary, before);
+        return projectToolpath(op, geometry, picked, surface(), boundary, before, standing);
     }
     if (op.type === 'morph3d') {
-        return morphToolpath(op, geometry, picked, surface(), boundary, before);
+        return morphToolpath(op, geometry, picked, surface(), boundary, before, standing);
     }
     if (op.type === 'flow3d') {
-        return flowToolpath(op, geometry, picked, surface(), boundary);
+        return flowToolpath(op, geometry, picked, surface(), boundary, standing);
     }
     if (op.type === 'bore') {
         return boreToolpath(op, geometry, picked);
@@ -200,12 +200,17 @@ export function planMill(input: MillPlanInput, cache: PlanCache, onOperation?: (
             const fromEarlier = takesRestSource(op) && restFromPrevious(op);
             const sources = fromEarlier ? restOperationIds(op.rest!, earlier.map((e) => e.op.id)) : [];
             const used = earlier.filter((e) => sources.includes(e.op.id));
-            const key = JSON.stringify([settingsOf(op), geometryKey, given.picked, given.boundary ?? null, ...(fromEarlier ? [used.map((e) => e.made)] : [])]);
+            // Links below the retract height keep clear of the stock all the earlier operations leave.
+            const linksStock = linksNeedStock(op.linking);
+            const key = JSON.stringify([settingsOf(op), geometryKey, given.picked, given.boundary ?? null, ...(fromEarlier ? [used.map((e) => e.made)] : []),
+                ...(linksStock ? [earlier.map((e) => e.made)] : [])]);
             made = sha1(key);
             let last = cache.get(op.id);
             if (!last || last.key !== key || last.mesh !== input.meshHash) {
                 onOperation?.(given.op, index);
-                const made3d = pathOf(given.op, geometry, given.picked, surface, given.boundary, fromEarlier ? standingBefore(geometry, used) : undefined);
+                const before = fromEarlier ? standingBefore(geometry, used) : undefined;
+                const standing = linksStock ? (before && used.length === earlier.length ? before : standingBefore(geometry, earlier)) : undefined;
+                const made3d = pathOf(given.op, geometry, given.picked, surface, given.boundary, before, standing);
                 // The tool's shaft and holder kept clear of the part, as the operation asks.
                 const planned = takesShaftHolder(op) && op.shaftHolder
                     ? shaftHolderPath(made3d, op, geometry, surface(), Math.max(ownSettings(op).tolerance as number, 0.000001)) : made3d;

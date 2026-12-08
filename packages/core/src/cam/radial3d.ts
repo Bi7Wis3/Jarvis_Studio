@@ -10,6 +10,7 @@ import { densify, type Surface3d } from './surface3d';
 import { filletRadius, newFillets, type FilletParams } from './fillet3d';
 import { depthLevels, type Toolpath } from './toolpath';
 import type { CamTool } from './tools';
+import { linkStock } from './linkStock';
 
 export interface RadialParams extends PassShaping, FilletParams {
     /** How far the straight pieces may stray from the surface. */
@@ -88,7 +89,7 @@ export function radialLayout(g: JobGeometry, useModelCenter: boolean, centerX: n
     return { centre, outer };
 }
 
-export function radialToolpath(op: RadialOperation, g: JobGeometry, surface: Surface3d, boundary?: P2[][], before?: StandingStock): Toolpath {
+export function radialToolpath(op: RadialOperation, g: JobGeometry, surface: Surface3d, boundary?: P2[][], before?: StandingStock, standing?: StandingStock): Toolpath {
     const { profile } = millingTool(op.tool, 'Radial');
     const p = op.radial;
     if (!(p.angularStep > 0)) {
@@ -123,7 +124,7 @@ export function radialToolpath(op: RadialOperation, g: JobGeometry, surface: Sur
     const levels = p.multipleDepths ? depthLevels(h.top, h.bottom, true, p.maxStepdown, 0) : [h.bottom];
     const { field, grid, floor } = fieldFor(surface, profile, radial, axial, filletRadius(p));
     const tolerance = Math.max(p.tolerance, 0.000001);
-    const ctx: RunContext = { field, grid, floor, heights: h, feeds: f, linking: op.linking, step: runStep(grid), tolerance, machineOutside: p.machineOutside,
+    const ctx: RunContext = { field, grid, floor, heights: h, feeds: f, linking: op.linking, stock: linkStock(g, profile, standing), step: runStep(grid), tolerance, machineOutside: p.machineOutside,
         ...limitsOf(op, g, surface, profile.radius, tolerance, boundary, { profile, radial, axial, before }) };
     const at = (r: number, a: number): P2 => [centre[0] + r * Math.cos(a), centre[1] + r * Math.sin(a)];
     // Climb with a clockwise spindle and spokes stepping counter-clockwise keeps the uncut side on the right going inwards.
