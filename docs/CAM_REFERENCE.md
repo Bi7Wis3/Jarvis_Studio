@@ -584,8 +584,8 @@ themselves (`dropExact.ts`, closed form for flat, ball, bull-nose and pointed en
   its fields (the help names Straight line / Smooth / Follow surface without saying what decides them), lift height,
   the ramp type and its fields for finishing passes, entry positions; the policy on Pocket, Horizontal and Adaptive
   (they keep their own linking).
-- Shaft and holder (2026-12-08; Tool tab of every 3D strategy; `holder3d.ts`). Its own tick (`shaftHolder`, absent
-  or null meaning off, and with it off every path is as before). Mode: Disabled, Trimmed, Detect tool length, Fail
+- Shaft and holder (2026-12-08; Tool tab of every 3D strategy; `holder3d.ts`). No tick of its own: the mode turns it
+  on and off (`shaftHolder`; absent, null or Disabled is off, and then every path is as before). Mode: Disabled, Trimmed, Detect tool length, Fail
   on collision; Use shaft and its clearance (default 1 mm), Use holder and its clearance (default 5 mm). The shaft is
   the tool's body from the shoulder length (at least the flute length) up to the body length, as wide as the shaft
   diameter (the cutter's when none); the holder the library's holder sections stacked on the body length (cones taken
@@ -627,7 +627,9 @@ bottom edge above an exit chamfer), a wall taper leaning into an upright wall, a
 the part, a drill deeper or wider than the modelled hole, a bottom height set below the model. The cut is not changed;
 the operation gets a planning warning instead, in its form and in the job's warnings: "The tool reaches up to 1.000 mm
 into the part near X… Y… Z…: the model stands over the picked outline there" (the reason names the taper, the trace,
-the drill or the chamfer when one of them is the cause). It is worked out for Face, 2D Contour, 2D Pocket, 2D Adaptive,
+the drill or the chamfer when one of them is the cause). The depth is how far the tool reaches in, at most its
+radius: a drill gone past the bottom of its hole by more than that reads as its radius, with "the model has no hole that
+deep there" (material on or near the drill's axis); "wider than the hole" only when it is off the axis. It is worked out for Face, 2D Contour, 2D Pocket, 2D Adaptive,
 Slot, Trace, Bore, Circular, Thread, Chamfer and Drill, on the machining mesh (0.001 mm): the tool, grown by the
 stock to leave, measured against the part's triangles along every move, rapids included, warning when it reaches
 farther in than the operation's tolerance plus 0.005 mm. A chamfer mill's cone from the chamfer's foot up to the

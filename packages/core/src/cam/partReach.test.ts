@@ -3,6 +3,7 @@
 import { describe, expect, it } from 'vitest';
 import { chamferPlace, newChamferOperation, taperFromAxis } from './chamfer2d';
 import { newContourOperation } from './contour';
+import { newDrillOperation } from './drill';
 import type { Vec3 } from './job';
 import { partIndex, partReach, partWarning, reachSolid } from './partReach';
 import { toolProfile } from './simulate';
@@ -65,6 +66,28 @@ describe('a 2D toolpath measured against the part', () => {
         expect(partWarning(op, along(10 + at.offset), () => block)).toBeNull();
         // 0.1 too far in: the cone below the chamfer cuts the wall.
         expect(partWarning(op, along(10 + at.offset - 0.1), () => block)).toMatch(/reaches up to 0\.0\d\d mm into the part .*: the chamfer mill reaches past the chamfer there/);
+    });
+
+    it('tells a drill going past the bottom of its hole from one wider than the hole', () => {
+        // A blind hole: its wall (radius 3, or 0.8) from Z0 down to Z-5, and its bottom.
+        const hole = (radius: number) => {
+            const tris: number[] = [];
+            const n = 64;
+            for (let i = 0; i < n; i++) {
+                const [a, b] = [i / n * 2 * Math.PI, (i + 1) / n * 2 * Math.PI];
+                const p = (t: number, z: number): Vec3 => [radius * Math.cos(t), radius * Math.sin(t), z];
+                tris.push(...p(a, -5), ...p(b, -5), ...p(b, 0), ...p(a, -5), ...p(b, 0), ...p(a, 0));
+                tris.push(0, 0, -5, ...p(b, -5), ...p(a, -5));
+            }
+            return partIndex(Float64Array.from(tris), null, frame);
+        };
+        const op = newDrillOperation('d', 'Drill1', mill(2));
+        const plunge = (z: number) => path([['rapid', [0, 0, 5]], ['plunge', [0, 0, z]], ['rapid', [0, 0, 5]]]);
+        expect(partWarning(op, plunge(-4.5), () => hole(3))).toBeNull();
+        // 3 mm past the bottom: the measure stops at the drill's radius, but it is the depth that is wrong.
+        expect(partWarning(op, plunge(-8), () => hole(3))).toMatch(/: the model has no hole that deep there$/);
+        expect(partWarning(op, plunge(-5.5), () => hole(3))).toMatch(/: the model has no hole that deep there$/);
+        expect(partWarning(op, plunge(-4), () => hole(0.8))).toMatch(/: the drill is wider than the hole in the model there$/);
     });
 
     it('is quick on a finely meshed part with a long toolpath that stays clear', () => {

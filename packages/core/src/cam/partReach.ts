@@ -556,7 +556,11 @@ export function partWarning(op: MillOperation, path: Toolpath, part: () => PartI
     } else if (taper && hit.sideways) {
         why = `the wall taper of ${fmt(taper)}° leans the tool into the wall there`;
     } else if (op.type === 'drill') {
-        why = hit.sideways ? 'the drill is wider than the hole in the model there' : 'the model has no hole that deep there';
+        // Material on or near the drill's axis is below the hole's bottom, however deep the drill went past it (the
+        // measure is capped at the radius, so such a hit reads as from the side); off the axis the hole is too narrow.
+        const axis = path.moves[hit.move]?.to;
+        const off = axis ? Math.hypot(x - axis[0], y - axis[1]) : tool.radius;
+        why = hit.sideways && off > tool.radius / 2 ? 'the drill is wider than the hole in the model there' : 'the model has no hole that deep there';
     } else if (op.type === 'chamfer2d') {
         why = 'the chamfer mill reaches past the chamfer there';
     } else if (hit.sideways) {

@@ -278,7 +278,7 @@ const WHAT: Record<MillOperationType, { tool: string; box: string; note: string 
         note: 'Click faces of the part. The passes follow each face\'s own directions, along U or along V, spread evenly across it from one edge to the other, with the tool riding on the part. Where the face is trimmed, only the part of the pass on it is cut.',
     },
     pencil3d: { tool: 'Choose a ball end mill.', box: '', note: 'Finishing: one pass along the inside corners the tool cannot reach into, where two surfaces meet.' },
-    spiral3d: { tool: 'Choose a ball end mill, or another milling tool.', box: '', note: 'Finishing: one spiral pass from a centre outwards, following the surface.' },
+    spiral3d: { tool: 'Choose a ball end mill, or another milling tool.', box: '', note: 'Finishing: one spiral pass, or circles, around a centre, following the surface.' },
     bore: {
         tool: 'Choose a milling tool smaller than the holes.', box: 'Holes',
         note: 'Click the walls or the round edges of holes that run along the tool. Each is made from solid by helixes, out to its wall.',
@@ -428,7 +428,7 @@ function SketchPicks({ editing, op, set }: { editing: Editing; op: TraceOperatio
 }
 
 /** The selection box of a selection machining boundary: faces (their shadow seen along the tool) and edges (closed loops). */
-const BOUNDARY_FIELD: Field = { key: 'boundaryPicks', label: 'Boundary', kind: 'pick', entities: ['edge', 'face'], multi: true, pickWhat: 'faces or the edges of closed loops' };
+const BOUNDARY_FIELD: Field = { key: 'boundaryPicks', label: 'Boundary faces and edges', kind: 'pick', entities: ['edge', 'face'], multi: true, pickWhat: 'faces or the edges of closed loops' };
 const boundaryItems = (b: MachiningBoundary | undefined): PickItem[] => itemsOf(b?.edges, b?.faces);
 const boundaryPicks = (items: PickItem[]): Pick<MachiningBoundary, 'faces' | 'edges'> => ({ faces: faceRefs(items), edges: edgePoints(items) });
 
@@ -451,7 +451,8 @@ function BoundaryBox({ editing, op, put }: { editing: Editing; op: MillOperation
 function operationsAbove(editing: Editing): { id: string; name: string }[] {
     const all = editing.job.operations;
     const at = editing.operation ? all.findIndex((o) => o.id === editing.operation!.id) : -1;
-    return (at >= 0 ? all.slice(0, at) : all).filter((o) => !isTurnOperation(o) && o.type !== 'manualNc').map((o) => ({ id: o.id, name: o.name }));
+    return (at >= 0 ? all.slice(0, at) : all).filter((o) => !isTurnOperation(o) && o.type !== 'manualNc')
+        .map((o) => ({ id: o.id, name: o.suppressed ? `${o.name} (suppressed, not counted)` : o.name }));
 }
 
 /** The machining boundary and slope limits of a 3D strategy: where it may cut, seen along the tool. */
@@ -664,17 +665,17 @@ function OperationForm({ editing }: { editing: Editing }) {
         <Section title="Linking">
             {retracting && <SelectField label="Retraction policy" value={policy} onChange={(v) => linking({ retraction: v as typeof policy, safeDistance: l.safeDistance ?? 2 })}
                 options={[['full', 'Full retraction'], ['minimum', 'Minimum retraction'], ['shortest', 'Shortest path']]} />}
+            {retracting && policy !== 'full' && mm('Safe distance', l.safeDistance ?? 2, (safeDistance) => linking({ safeDistance: Math.max(0, safeDistance) }))}
             <SelectField label="High feedrate mode" value={l.rapidMode} onChange={(v) => linking({ rapidMode: v as typeof l.rapidMode })}
                 options={[['preserve', 'Preserve rapid movement'], ['axial-radial', 'Preserve axial and radial rapid movement'], ['axial', 'Preserve axial rapid movement'],
                     ['radial', 'Preserve radial rapid movement'], ['single', 'Preserve single axis rapid movement'], ['always', 'Always use high feed']]} />
             {l.rapidMode !== 'preserve' && rate('High feedrate', l.highFeed, (highFeed) => linking({ highFeed }))}
             <CheckField label="Allow rapid retract" value={l.rapidRetract} onChange={(rapidRetract) => linking({ rapidRetract })} />
-            {retracting && policy !== 'full' && mm('Safe distance', l.safeDistance ?? 2, (safeDistance) => linking({ safeDistance: Math.max(0, safeDistance) }))}
             {retracting && op.type !== 'project3d' && mm('Maximum stay-down distance', l.keepDown ? l.stayDown : 0, (v) => linking({ keepDown: v > 0, stayDown: Math.max(0, v) }))}
             {retracting && (
                 <p className="tb-note">
-                    {op.type === 'project3d' ? '' : 'Between passes no farther apart than the stay-down distance the tool stays down, following the part; otherwise, '}
-                    {op.type === 'project3d' ? 'Between passes ' : ''}
+                    {op.type !== 'project3d' && l.keepDown && l.stayDown > 0
+                        ? 'Between passes no farther apart than the stay-down distance the tool stays down, following the part; otherwise, ' : 'Between passes '}
                     {policy === 'full' ? 'it goes up to the retract height, across and down again.'
                         : policy === 'minimum' ? 'it goes straight up only as high as the way across needs to clear the part by the safe distance, across, and down.'
                             : 'it goes up by the safe distance and straight across to the next pass where that line keeps the safe distance from the part, otherwise as minimum retraction.'}
@@ -720,14 +721,14 @@ function OperationForm({ editing }: { editing: Editing }) {
                         <SelectField label="Coolant" value={f.coolant || 'disabled'} options={COOLANTS} onChange={(coolant) => feeds({ coolant })} />
                     </Section>
                     {takesShaftHolder(op) && (() => {
-                        // Off is saved as null, so the server takes it off.
-                        const sh = op.shaftHolder ?? newShaftHolder();
+                        // The mode alone turns the check on and off: absent or null is Disabled, as before the check existed.
+                        const sh = op.shaftHolder ?? { ...newShaftHolder(), mode: 'disabled' as const };
                         const put = (change: Partial<ShaftHolder>) => set({ shaftHolder: { ...sh, ...change } });
                         const k = unitScale(op.tool);
                         const shaft = num(op.tool.body, 'body-length') > Math.max(num(op.tool.body, 'shoulder-length'), num(op.tool.body, 'flute-length'));
                         const holder = !!op.tool.holder?.sections.length;
                         return (
-                            <Section title="Shaft & holder" tick={!!op.shaftHolder} onTick={(on) => set({ shaftHolder: on ? sh : null })}>
+                            <Section title="Shaft & holder">
                                 <SelectField label="Shaft and holder mode" value={sh.mode} onChange={(v) => put({ mode: v as ShaftHolder['mode'] })}
                                     options={[['disabled', 'Disabled'], ['trim', 'Trimmed'], ['detect', 'Detect tool length'], ['fail', 'Fail on collision']]} />
                                 {sh.mode !== 'disabled' && (
@@ -764,7 +765,7 @@ function OperationForm({ editing }: { editing: Editing }) {
             )}
             {tab === 'geometry' && onSurface(op) && (
                 <>
-                    <p className="tb-note">{WHAT[op.type].note} There is nothing to pick on the part.{takesBoundary(op) ? '' : ' A machining boundary and slope limits are not built for it yet.'}</p>
+                    <p className="tb-note">{WHAT[op.type].note}{takesBoundary(op) && op.boundary?.mode === 'selection' ? '' : ' There is nothing to pick on the part.'}{takesBoundary(op) ? '' : ' A machining boundary and slope limits are not built for it yet.'}</p>
                     {takesBoundary(op) && <Limits editing={editing} op={op} set={set} />}
                 </>
             )}
