@@ -355,6 +355,52 @@ describe('2D linking and later options', { timeout: 120000 }, () => {
         expect(Math.max(...pieces(round, ['cut']).map(({ to }) => toLoops(xy(to), [boss.outer]).d))).toBeLessThan(r + 0.02);
     });
 
+    it('leaves a round outline as it is in the sharp corner mode, outside and inside, closed and open', () => {
+        // A circle of radius 10 in pieces within the tolerance (0.01), as the kernel gives it.
+        const n = 128;
+        const ring: P2[] = Array.from({ length: n }, (_, i) => [10 * Math.cos(2 * Math.PI * i / n), 10 * Math.sin(2 * Math.PI * i / n)]);
+        const arc = ring.slice(0, n / 2 + 1).map((q): Vec3 => [q[0], q[1], -5]);
+        for (const region of [{ z: -5, outer: ring, holes: [] }, { z: -5, outer: [], holes: [cw(ring)] }]) {
+            const o = contour();
+            const roll = contourToolpath(o, g, picked([region]));
+            o.contour.cornerMode = 'sharp';
+            expect(contourToolpath(o, g, picked([region])).moves).toEqual(roll.moves);
+        }
+        const o = contour();
+        const open = picked([], [{ points: arc, closed: false }]);
+        const roll = contourToolpath(o, g, open);
+        o.contour.cornerMode = 'sharp';
+        expect(contourToolpath(o, g, open).moves).toEqual(roll.moves);
+    });
+
+    it('makes sharp corners only where the outline turns, a shallow one too, never nearer the outline than the tool radius', () => {
+        // A box whose top rises 10 degrees to a ridge in the middle; and an L-shaped opening with one inside corner.
+        const rise = 20 * Math.tan(10 * Math.PI / 180);
+        const roof: P2[] = [[-20, -10], [20, -10], [20, 10], [0, 10 + rise], [-20, 10]];
+        const ell: P2[] = [[0, 0], [30, 0], [30, 12], [12, 12], [12, 30], [0, 30]];
+        const o = contour();
+        Object.assign(o.contour, { multipleDepths: false, cornerMode: 'sharp' });
+        o.contour.leadIn.on = false;
+        o.contour.leadOut.on = false;
+        const cut = (region: PlanarRegion, outline: P2[]) => {
+            const path = contourToolpath(o, g, picked([region]));
+            const pts = pieces(path, ['cut']).flatMap(({ from, to }) => along(from, to, 50));
+            return { corners: pieces(path, ['cut']).length, ds: pts.map((q) => toLoops(q, [outline]).d), pts };
+        };
+        const outside = cut({ z: -5, outer: roof, holes: [] }, roof);
+        expect(Math.min(...outside.ds)).toBeGreaterThanOrEqual(r - 1e-6);
+        // The ridge turns 20 degrees: the sides carried on to meet r / cos(10 degrees) above it, not rolled round it.
+        const ridge = Math.max(...outside.pts.filter((q) => Math.abs(q[0]) < 1).map((q) => q[1]));
+        expect(ridge).toBeCloseTo(10 + rise + r / Math.cos(10 * Math.PI / 180), 4);
+        // The two square corners below and the two 100 degree ones at the eaves sharp as well: no rolled arcs.
+        expect(outside.corners).toBeLessThan(12);
+        const inside = cut({ z: -5, outer: [], holes: [cw(ell)] }, ell);
+        expect(Math.min(...inside.ds)).toBeGreaterThanOrEqual(r - 1e-6);
+        // The inside corner of the L (12, 12): the pass runs into the corner of the two sides at (9, 9), r * sqrt(2) from it.
+        expect(Math.min(...inside.pts.map((q) => Math.hypot(q[0] - 9, q[1] - 9)))).toBeLessThan(1e-6);
+        expect(Math.max(...inside.ds)).toBeCloseTo(r * Math.SQRT2, 4);
+    });
+
     it('keeps the pocket helix the radial clearance from the walls, down to the minimum ramp diameter, and leaves cusps when allowed', () => {
         // 7.4 mm wide: the tool's centre has 1.4 mm.
         const slot: PlanarRegion = { z: -5, outer: [[-20, -3.7], [20, -3.7], [20, 3.7], [-20, 3.7]], holes: [] };

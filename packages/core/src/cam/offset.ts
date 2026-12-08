@@ -210,7 +210,12 @@ export function minusNearLoops(regions: Region2[], loops: P2[][], radius: number
  */
 export function safeOffset(regions: Region2[], delta: number, tolerance: number, sharp = false): Region2[] {
     // Tangent corners stand out by about the sag over the cosine of the half step: a little under the tolerance keeps them within it.
-    const out = offsetRegions(regions, delta, tolerance * 0.9, sharp);
+    let out = offsetRegions(regions, delta, tolerance * 0.9);
+    // Sharp corners only where the outline itself has a corner: the joints of a curve's straight pieces roll as before.
+    const wedges = sharp ? regions.filter((r) => r.outer.length >= 3).flatMap(regionLoops).flatMap((loop) => cornerWedges(loop, true, delta, tolerance)) : [];
+    if (wedges.length) {
+        out = clipRegions(out, wedges, delta > 0 ? 'or' : 'minus');
+    }
     const edges: Edge[] = [];
     for (const r of regions) {
         for (const loop of r.outer.length < 3 ? [] : regionLoops(r)) {
@@ -219,6 +224,64 @@ export function safeOffset(regions: Region2[], delta: number, tolerance: number,
     }
     const fix = clearOf(edges, Math.abs(delta), tolerance);
     return out.map((r) => ({ outer: fix(r.outer), holes: r.holes.map(fix) }));
+}
+
+/**
+ * Whether a joint of a polyline is a corner of the outline itself rather than a joint between the straight pieces of
+ * a curve: a curve's pieces stray at most the tolerance from it, so the joint's sag over the shorter piece beside it,
+ * (length / 2) tan(turn / 4), stays within it; a real corner stands out by more than twice that.
+ */
+export function isCorner(prev: P2, at: P2, next: P2, tolerance: number): boolean {
+    const l1 = Math.hypot(at[0] - prev[0], at[1] - prev[1]);
+    const l2 = Math.hypot(next[0] - at[0], next[1] - at[1]);
+    if (!(l1 > 1e-9 && l2 > 1e-9)) {
+        return false;
+    }
+    const cos = ((at[0] - prev[0]) * (next[0] - at[0]) + (at[1] - prev[1]) * (next[1] - at[1])) / (l1 * l2);
+    const turn = Math.acos(Math.max(-1, Math.min(1, cos)));
+    return Math.min(l1, l2) / 2 * Math.tan(turn / 4) > 2 * Math.max(tolerance, 1e-6);
+}
+
+/**
+ * At each corner of a loop (or open line) where the offset `delta` rolls round it, the area between the rolled arc
+ * and the two sides carried on until they meet: added to a grown outline (removed from a shrunk one) it gives a sharp
+ * corner. Beyond a turn of 120 degrees the corner is squared off at `delta` from it, as the miter limit of 2 does.
+ */
+function cornerWedges(pts: P2[], closed: boolean, delta: number, tolerance: number): Region2[] {
+    const d = Math.abs(delta);
+    const n = pts.length;
+    const out: Region2[] = [];
+    for (let i = closed ? 0 : 1; i < (closed ? n : n - 1); i++) {
+        const prev = pts[(i - 1 + n) % n];
+        const at = pts[i];
+        const next = pts[(i + 1) % n];
+        if (!isCorner(prev, at, next, tolerance)) {
+            continue;
+        }
+        const l1 = Math.hypot(at[0] - prev[0], at[1] - prev[1]);
+        const l2 = Math.hypot(next[0] - at[0], next[1] - at[1]);
+        const e1: P2 = [(at[0] - prev[0]) / l1, (at[1] - prev[1]) / l1];
+        const e2: P2 = [(next[0] - at[0]) / l2, (next[1] - at[1]) / l2];
+        const turnLeft = e1[0] * e2[1] - e1[1] * e2[0] > 0;
+        // The side the offset moves to: right of travel when growing (the region lies on the left of its loops); an
+        // open line's band grows on both sides, and rolls on the outside of the turn.
+        const right = closed ? delta > 0 : turnLeft;
+        if (closed && turnLeft !== right) {
+            continue;
+        }
+        const s = right ? 1 : -1;
+        const m1: P2 = [s * e1[1], -s * e1[0]];
+        const m2: P2 = [s * e2[1], -s * e2[0]];
+        const turn = Math.acos(Math.max(-1, Math.min(1, e1[0] * e2[0] + e1[1] * e2[1])));
+        const t1: P2 = [at[0] + d * m1[0], at[1] + d * m1[1]];
+        const t2: P2 = [at[0] + d * m2[0], at[1] + d * m2[1]];
+        const tip = turn <= Math.PI * 2 / 3 ? [Math.tan(turn / 2)] : [Math.tan(turn / 4), Math.tan(turn / 4)];
+        const corner: P2[] = tip.length === 1
+            ? [[t1[0] + d * tip[0] * e1[0], t1[1] + d * tip[0] * e1[1]]]
+            : [[t1[0] + d * tip[0] * e1[0], t1[1] + d * tip[0] * e1[1]], [t2[0] - d * tip[1] * e2[0], t2[1] - d * tip[1] * e2[1]]];
+        out.push({ outer: oriented([at, t1, ...corner, t2], true), holes: [] });
+    }
+    return out;
 }
 
 interface Edge { a: P2; b: P2; lo: P2; hi: P2 }
@@ -306,7 +369,7 @@ export function lineOffset(line: P2[], distance: number, tolerance: number, righ
         return null;
     }
     const co = new ClipperLib.ClipperOffset(2, Math.max(tolerance * 0.9, 1e-6) * SCALE);
-    co.AddPath(toPath(pts), sharp ? ClipperLib.JoinType.jtMiter : ClipperLib.JoinType.jtRound, ClipperLib.EndType.etOpenRound);
+    co.AddPath(toPath(pts), ClipperLib.JoinType.jtRound, ClipperLib.EndType.etOpenRound);
     const tree = new ClipperLib.PolyTree();
     co.Execute(tree, distance * SCALE);
     const edges: Edge[] = [];
@@ -314,8 +377,13 @@ export function lineOffset(line: P2[], distance: number, tolerance: number, righ
         edges.push(edgeOf(pts[i], pts[i + 1]));
     }
     const fix = clearOf(edges, distance, tolerance);
+    let band = fromTree(tree);
+    const wedges = sharp ? cornerWedges(pts, false, distance, tolerance) : [];
+    if (wedges.length) {
+        band = clipRegions(band, wedges, 'or');
+    }
     // Outer loops counter-clockwise and holes clockwise: walking either, the band round the line is on the left.
-    const loops = fromTree(tree).flatMap(regionLoops).filter((l) => l.length >= 3).map(fix);
+    const loops = band.flatMap(regionLoops).filter((l) => l.length >= 3).map(fix);
     // Beside `at`, square to the direction from p to q.
     const side = (at: P2, p: P2, q: P2): P2 => {
         const l = Math.hypot(q[0] - p[0], q[1] - p[1]);

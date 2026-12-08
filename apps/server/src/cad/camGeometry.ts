@@ -4,7 +4,7 @@
 
 import { getOC, localGC, type Edge, type Face, type Shape3D } from 'replicad';
 import type { Vec3 } from '@jarvis/core';
-import type { FlowFace, Frame, HoleGeometry, OperationGeometry, OperationPicks, P2, PlanarRegion } from '@jarvis/core/cam';
+import { clipRegions, insideLoop, offsetRegions, type FlowFace, type Frame, type HoleGeometry, type OperationGeometry, type OperationPicks, type P2, type PlanarRegion, type Region2 } from '@jarvis/core/cam';
 import { resolveEdges, resolveFaces } from './refs.js';
 import { arcSteps, joinPieces, offSegment, sampleCurve } from '../cam/chains.js';
 
@@ -285,6 +285,54 @@ function loopOf(edges: Edge[], f: Frame, tolerance: number): P2[] {
     return out;
 }
 
+/** A closed loop with the points dropped whose straight piece past them strays at most `within` from them (Douglas-Peucker). */
+function simplified(loop: P2[], within: number): P2[] {
+    const n = loop.length;
+    if (n < 4) {
+        return loop;
+    }
+    const keep = new Array<boolean>(n).fill(false);
+    // Split at the first point and the point farthest from it.
+    let far = 0;
+    loop.forEach((p, i) => {
+        if (gap(p, loop[0]) > gap(loop[far], loop[0])) {
+            far = i;
+        }
+    });
+    keep[0] = keep[far] = true;
+    const stack: [number, number][] = [[0, far], [far, n]];
+    while (stack.length) {
+        const [i, j] = stack.pop()!;
+        const a = loop[i];
+        const b = loop[j % n];
+        const l2 = (b[0] - a[0]) ** 2 + (b[1] - a[1]) ** 2;
+        let worst = -1;
+        let at = -1;
+        for (let k = i + 1; k < j; k++) {
+            const p = loop[k];
+            const t = l2 > 0 ? Math.max(0, Math.min(1, ((p[0] - a[0]) * (b[0] - a[0]) + (p[1] - a[1]) * (b[1] - a[1])) / l2)) : 0;
+            const d = gap(p, [a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1])]);
+            if (d > worst) {
+                [worst, at] = [d, k];
+            }
+        }
+        if (at >= 0 && worst > within) {
+            keep[at] = true;
+            stack.push([i, at], [at, j]);
+        }
+    }
+    return loop.filter((_, i) => keep[i]);
+}
+
+/** Many small regions joined, a half at a time: much quicker than all at once. */
+function unionAll(regions: Region2[]): Region2[] {
+    if (regions.length <= 16) {
+        return clipRegions(regions, [], 'or');
+    }
+    const half = regions.length >> 1;
+    return clipRegions(unionAll(regions.slice(0, half)), unionAll(regions.slice(half)), 'or');
+}
+
 /** A loop counter-clockwise seen from +Z (ccw true) or clockwise. */
 function oriented(loop: P2[], ccw: boolean): P2[] {
     if ((signedArea(loop) > 0) !== ccw) {
@@ -489,7 +537,9 @@ export function camGeometry(shape: Shape3D, frame: Frame, picks: OperationPicks,
      */
     const contourLoop = (face: Face, wire: number, edges: Edge[], z: number): void => {
         const loop = loopOf(edges, frame, tolerance);
-        const outside = (wire === 0) !== rises(face, edges, z);
+        // A face seen from behind (an underside, at the foot of a side wall or a bore) has the part on its own side:
+        // the tool runs on the other side of the loop, outside the outline and inside an opening.
+        const outside = flatAcross(face, frame)?.up === false ? wire === 0 : (wire === 0) !== rises(face, edges, z);
         out.regions.push(outside ? { z, outer: oriented(loop, true), holes: [] } : { z, outer: [], holes: [oriented(loop, false)] });
     };
     /**
@@ -498,11 +548,13 @@ export function camGeometry(shape: Shape3D, frame: Frame, picks: OperationPicks,
      */
     const floorOf = (face: Face, z: number): PlanarRegion => {
         const islands = face.clone().innerWires().map((wire) => wire.edges).filter((edges) => rises(face, edges, z));
+        const standing = islands.map((edges) => islandFaces(face, edges));
+        const outer = oriented(loopOf(face.clone().outerWire().edges, frame, tolerance), true);
         return {
             z,
-            outer: oriented(loopOf(face.clone().outerWire().edges, frame, tolerance), true),
-            holes: islands.map((edges) => oriented(loopOf(edges, frame, tolerance), false)),
-            holeTops: islands.map((edges) => islandTop(face, edges)),
+            outer,
+            holes: islands.map((edges, i) => footprint(oriented(loopOf(edges, frame, tolerance), false), standing[i], z, outer)),
+            holeTops: standing.map(islandTop),
         };
     };
     // Which faces each edge belongs to, by the edge's hash.
@@ -518,12 +570,8 @@ export function camGeometry(shape: Shape3D, frame: Frame, picks: OperationPicks,
         }
         return facesOfEdge.get(edge.hashCode) ?? [];
     };
-    /**
-     * The highest point of what stands on a floor inside one of its loops: every face reached from the loop without
-     * crossing the floor, by the boxes around them (never too low). An island joined to the rest of the part, as
-     * through a hole down its middle, comes out as high as the part, so it is kept clear of at every depth.
-     */
-    const islandTop = (floor: Face, loop: Edge[]): number | null => {
+    /** What stands on a floor inside one of its loops: every face reached from the loop without crossing the floor. */
+    const islandFaces = (floor: Face, loop: Edge[]): Set<number> => {
         const floorAt = all.findIndex((f) => f.isSame(floor));
         const seen = new Set<number>();
         const queue = loop.flatMap(neighbours).filter((k) => k !== floorAt);
@@ -541,6 +589,77 @@ export function camGeometry(shape: Shape3D, frame: Frame, picks: OperationPicks,
                 }
             }
         }
+        return seen;
+    };
+    /**
+     * An island's loop as the tool must keep clear of it: the loop itself, or, where the island stands out beyond
+     * its foot higher up (a rounded or undercut foot, a wider top), what it covers seen along the tool, read off its
+     * faces' meshes above the floor, within the box of the floor's outline. Only the piece around the loop counts (an
+     * island joined to the rest of the part reaches its walls too).
+     */
+    const footprint = (loop: P2[], faces: Set<number>, z: number, outline: P2[]): P2[] => {
+        if (loop.length < 3 || outline.length < 3) {
+            return loop;
+        }
+        const xs = outline.map((p) => p[0]);
+        const ys = outline.map((p) => p[1]);
+        const [x0, x1, y0, y1] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];
+        const oc = getOC();
+        const above = z + Math.max(tolerance * 0.01, SAME);
+        const pieces: Region2[] = [];
+        for (const k of faces) {
+            const face = all[k];
+            new oc.BRepMesh_IncrementalMesh(face.wrapped, tolerance * 0.3, false, 0.2, false).delete();
+            const mesh = face.triangulation(0);
+            if (!mesh) {
+                continue;
+            }
+            const v = mesh.vertices;
+            const at = (i: number): Vec3 => machine(frame, [v[i * 3], v[i * 3 + 1], v[i * 3 + 2]]);
+            const t = mesh.trianglesIndexes;
+            for (let i = 0; i + 2 < t.length; i += 3) {
+                const tri = [at(t[i]), at(t[i + 1]), at(t[i + 2])];
+                if (tri.every((p) => p[2] <= above) || tri.every((p) => p[0] < x0) || tri.every((p) => p[0] > x1)
+                    || tri.every((p) => p[1] < y0) || tri.every((p) => p[1] > y1)) {
+                    continue;
+                }
+                // The triangle above the floor only, seen along the tool.
+                const cut: P2[] = [];
+                tri.forEach((p, j) => {
+                    const q = tri[(j + 1) % 3];
+                    if (p[2] > above) {
+                        cut.push([p[0], p[1]]);
+                    }
+                    if ((p[2] > above) !== (q[2] > above)) {
+                        const s = (above - p[2]) / (q[2] - p[2]);
+                        cut.push([p[0] + s * (q[0] - p[0]), p[1] + s * (q[1] - p[1])]);
+                    }
+                });
+                // Upright pieces (walls) seen edge on, and pieces within the foot, add nothing.
+                const longest = Math.max(...cut.map((q, j) => gap(q, cut[(j + 1) % cut.length])));
+                if (cut.length >= 3 && 2 * Math.abs(signedArea(cut)) / longest > tolerance * 1e-3 && !cut.every((q) => insideLoop(q, loop))) {
+                    pieces.push({ outer: oriented(cut, true), holes: [] });
+                }
+            }
+        }
+        if (!pieces.length) {
+            return loop;
+        }
+        const foot: Region2 = { outer: [...loop].reverse(), holes: [] };
+        const covered = clipRegions([foot], unionAll(pieces), 'or');
+        // Within the tolerance of the loop: the loop as it is.
+        if (!clipRegions(covered, offsetRegions([foot], tolerance + 1e-6, tolerance), 'minus').some((r) => Math.abs(signedArea(r.outer)) > 1e-9)) {
+            return loop;
+        }
+        const around = covered.find((r) => clipRegions([r], [foot], 'and').length > 0);
+        // Thinned to the rest of the tolerance: the mesh strays up to 0.3 of it, the straight pieces up to 0.7.
+        return around ? oriented(simplified(around.outer, tolerance * 0.7), false) : loop;
+    };
+    /**
+     * The highest point of an island's faces, by the boxes around them (never too low). An island joined to the rest
+     * of the part, as through a hole down its middle, comes out as high as the part, so it is kept clear of at every depth.
+     */
+    const islandTop = (seen: Set<number>): number | null => {
         let top = -Infinity;
         for (const k of seen) {
             const box = all[k].boundingBox;

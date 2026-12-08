@@ -212,6 +212,31 @@ describe('CAM geometry from picks (kernel)', () => {
         expectHole(g.holes[1], { x: 10, y: 0, diameter: 8, top: 30, bottom: 18, through: false });
     }, SLOW);
 
+    it('keeps a pocket clear of an island that stands out beyond its foot', () => {
+        // A floor at y 5 with a boss of radius 4, 3 high, its edges rounded 0.2: it meets the floor at radius 3.8 and
+        // is 4 wide just above it. A plain boss of radius 3 beside it meets the floor with its full width.
+        const boss = makeCylinder(4, 3, [0, 5, 0], [0, 1, 0]).fillet(0.2);
+        const block = makeBox([-20, 0, -20], [20, 5, 20]).fuse(boss).fuse(cylY(3, 10, 10, 5, 8));
+        const g = camGeometry(block, TOP, { faces: [{ at: [-10, 5, 10], normal: [0, 1, 0] }] }, { ...contourOpts, pocket: true });
+        expect(g.problems).toEqual([]);
+        const [floor] = g.regions;
+        expect(floor.z).toBeCloseTo(5, 9);
+        expect(floor.holes).toHaveLength(2);
+        const radius = (loop: P2[], cx: number, cy: number) => loop.map((q) => Math.hypot(q[0] - cx, q[1] - cy));
+        const rounded = floor.holes.find((h) => Math.abs(h[0][0]) < 5)!;
+        const plain = floor.holes.find((h) => h !== rounded)!;
+        // Every point within the tolerance of the boss's full width (pieces inside it by at most the tolerance).
+        expect(Math.max(...radius(rounded, 0, 0))).toBeLessThanOrEqual(4 + 1e-6);
+        expect(Math.min(...radius(rounded, 0, 0))).toBeGreaterThan(4 - TOL);
+        expect(Math.min(...segments(rounded).map(([a, b]) => Math.hypot(...mid(a, b))))).toBeGreaterThan(4 - TOL - 1e-6);
+        expect(area(rounded)).toBeLessThan(0);
+        // The plain boss: its foot exactly, as before.
+        for (const p of radius(plain, 10, -10)) {
+            expect(Math.abs(p - 3)).toBeLessThan(1e-6);
+        }
+        expect(floor.holeTops![0]).toBeGreaterThanOrEqual(8 - 1e-9);
+    }, SLOW);
+
     describe('picked edges', () => {
         it('takes a hole\'s rim as the hole, and refuses a vertical edge and a lost one', () => {
             const g = camGeometry(plate, TOP, { faces: [THROUGH], edges: [[-25, 20, 0], [50, 10, 30], [500, 0, 0]] }, opts);
@@ -274,6 +299,24 @@ describe('CAM geometry from picks (kernel)', () => {
             expect(whole.holes).toEqual([]);
             expect(whole.regions.filter((r) => r.z > 11 && r.outer.length === 0)).toHaveLength(1);
             expect(whole.regions.filter((r) => r.z > 11 && r.outer.length > 0 && Math.abs(area(r.outer) - Math.PI * 9) < 0.5)).toHaveLength(1);
+        }, SLOW);
+
+        it('runs the tool outside a side wall and inside a bore picked at the foot of an underside', () => {
+            // The plate's outer wall and its 10 mm through hole stand on its underside (y 0), which faces away from the tool.
+            const side = camGeometry(plate, TOP, { faces: [{ at: [50, 10, 0], normal: [1, 0, 0] }] }, contourOpts);
+            expect(side.problems).toEqual([]);
+            expect(side.regions).toHaveLength(1);
+            expect(side.regions[0].z).toBeCloseTo(0, 9);
+            expect(area(side.regions[0].outer)).toBeCloseTo(6000, 6);
+            expect(side.regions[0].holes).toEqual([]);
+            const bottomEdge = camGeometry(plate, TOP, { faces: [], edges: [[0, 0, 30]] }, contourOpts);
+            expect(area(bottomEdge.regions[0].outer)).toBeCloseTo(6000, 6);
+            const bore = camGeometry(plate, TOP, { faces: [THROUGH] }, contourOpts);
+            expect(bore.problems).toEqual([]);
+            expect(bore.regions).toHaveLength(1);
+            expect(bore.regions[0].outer).toEqual([]);
+            expect(bore.regions[0].holes).toHaveLength(1);
+            expect(area(bore.regions[0].holes[0])).toBeCloseTo(-Math.PI * 25, 0);
         }, SLOW);
 
         it('reads a rim with a chamfer beside it, and the wall above it, as an outline at that height', () => {
