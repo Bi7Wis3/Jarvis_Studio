@@ -9,14 +9,14 @@ import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { DEFAULT_PRINT, effectivePart, type Part, type Project } from '@jarvis/core';
 import {
-    AXES, contourToolpath, defaultStock, defaultWcs, DRILL_CYCLES, DRILL_LATER, drillFeed, drillToolpath, faceToolpath, HEIGHT_MODES, jobGeometry, newContourOperation,
-    newAdaptiveOperation, adaptiveToolpath, newParallelOperation, parallelToolpath, newContour3dOperation, contour3dToolpath, newPocket3dOperation, pocket3dToolpath,
-    takesFinishTolerance, newHorizontalOperation, horizontalToolpath, newRadialOperation, radialToolpath, newSpiralOperation, spiralToolpath, newScallopOperation, scallopToolpath, newPencilOperation, pencilToolpath, newRampOperation, rampToolpath, newProjectOperation, projectToolpath, newMorphOperation, morphToolpath, newFlowOperation, flowToolpath, ISO_DIRECTIONS, onLines, onFaces, UP_DOWN, newMorphedSpiralOperation, morphedSpiralToolpath, newAdaptive3dOperation, adaptive3dToolpath, surfaceFromMesh, type Surface3d, newChamferOperation, chamferToolpath, newSlotOperation, slotToolpath, newThreadOperation, threadToolpath, newTraceOperation, traceToolpath, newBoreOperation, newCircularOperation, boreToolpath, circularToolpath, newDrillOperation, newFaceOperation, newPocketOperation, OPERATION_KINDS, ownSettings, fitToMachine, machineWarnings, pocketToolpath, postGrbl, RAMP_TYPES, RAPID_MODES, TAB_SHAPES, TRANSITIONS, wcsProblem, withTool,
+    AXES, defaultStock, defaultWcs, DRILL_CYCLES, DRILL_LATER, HEIGHT_MODES, jobGeometry, newContourOperation,
+    newAdaptiveOperation, newParallelOperation, newContour3dOperation, newPocket3dOperation,
+    takesFinishTolerance, newHorizontalOperation, newRadialOperation, newSpiralOperation, newScallopOperation, newPencilOperation, newRampOperation, newProjectOperation, newMorphOperation, newFlowOperation, ISO_DIRECTIONS, onLines, onFaces, UP_DOWN, newMorphedSpiralOperation, newAdaptive3dOperation, newChamferOperation, newSlotOperation, newThreadOperation, newTraceOperation, newBoreOperation, newCircularOperation, newDrillOperation, newFaceOperation, newPocketOperation, OPERATION_KINDS, ownSettings, fitToMachine, postGrbl, RAMP_TYPES, RAPID_MODES, TAB_SHAPES, TRANSITIONS, wcsProblem, withTool,
     defaultTurning, isManualOperation, manualLines, newManualOperation, MANUAL_COMMANDS, type CuttingOperation, isTurning, isTurnOperation, isTurnType, newTurnOperation, operationMismatch, postLatheGrbl, profilingToolFor, turnJobMachine, turnJobProfile, turnJobStock,
     turnOperationPath, turnToolpath, TURN_INFEED_MODES, TURN_OPERATION_TYPES, BOUNDARY_CONTAINMENTS, BOUNDARY_MODES, loopArea, newBoundary, newRest, newSlope, num, takesBoundary, unitScale, type P2,
-    REST_SOURCES, restFromPrevious, Simulation, takesRestSource, type StandingStock,
+    REST_SOURCES, restFromPrevious, takesRestSource,
     inFolderOrder, noteComments, pasteOperations, stepRows, freshName, nextName, type CamFolder,
-    DUPLICATE_ORDERS, fixtureWarnings, jobWorkOffsets, placedPositions, sketchStockBody, STOCK_SHAPES, stockTopOf, WCS_ORIGINS, workOffsetCode, workOffsetProblem,
+    DUPLICATE_ORDERS, jobWorkOffsets, placedPositions, sketchStockBody, STOCK_SHAPES, stockTopOf, WCS_ORIGINS, workOffsetCode, workOffsetProblem,
     type FixtureBody, type StockBody,
     type CamJob, type CamOperation, type CamTool, type JobGeometry, type MillOperation, type MillOperationType, type OperationGeometry, type OperationType, type Toolpath,
     type TurnOperation, type TurnPath, type TurnProfile, type TurnStock,
@@ -29,6 +29,8 @@ import type { MachineStore } from './machineStore.js';
 import { toolSchema, type ToolStore } from './toolStore.js';
 import { joinPieces } from './chains.js';
 import { sketchOutlines, sketchPieces } from './sketchChains.js';
+import { canonical, message, onFloors, onHoles, settingsOf, sha1, type GatheredOperation } from './plan.js';
+import { camPlanner, type PlanActivity } from './planner.js';
 
 const n = z.number().finite();
 const side = z.enum(['min', 'center', 'max']);
@@ -236,10 +238,6 @@ const FRESH: Record<MillOperationType, (id: string, name: string, tool: CamTool)
     radial3d: newRadialOperation, spiral3d: newSpiralOperation, scallop3d: newScallopOperation, pencil3d: newPencilOperation, ramp3d: newRampOperation, morphedSpiral3d: newMorphedSpiralOperation, adaptive3d: newAdaptive3dOperation,
     project3d: newProjectOperation, morph3d: newMorphOperation, flow3d: newFlowOperation,
 };
-/** The types whose geometry is the floor of a pocket. */
-const onFloors = (op: MillOperation): boolean => op.type === 'pocket2d' || op.type === 'adaptive2d' || op.type === 'slot';
-/** The types whose geometry is round holes along the tool. */
-const onHoles = (op: MillOperation): boolean => op.type === 'drill' || op.type === 'bore' || op.type === 'circular' || op.type === 'thread';
 const KINDS = OPERATION_KINDS;
 const own = ownSettings;
 const turning = z.object({
@@ -255,20 +253,6 @@ const jobSchema = z.object({
     folders: z.array(z.object({ id: z.string().min(1), name: z.string().trim().min(1).max(80) })).optional(), defaultFolder: z.string().optional(),
     operations: z.array(operationSchema),
 });
-
-/** What an operation is cut with: everything but its id, name and the operation manager's keys. */
-function settingsOf(op: CamOperation): string {
-    const { id: _id, name: _name, suppressed: _suppressed, notes: _notes, protected: _protected, folder: _folder, ...settings } = op;
-    return canonical(settings);
-}
-
-/** JSON with the keys of every object sorted, so equal settings give equal text. */
-function canonical(value: unknown): string {
-    return JSON.stringify(value, (_key, v: unknown) => v && typeof v === 'object' && !Array.isArray(v)
-        ? Object.fromEntries(Object.entries(v as Record<string, unknown>).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)) : v);
-}
-
-const sha1 = (text: string): string => createHash('sha1').update(text).digest('hex');
 
 /** An operation with the operation manager's keys of `change` laid over its own (null or '' takes one away). */
 function withFlags(base: CamOperation, change: Record<string, unknown>): Record<string, unknown> {
@@ -434,8 +418,6 @@ export interface OperationPath {
     error: string | null;
 }
 
-const message = (error: unknown): string => error instanceof Error ? error.message : String(error);
-
 /**
  * The closed outlines of a selection boundary's sketches seen along the tool, in machining coordinates; nothing for
  * any other boundary. An open line, or an outline standing along the tool, is refused in plain words.
@@ -463,74 +445,6 @@ function selectionLoops(op: MillOperation, part: Part, parts: Part[], frame: Job
         }
         return loop;
     });
-}
-
-function pathOf(op: MillOperation, geometry: JobGeometry, picked: OperationGeometry | null, surface: () => Surface3d, boundary?: P2[][], before?: StandingStock): Toolpath {
-    if (op.type === 'face') {
-        return faceToolpath(op, geometry);
-    }
-    switch (op.type) {
-        case 'parallel3d': return parallelToolpath(op, geometry, surface(), boundary);
-        case 'contour3d': return contour3dToolpath(op, geometry, surface(), boundary);
-        case 'pocket3d': return pocket3dToolpath(op, geometry, surface(), boundary, before);
-        case 'horizontal3d': return horizontalToolpath(op, geometry, surface(), boundary);
-        case 'radial3d': return radialToolpath(op, geometry, surface(), boundary);
-        case 'spiral3d': return spiralToolpath(op, geometry, surface(), boundary);
-        case 'scallop3d': return scallopToolpath(op, geometry, surface(), boundary);
-        case 'pencil3d': return pencilToolpath(op, geometry, surface(), boundary);
-        case 'ramp3d': return rampToolpath(op, geometry, surface(), boundary);
-        case 'morphedSpiral3d': return morphedSpiralToolpath(op, geometry, surface(), boundary);
-        case 'adaptive3d': return adaptive3dToolpath(op, geometry, surface(), boundary, before);
-        default:
-    }
-    if (!picked) {
-        throw new Error(op.type === 'drill' ? 'Pick the holes to drill' : op.type === 'project3d' ? 'Pick the edges or sketches to project' : op.type === 'morph3d' ? 'Pick the edges or sketches of two lines for the passes to be spread between' : op.type === 'flow3d' ? 'Pick the faces to follow' : op.type === 'trace' ? 'Pick the edges or sketches to trace' : onHoles(op) ? 'Pick the holes to mill' : op.type === 'slot' ? 'Pick the floors or outlines of the slots' : onFloors(op) ? 'Pick the floors or outlines of the pockets' : 'Pick the outlines to cut');
-    }
-    // A pick that cannot be used stops the operation: cutting only some of what was picked would go unnoticed.
-    if (picked.problems.length) {
-        throw new Error(picked.problems.join('. '));
-    }
-    if (op.type === 'adaptive2d') {
-        return adaptiveToolpath(op, geometry, picked);
-    }
-    if (op.type === 'chamfer2d') {
-        return chamferToolpath(op, geometry, picked);
-    }
-    if (op.type === 'slot') {
-        return slotToolpath(op, geometry, picked);
-    }
-    if (op.type === 'thread') {
-        return threadToolpath(op, geometry, picked);
-    }
-    if (op.type === 'trace') {
-        return traceToolpath(op, geometry, picked);
-    }
-    if (op.type === 'project3d') {
-        return projectToolpath(op, geometry, picked, surface(), boundary);
-    }
-    if (op.type === 'morph3d') {
-        return morphToolpath(op, geometry, picked, surface(), boundary);
-    }
-    if (op.type === 'flow3d') {
-        return flowToolpath(op, geometry, picked, surface(), boundary);
-    }
-    if (op.type === 'bore') {
-        return boreToolpath(op, geometry, picked);
-    }
-    if (op.type === 'circular') {
-        return circularToolpath(op, geometry, picked);
-    }
-    return op.type === 'drill' ? drillToolpath(op, geometry, picked) : op.type === 'contour2d' ? contourToolpath(op, geometry, picked) : pocketToolpath(op, geometry, picked);
-}
-
-/**
- * The stock as the earlier milling operations leave it: their toolpaths run through the simulation on its grid.
- * An operation with no toolpath (an error) takes nothing away, so what it would have cut still counts as standing.
- */
-function standingBefore(geometry: JobGeometry, earlier: { op: MillOperation; path: Toolpath | null }[]): StandingStock {
-    const sim = new Simulation({ geometry, operations: earlier.filter((e) => e.path).map((e) => ({ id: e.op.id, name: e.op.name, tool: e.op.tool, path: e.path })), checkpointBytes: 0 });
-    sim.advanceTo(sim.moves.length);
-    return { grid: sim.grid, heights: sim.heights };
 }
 
 export class CamJobs {
@@ -949,9 +863,15 @@ export class CamJobs {
         return flagged;
     }
 
-    /** Geometry and toolpaths of a job as given (saved or still being edited). */
-    /** The last toolpath of each operation, with what it was made from. */
-    private readonly paths = new Map<string, { key: string; mesh: ArrayLike<number>; path: Toolpath; settings: string; context: string; made: string }>();
+    /** The last toolpath of each operation, with what it was made from (the planning worker keeps its own copy to reuse). */
+    private readonly paths = new Map<string, { path: Toolpath; settings: string; context: string; made: string; token?: string }>();
+
+    /** Where milling toolpaths are worked out, off the main thread; this CamJobs's toolpath cache is its own there. */
+    planner = camPlanner;
+    private readonly owner = randomUUID();
+
+    /** What the planner is working out now. */
+    planning = (): PlanActivity | null => this.planner.activity;
 
     /** The lathe moves of a turning job's operations, with errors per operation as for milling. */
     private turnPaths(job: CamJob, mesh: { positions: ArrayLike<number>; indices?: ArrayLike<number> }, geometry: JobGeometry): TurnResult {
@@ -1043,7 +963,8 @@ export class CamJobs {
         return out;
     }
 
-    async preview(input: unknown): Promise<{ geometry: JobGeometry; operations: OperationPath[]; warnings: string[]; turning?: { profile: TurnProfile; stock: TurnStock } }> {
+    /** Geometry and toolpaths of a job as given (saved or still being edited). `supersede`: a newer preview of the job replaces this one while it waits. */
+    async preview(input: unknown, supersede = false): Promise<{ geometry: JobGeometry; operations: OperationPath[]; warnings: string[]; turning?: { profile: TurnProfile; stock: TurnStock } }> {
         const job = checkedJob(input);
         const project = this.store.get();
         const mesh = await modelMesh(project, this.meshes, job, this.quality());
@@ -1055,18 +976,20 @@ export class CamJobs {
                 operations: paths.map((p) => ({ id: p.id, path: p.path ? turnToolpath(p.path) : null, error: p.error })),
             };
         }
+        return this.planMill(job, project, mesh, geometry, supersede);
+    }
+
+    /**
+     * A milling job's toolpaths: what needs the kernel or the project (picks, sketch outlines, kept toolpaths, other
+     * parts) is gathered here, and the planning worker works out the toolpaths and the warnings from it.
+     */
+    private async planMill(job: CamJob, project: Project, mesh: { positions: ArrayLike<number>; indices?: ArrayLike<number> }, geometry: JobGeometry, supersede: boolean)
+        : Promise<{ geometry: JobGeometry; operations: OperationPath[]; warnings: string[] }> {
         const part = jobPart(project, job);
-        const operations: OperationPath[] = [];
-        // The part as a grid of heights, for the 3D operations: made once, when the first of them asks.
-        let grid: Surface3d | null = null;
-        const surface = () => grid ??= surfaceFromMesh(mesh.positions, mesh.indices, geometry.frame, geometry.stock);
-        // The milling operations so far, in order, with what each path was made from: rest machining from the
-        // earlier operations depends on all of them.
-        const earlier: { op: MillOperation; path: Toolpath | null; made: string }[] = [];
+        const gathered: GatheredOperation[] = [];
         // What protected operations' kept toolpaths are checked against: the model and the job's stock and frame.
-        const context = sha1(meshHash(mesh.positions) + canonical(geometry));
-        // Each operation's toolpath depends on the geometry: hashed once, as a stock top can be large.
-        const geometryKey = geometry.stockTop ? sha1(JSON.stringify(geometry)) : geometry;
+        const meshKey = meshHash(mesh.positions);
+        const context = sha1(meshKey + canonical(geometry));
         const keptWarnings: string[] = [];
         for (const op of job.operations) {
             if (!op.suppressed && isManualOperation(op)) {
@@ -1076,22 +999,20 @@ export class CamJobs {
                 } catch (e) {
                     error = message(e);
                 }
-                operations.push({ id: op.id, path: null, error });
+                gathered.push({ id: op.id, kind: 'none', error });
                 continue;
             }
             if (op.suppressed || isTurnOperation(op) || isManualOperation(op)) {
-                operations.push({ id: op.id, path: null, error: op.suppressed ? null : 'A milling job takes only milling operations' });
+                gathered.push({ id: op.id, kind: 'none', error: op.suppressed ? null : 'A milling job takes only milling operations' });
                 continue;
             }
-            let made = '';
             // A protected operation keeps the toolpath it had when it was protected, whatever has changed since.
             const kept = op.protected ? this.keptPath(op, 'mill') : null;
             if (kept) {
                 if (kept.context !== context) {
                     keptWarnings.push(`${op.name} is protected: its toolpath was kept, though the model or the job's stock or WCS has changed since`);
                 }
-                operations.push({ id: op.id, path: kept.path as Toolpath, error: null });
-                earlier.push({ op, path: kept.path as Toolpath, made: kept.made });
+                gathered.push({ id: op.id, kind: 'kept', path: kept.path as Toolpath, made: kept.made });
                 continue;
             }
             try {
@@ -1099,7 +1020,7 @@ export class CamJobs {
                 const points = op.type === 'drill' ? op.geometry.points ?? [] : [];
                 const lines = op.type === 'trace' || onLines(op);
                 const tolerance = op.type === 'drill' ? 0.01 : Math.max(own(op).tolerance as number, 0.0001);
-                let picked = 'geometry' in op && op.geometry.faces.length + (op.geometry.edges?.length ?? 0) > 0
+                let picked: OperationGeometry | null = 'geometry' in op && op.geometry.faces.length + (op.geometry.edges?.length ?? 0) > 0
                     ? await this.kernel.camGeometry(effectivePart(part, project.parts), project.print ?? DEFAULT_PRINT, geometry.frame, op.geometry,
                         { sameDiameter: op.type === 'drill' && op.drill.sameDiameter, ...(op.type === 'drill' && op.drill.mergeSegments ? { mergeSegments: true } : {}), pocket: onFloors(op), drill: onHoles(op), chains: lines, flow: onFaces(op), tolerance },
                         combineContext(part, project.parts))
@@ -1124,50 +1045,34 @@ export class CamJobs {
                     };
                 }
                 const boundary = selectionLoops(op, part, project.parts, geometry.frame, tolerance);
-                // The same operation on the same part and stock gives the same path: kept, since some take a long time.
-                // Rest machining from the earlier operations also needs them unchanged.
-                const settings = settingsOf(op);
-                const fromEarlier = takesRestSource(op) && restFromPrevious(op);
-                const key = JSON.stringify([settings, geometryKey, picked, boundary ?? null, ...(fromEarlier ? [earlier.map((e) => e.made)] : [])]);
-                made = sha1(key);
-                const last = this.paths.get(op.id);
-                const path = last && last.key === key && last.mesh === mesh.positions ? last.path
-                    : pathOf(op, geometry, picked, surface, boundary, fromEarlier ? standingBefore(geometry, earlier) : undefined);
-                this.paths.set(op.id, { key, mesh: mesh.positions, path, settings: sha1(settings), context, made });
-                if (op.protected) {
-                    // Protected before it had a toolpath (or after a restart without a kept one): this one is kept.
-                    this.keepPath(op.id, { kind: 'mill', settings: sha1(settings), context, made, path });
-                }
-                operations.push({ id: op.id, path, error: null });
-                earlier.push({ op, path, made });
+                const have = this.paths.get(op.id)?.token;
+                gathered.push({ id: op.id, kind: 'plan', op, picked, ...(boundary ? { boundary } : {}), ...(have ? { have } : {}) });
             } catch (error) {
-                operations.push({ id: op.id, path: null, error: message(error) });
-                earlier.push({ op, path: null, made: `failed ${made}` });
+                gathered.push({ id: op.id, kind: 'failed', error: message(error) });
             }
         }
-        // The job against its machine: travel and spindle speed.
+        const cutting = job.operations.filter((o): o is MillOperation => !o.suppressed && !isTurnOperation(o) && !isManualOperation(o));
         const machine = this.machines.find(job.machine);
-        const warnings = job.machine && !machine ? ['The machine of this job is no longer in the machine list']
-            : machine ? machineWarnings(machine, geometry, job.operations.filter((o): o is MillOperation => !o.suppressed && !isTurnOperation(o) && !isManualOperation(o))
-                .map((o) => ({ name: o.name, rpm: o.feeds.rpm, feed: o.type === 'drill' ? drillFeed(o) : o.feeds.cutting, path: operations.find((p) => p.id === o.id)?.path ?? null }))) : [];
-        // A cut below the stock goes into whatever the stock lies on.
-        const floor = geometry.stock.min[2];
-        for (const op of job.operations) {
-            const path = operations.find((p) => p.id === op.id)?.path;
-            if (path && path.lowestZ < floor - 1e-6) {
-                warnings.push(`${op.name} cuts ${Number((floor - path.lowestZ).toFixed(4))} mm below the stock, into what the stock lies on`);
+        const fixtures = job.fixtures?.length ? await this.fixturesOf(job) : [];
+        const planned = await this.planner.plan({
+            owner: this.owner, job: job.id, geometry, mesh: { positions: mesh.positions, ...(mesh.indices ? { indices: mesh.indices } : {}) }, meshHash: meshKey,
+            operations: gathered, machine, machineMissing: !!job.machine && !machine, cutting, fixtures,
+        }, supersede ? `preview ${this.owner} ${job.id}` : undefined);
+        const operations: OperationPath[] = planned.operations.map(({ id, path: sent, error, made, token, same }) => {
+            const op = gathered.find((g) => g.id === id);
+            // A toolpath this side already holds comes back as a mark only: the same object is used again.
+            const path = !same ? sent : op?.kind === 'kept' ? op.path : this.paths.get(id)?.path ?? null;
+            if (path && made !== undefined && op?.kind === 'plan') {
+                const settings = sha1(settingsOf(op.op));
+                this.paths.set(id, { path, settings, context, made, token });
+                if (op.op.protected) {
+                    // Protected before it had a toolpath (or after a restart without a kept one): this one is kept.
+                    this.keepPath(id, { kind: 'mill', settings, context, made, path });
+                }
             }
-            for (const told of path?.warnings ?? []) {
-                warnings.push(`${op.name}: ${told}`);
-            }
-        }
-        if (job.fixtures?.length) {
-            const fixtures = await this.fixturesOf(job);
-            warnings.push(...fixtureWarnings(geometry.frame, fixtures, job.operations.filter((o): o is MillOperation => !o.suppressed && !isTurnOperation(o) && !isManualOperation(o))
-                .map((o) => ({ name: o.name, tool: o.tool, path: operations.find((p) => p.id === o.id)?.path ?? null }))));
-        }
-        warnings.push(...keptWarnings);
-        return { geometry, operations, warnings };
+            return { id, path, error };
+        });
+        return { geometry, operations, warnings: [...planned.warnings, ...keptWarnings] };
     }
 
     /** The NC program of a job's operations (all that are not suppressed, or those named). */
@@ -1226,11 +1131,13 @@ export function registerCamJobRoutes(app: FastifyInstance, jobs: CamJobs, machin
     const explain = (error: unknown) => ({ error: error instanceof Error ? error.message : String(error) });
     app.post('/api/cam/preview', async (request, reply) => {
         try {
-            return await jobs.preview(body(request).job);
+            return await jobs.preview(body(request).job, true);
         } catch (error) {
             return reply.code(400).send(explain(error));
         }
     });
+    // What the toolpath planner is working out now, for the busy line: {} when idle.
+    app.get('/api/cam/planning', async () => jobs.planning() ?? {});
     const listed = () => ({ machines: machines.list() });
     app.get('/api/cam/machines', async () => listed());
     app.put('/api/cam/machines', async (request, reply) => {

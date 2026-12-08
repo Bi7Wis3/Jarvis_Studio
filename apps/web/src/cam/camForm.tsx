@@ -1,6 +1,6 @@
 // The pieces every CAM form is made of: the PropertyManager-style form, its collapsible sections and its icon tabs.
 
-import { useState, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { workOffsetProblem, type CamOperation } from '@jarvis/core/cam';
 import { cancelEditing, saveEditing, useJobs, type Editing } from './camJobs';
 
@@ -28,13 +28,42 @@ export function Section({ title, tick, onTick, soon, children }: { title: string
     );
 }
 
+/** The operation the server is working out the toolpath of, asked for every second while `on`. */
+function usePlanningStep(on: boolean): string | null {
+    const [step, setStep] = useState<string | null>(null);
+    useEffect(() => {
+        setStep(null);
+        if (!on) {
+            return;
+        }
+        let live = true;
+        const ask = async () => {
+            try {
+                const now = await (await fetch('/api/cam/planning')).json() as { name?: string; index?: number; count?: number };
+                if (live) {
+                    setStep(now.name ? now.count && now.count > 1 && now.index !== undefined ? `${now.name} (${now.index + 1} of ${now.count})` : now.name : null);
+                }
+            } catch {
+                // The line stays as it is.
+            }
+        };
+        const timer = setInterval(() => void ask(), 1000);
+        return () => {
+            live = false;
+            clearInterval(timer);
+        };
+    }, [on]);
+    return step;
+}
+
 /** A quiet line for as long as the server is working for the panel: planning toolpaths, saving, posting. */
 export function Busy() {
     const planning = useJobs((s) => s.planning);
     const saving = useJobs((s) => s.saving);
     const posting = useJobs((s) => s.posting);
+    const step = usePlanningStep(planning && !posting && !saving);
     const text = posting ? 'Making the NC program…' : saving ? planning ? 'Saving once the toolpaths being worked out are done…' : 'Saving…'
-        : planning ? 'Working out toolpaths…' : null;
+        : planning ? step ? `Working out toolpaths: ${step}…` : 'Working out toolpaths…' : null;
     return text ? <p className="cam-busy" role="status"><i aria-hidden="true" />{text}</p> : null;
 }
 
