@@ -296,8 +296,18 @@ function dimensionLines(g: SketchGeometry, c: SketchConstraint, at: Pt, size: nu
                 const a = a0 + ((a1 - a0) * i) / 24;
                 arc.push(v3([o[0] + radius * Math.cos(a), o[1] + radius * Math.sin(a)]));
             }
-            const ray = (a: number): [number, number, number][] => [v3(o), v3([o[0] + (radius + size) * Math.cos(a), o[1] + (radius + size) * Math.sin(a)])];
-            return [arc, ray(a0), ray(a1)];
+            // Only the arc; where it lies beyond the end of its line, a short extension from that end to the arc.
+            const reach = (a: number, id: string, [p, q]: [Pt, Pt]): [number, number, number][][] => {
+                if (id === AXIS_U || id === AXIS_V) {
+                    return [];
+                }
+                const d: Pt = [Math.cos(a), Math.sin(a)];
+                const s = [p, q].map((e) => (e[0] - o[0]) * d[0] + (e[1] - o[1]) * d[1]);
+                const [lo, hi] = [Math.min(s[0], s[1]), Math.max(s[0], s[1])];
+                const span = radius > hi ? [Math.max(hi, 0), radius + size] : radius < lo ? [radius - size, lo] : null;
+                return span ? [[v3([o[0] + span[0] * d[0], o[1] + span[0] * d[1]]), v3([o[0] + span[1] * d[0], o[1] + span[1] * d[1]])]] : [];
+            };
+            return [arc, ...reach(a0, c.a, la), ...reach(a1, c.b, lb)];
         }
         default:
             return [];
