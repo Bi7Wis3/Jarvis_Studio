@@ -112,8 +112,8 @@ export function PickList(props: { field: Field; values: Values; change: (key: st
     };
     const hover = (index: number | null) => usePickSession.setState({ hover: index === null ? null : { key: field.key, index } });
     const kinds = (field.entities ?? ['edge', 'face']).filter((e) => e !== 'ref');
-    const what = field.entities?.includes('ref') ? 'a reference'
-        : field.multi ? kinds.map((e) => `${e}s`).join(' or ') : `one ${field.flat ? 'flat ' : ''}${kinds.join(' or ')}`;
+    const what = field.pickWhat ?? (field.entities?.includes('ref') ? 'a reference'
+        : field.multi ? kinds.map((e) => `${e}s`).join(' or ') : `one ${field.flat ? 'flat ' : ''}${kinds.join(' or ')}`);
     // A reference taken from the model follows it; one of an older step was kept by value (see referenceDefs.ts).
     const byValue = !!field.entities?.includes('ref') && items.some((i) => i.kind !== 'ref' && i.model?.fixed);
     return (

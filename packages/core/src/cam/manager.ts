@@ -159,6 +159,26 @@ function stepRow(job: Pick<CamJob, 'operations' | 'folders'>, key: string, by: -
     return flatten(next);
 }
 
+/** The lowest-numbered name `base1`, `base2`, ... not in `taken` (a gap left by a deletion is used again). */
+export function nextName(base: string, taken: Iterable<string>): string {
+    const names = new Set(taken);
+    for (let n = 1; ; n++) {
+        if (!names.has(`${base}${n}`)) {
+            return `${base}${n}`;
+        }
+    }
+}
+
+/**
+ * The name of a new operation that would repeat one already in the job: a numbered name ("Contour19", made while
+ * another save took that number) moves to the lowest number free; any other name is kept as given.
+ */
+export function freshName(name: string, taken: Iterable<string>): string {
+    const names = new Set(taken);
+    const numbered = /^(.*\D)\d+$/.exec(name);
+    return names.has(name) && numbered ? nextName(numbered[1], names) : name;
+}
+
 /** A name not yet in the job for a copy: "Face1 copy", then "Face1 copy 2" and on. */
 export function copyName(name: string, taken: Iterable<string>): string {
     const names = new Set(taken);
@@ -189,7 +209,8 @@ export function pasteOperations(job: Pick<CamJob, 'operations' | 'folders'>, cop
     const folder = options.folder !== undefined ? options.folder : anchor ? folderOf(job, anchor) : undefined;
     const made = copies.map((op) => {
         const { protected: _kept, ...rest } = structuredClone(op);
-        const name = options.keepNames ? op.name : copyName(op.name, names);
+        // A kept name that the job already has is told apart all the same.
+        const name = options.keepNames && !names.includes(op.name) ? op.name : copyName(op.name, names);
         names.push(name);
         const own = folder !== undefined ? folder : op.folder && job.folders?.some((f) => f.id === op.folder) ? op.folder : null;
         return inFolder({ ...rest, id: options.newId(), name } as CamOperation, own);
@@ -203,12 +224,7 @@ export function pasteOperations(job: Pick<CamJob, 'operations' | 'folders'>, cop
 /** A new folder ("Folder1", ...), holding the operations given, where the first of them stands. */
 export function addFolder(job: Pick<CamJob, 'operations' | 'folders'>, id: string, ids: string[] = []): { folders: CamFolder[]; operations: CamOperation[] } {
     const folders = job.folders ?? [];
-    const names = new Set(folders.map((f) => f.name));
-    let n = folders.length + 1;
-    while (names.has(`Folder${n}`)) {
-        n++;
-    }
-    const all = [...folders, { id, name: `Folder${n}` }];
+    const all = [...folders, { id, name: nextName('Folder', folders.map((f) => f.name)) }];
     const first = inFolderOrder(job.operations, folders).find((o) => ids.includes(o.id));
     if (!first) {
         return { folders: all, operations: job.operations };

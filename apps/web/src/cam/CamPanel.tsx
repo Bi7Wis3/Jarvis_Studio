@@ -16,7 +16,7 @@ import { featureName } from '../historyText';
 import {
     chooseTool, draftJob, jobsOfPart, machineRequest, newJob, useJobs, withJobType, type Editing,
 } from './camJobs';
-import { COOLANTS, Form, Section, TABS } from './camForm';
+import { Busy, COOLANTS, Form, Section, TABS } from './camForm';
 import { TurnOperationForm } from './TurnForm';
 import { ManualForm } from './ManualForm';
 import { CamTree } from './CamTree';
@@ -33,20 +33,25 @@ function usePreview(job: CamJob | null) {
     const body = job ? JSON.stringify({ job }) : null;
     useEffect(() => {
         if (!body) {
-            useJobs.setState({ preview: null, problem: null });
+            useJobs.setState({ preview: null, problem: null, planning: false });
             return;
         }
+        // Planning can take minutes; the browser does not give up on it, and the panel says it is working until the
+        // last request is answered (one overtaken by a newer one keeps the mark on).
+        useJobs.setState({ planning: true });
         const stop = new AbortController();
         const timer = setTimeout(async () => {
             try {
                 const response = await fetch('/api/cam/preview', { method: 'POST', headers: { 'content-type': 'application/json' }, body, signal: stop.signal });
                 const data = await response.json();
-                useJobs.setState(response.ok
-                    ? { preview: { ...data, part: JSON.parse(body).job.part }, problem: null }
-                    : { preview: null, problem: String(data.error ?? response.statusText) });
+                if (!stop.signal.aborted) {
+                    useJobs.setState(response.ok
+                        ? { preview: { ...data, part: JSON.parse(body).job.part }, problem: null, planning: false }
+                        : { preview: null, problem: String(data.error ?? response.statusText), planning: false });
+                }
             } catch (error) {
                 if (!stop.signal.aborted) {
-                    useJobs.setState({ preview: null, problem: String(error) });
+                    useJobs.setState({ preview: null, problem: String(error), planning: false });
                 }
             }
         }, 200);
@@ -64,7 +69,7 @@ export function CamPanel({ part }: { part: Part }) {
     // A form of another part is left behind.
     const open = editing && editing.job.part === part.id ? editing : null;
     usePreview(draftJob(jobs, { jobId, editing: open }));
-    useEffect(() => () => useJobs.setState({ editing: null, preview: null, message: null }), []);
+    useEffect(() => () => useJobs.setState({ editing: null, preview: null, message: null, planning: false }), []);
 
     if (open) {
         return open.kind === 'job' ? <JobForm editing={open} part={part} />
@@ -77,6 +82,8 @@ export function CamPanel({ part }: { part: Part }) {
             <div className="cam-actions">
                 <button type="button" className="sk-small" onClick={newJob}>New job</button>
             </div>
+            <Busy />
+            {message && <p className={`cam-message ${message.error ? 'cam-error' : 'cam-told'}`}>{message.text}</p>}
             {!jobs.length && <p className="tb-note">No jobs yet. A job sets the stock and where the machine's zero is.</p>}
             {jobs.length > 0 && <CamTree jobs={jobs} />}
             {shown && preview?.operations.filter((o) => o.error).map((o) => (
@@ -84,7 +91,6 @@ export function CamPanel({ part }: { part: Part }) {
             ))}
             {problem && <p className="cam-error">{problem}</p>}
             {preview?.warnings.map((w) => <p key={w} className="cam-warning">{w}</p>)}
-            {message && <p className={message.error ? 'cam-error' : 'cam-told'}>{message.text}</p>}
         </div>
     );
 }
@@ -988,6 +994,8 @@ function OperationForm({ editing }: { editing: Editing }) {
                                 const lin = p.leadIn ?? off;
                                 const lout = p.leadOut ?? lin;
                                 const same = p.sameAsLeadIn ?? true;
+                                // Saved before the lead-out had its own switch: it leads out as it leads in.
+                                const outOn = p.leadOut ? p.leadOut.on : lin.on;
                                 const lead = (name: string, value: ContourLead, change: (v: ContourLead) => void) => (
                                     <>
                                         {mm(`Horizontal ${name} radius`, value.radius, (radius) => change({ ...value, radius }))}
@@ -997,11 +1005,11 @@ function OperationForm({ editing }: { editing: Editing }) {
                                 );
                                 return (
                                     <>
-                                        <CheckField label="Lead-in (entry)" value={lin.on} onChange={(on) => put({ leadIn: { ...lin, on }, sameAsLeadIn: same })} />
+                                        <CheckField label="Lead-in (entry)" value={lin.on} onChange={(on) => put({ leadIn: { ...lin, on }, leadOut: { ...lout, on: outOn }, sameAsLeadIn: same })} />
                                         {lin.on && lead('lead-in', lin, (leadIn) => put({ leadIn }))}
-                                        {lin.on && <CheckField label="Same as lead-in" value={same} onChange={(sameAsLeadIn) => put({ sameAsLeadIn, leadOut: lout })} />}
-                                        {lin.on && !same && <CheckField label="Lead-out (exit)" value={lout.on} onChange={(on) => put({ leadOut: { ...lout, on } })} />}
-                                        {lin.on && !same && lout.on && lead('lead-out', lout, (leadOut) => put({ leadOut }))}
+                                        <CheckField label="Lead-out (exit)" value={outOn} onChange={(on) => put({ leadIn: lin, leadOut: { ...lout, on }, sameAsLeadIn: same })} />
+                                        {outOn && <CheckField label="Same as lead-in" value={same} onChange={(sameAsLeadIn) => put({ sameAsLeadIn, leadOut: { ...lout, on: outOn } })} />}
+                                        {outOn && !same && lead('lead-out', lout, (leadOut) => put({ leadOut }))}
                                         <p className="tb-note">Arcs onto and off the finishing pass along the walls, inside the pocket. Without a finishing pass there are none.</p>
                                     </>
                                 );

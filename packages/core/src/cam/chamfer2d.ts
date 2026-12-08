@@ -176,13 +176,14 @@ export function chamferToolpath(op: ChamferOperation, g: JobGeometry, picked: Op
     const a = taperFromAxis(tool);
     const length = tipLength(tool);
     if (!(a > 0) || !(length > 0)) {
-        throw new Error('A chamfer needs a tool with a tapered end');
+        throw new Error(`A chamfer needs a tool with a tapered end and its taper angle set (a chamfer mill, countersink or spot drill), not a ${tool.type}`);
     }
     const tipR = Math.min(num(tool.body, 'tip-diameter') * k / 2, radius);
     const p = op.chamfer;
     const f = op.feeds;
     const leadIn = p.leadIn;
-    const leadOut = p.sameAsLeadIn ? p.leadIn : p.leadOut;
+    // Same as lead-in belongs to the lead-out: with the lead-out off there is none.
+    const leadOut = p.leadOut.on && p.sameAsLeadIn ? { ...p.leadIn, on: true } : p.leadOut;
     if (!(f.cutting > 0) || !(f.plunge > 0) || (leadIn.on && !(f.leadIn > 0)) || (leadOut.on && !(f.leadOut > 0))) {
         throw new Error('The cutting, lead-in, lead-out and plunge feedrates must be more than 0');
     }

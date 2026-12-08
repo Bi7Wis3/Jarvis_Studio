@@ -12,6 +12,8 @@ const round = (v: number) => Number(v.toFixed(4));
 export function newThreadOperation(id: string, name: string, tool: CamTool): ThreadOperation {
     const face = newFaceOperation(id, name, tool);
     const diameter = num(tool.body, 'diameter') * unitScale(tool);
+    // A thread mill made for one pitch starts at that pitch.
+    const pitch = num(tool.body, 'thread-pitch') * unitScale(tool);
     return {
         id,
         name,
@@ -24,7 +26,7 @@ export function newThreadOperation(id: string, name: string, tool: CamTool): Thr
         geometry: { faces: [] },
         thread: {
             tolerance: 0.01,
-            pitch: 1,
+            pitch: pitch > 0 ? round(pitch) : 1,
             hand: 'right',
             pitchDiameterOffset: 0,
             multiplePasses: false,
@@ -168,5 +170,17 @@ export function threadToolpath(op: ThreadOperation, g: JobGeometry, picked: Oper
     }
     const last = w.at()!;
     w.rapid([last[0], last[1], Math.max(clearance, last[2])]);
-    return w.done();
+    const path = w.done();
+    const warnings = threadToolWarnings(op);
+    return warnings.length ? { ...path, warnings } : path;
+}
+
+/** What is wrong with the kind of tool for thread milling, in plain words. */
+export function threadToolWarnings(op: ThreadOperation): string[] {
+    if (op.tool.type !== 'thread mill') {
+        return [`The tool is a ${op.tool.type}, not a thread mill: only a thread mill cuts the form of the thread`];
+    }
+    const own = num(op.tool.body, 'thread-pitch') * unitScale(op.tool);
+    return own > 0 && Math.abs(own - op.thread.pitch) > 1e-9
+        ? [`The thread mill is made for a pitch of ${round(own)} mm, but the operation cuts a pitch of ${round(op.thread.pitch)} mm`] : [];
 }

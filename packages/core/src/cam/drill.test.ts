@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { drillFeed, newDrillOperation, drillToolpath, tipLength } from './drill';
+import { drillFeed, drillToolWarnings, newDrillOperation, drillToolpath, tipLength } from './drill';
 import type { HoleGeometry, OperationGeometry } from './geometry';
-import type { JobGeometry } from './job';
+import type { DrillOperation, JobGeometry } from './job';
 import type { Toolpath } from './toolpath';
 import { newTool } from './tools';
 
@@ -293,5 +293,24 @@ describe('drilling', () => {
         const path = drillToolpath(o, g, picked([hole(0, 0, -5, 6)]));
         expect(path.moves.find((m) => m.kind === 'plunge')!.feed).toBeCloseTo(0.8 * o.feeds.rpm, 9);
         expect(path.warnings).toContain('The tool is not a tap');
+    });
+
+    it('warns where the kind of tool does not suit the cycle', () => {
+        const withTool = (type: string, cycle: DrillOperation['drill']['cycle']) => {
+            const o = newDrillOperation('d', 'Drill1', newTool(type, 't', 1));
+            o.drill.cycle = cycle;
+            return drillToolWarnings(o);
+        };
+        expect(withTool('drill', 'drilling')).toEqual([]);
+        expect(withTool('flat end mill', 'counterboring')).toEqual([]);
+        expect(withTool('counter sink', 'drilling')).toEqual([]);
+        expect(withTool('flat end mill', 'drilling')[0]).toMatch(/^The tool is a flat end mill, not a drill/);
+        expect(withTool('ball end mill', 'deep drilling')[0]).toMatch(/not a drill/);
+        expect(withTool('tap right hand', 'chip breaking')).toEqual(['The tool is a tap, but chip breaking is not a tapping cycle: a tap must feed one pitch a turn and come out with the spindle reversed']);
+        expect(withTool('probe', 'tapping')).toEqual(['The tool is a probe: it does not cut']);
+        // They reach the toolpath with its other warnings.
+        const o = newDrillOperation('d', 'Drill1', newTool('flat end mill', 't', 1));
+        o.heights.feed = { mode: 'top', offset: 2 };
+        expect(drillToolpath(o, g, picked([hole(0, 0)])).warnings![0]).toMatch(/not a drill/);
     });
 });

@@ -117,7 +117,7 @@ export function ToolDialog({ tool: start, isNew, holders, error, onSave, onCance
                 {['bull nose end mill', 'radius mill', 'flat end mill', 'face mill'].includes(tool.type) && length('corner-radius', 'Corner radius')}
                 {(drill || tapered) && number('body', 'taper-angle', drill ? 'Point angle' : 'Taper angle', '°')}
                 {(drill || tapered || tool.type === 'radius mill') && length('tip-diameter', 'Tip diameter')}
-                {tool.type.startsWith('tap') && length('thread-pitch', 'Thread pitch')}
+                {(tool.type.startsWith('tap') || tool.type === 'thread mill') && length('thread-pitch', 'Thread pitch')}
             </div>
             <div>
                 {length('flute-length', 'Flute length')}
@@ -172,7 +172,7 @@ export function ToolDialog({ tool: start, isNew, holders, error, onSave, onCance
                 </Group>
                 <Group title="Cutter">
                     {number('body', 'number-of-flutes', 'Number of flutes')}
-                    {tool.type.startsWith('tap') && length('thread-pitch', 'Thread pitch')}
+                    {(tool.type.startsWith('tap') || tool.type === 'thread mill') && length('thread-pitch', 'Thread pitch')}
                 </Group>
             </div>
             <div>

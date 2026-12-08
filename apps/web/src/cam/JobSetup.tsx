@@ -1,7 +1,7 @@
 // The milling job's own sections: stock (box, cylinder, a solid or an extruded sketch), work coordinates picked on the
 // part or from model axes, fixtures, and the work offsets of the post processing.
 
-import { useMemo } from 'react';
+import { useMemo, useRef } from 'react';
 import { effectivePart, type Part } from '@jarvis/core';
 import {
     AXES, jobWorkOffsets, workOffsetCode, workOffsetProblem, type CamJob, type MultipleOffsets, type Side, type Stock, type Vec3, type Wcs, type WcsPick,
@@ -166,6 +166,7 @@ function originPick(item: PickItem): WcsPick | string {
 const messageOf = (r: WcsPick | string): string | null => typeof r === 'string' ? r : null;
 const itemsOfPick = (p?: WcsPick): PickItem[] => p ? [{ kind: p.kind, at: [...p.at] as Vec3 }] : [];
 const ENTITIES: Field['entities'] = ['face', 'edge', 'vertex', 'ref'];
+const AXIS_WHAT = 'a flat face, an edge or a cylinder';
 
 export function WcsSection({ job, set }: { job: CamJob; set: Set }) {
     const preview = useJobs((s) => s.preview);
@@ -179,11 +180,11 @@ export function WcsSection({ job, set }: { job: CamJob; set: Set }) {
     const selection = w.orientation === 'selection';
     const fields = useMemo((): Field[] => [
         ...(selection ? [
-            { key: 'zPick', label: 'Tool axis (Z)', kind: 'pick', entities: ENTITIES, accept: (i: PickItem) => refused(i) ?? messageOf(axisPick(i)) },
-            { key: 'xPick', label: 'X axis (optional)', kind: 'pick', entities: ENTITIES, accept: (i: PickItem) => refused(i) ?? messageOf(axisPick(i)) },
+            { key: 'zPick', label: 'Tool axis (Z)', kind: 'pick', entities: ENTITIES, pickWhat: AXIS_WHAT, accept: (i: PickItem) => refused(i) ?? messageOf(axisPick(i)) },
+            { key: 'xPick', label: 'X axis (optional)', kind: 'pick', entities: ENTITIES, pickWhat: AXIS_WHAT, accept: (i: PickItem) => refused(i) ?? messageOf(axisPick(i)) },
         ] as Field[] : []),
         ...(w.from === 'selection' ? [
-            { key: 'originPick', label: 'Origin point', kind: 'pick', entities: ['edge', 'vertex', 'ref'], accept: (i: PickItem) => refused(i) ?? messageOf(originPick(i)) },
+            { key: 'originPick', label: 'Origin point', kind: 'pick', entities: ['edge', 'vertex', 'ref'], pickWhat: 'a vertex or a round edge', accept: (i: PickItem) => refused(i) ?? messageOf(originPick(i)) },
         ] as Field[] : []),
     ], [selection, w.from]);
     const values = useMemo((): Values => ({ zPick: itemsOfPick(w.zPick), xPick: itemsOfPick(w.xPick), originPick: itemsOfPick(w.originPick) }), [w.zPick, w.xPick, w.originPick]);
@@ -195,9 +196,13 @@ export function WcsSection({ job, set }: { job: CamJob; set: Set }) {
         const made = item ? (key === 'originPick' ? originPick(item) : axisPick(item)) : null;
         wcs({ [key]: made && typeof made !== 'string' ? made : null } as unknown as Partial<Wcs>);
     };
+    // The view calls back with the values it was given at the last render: compare with those, not with the values
+    // of the render that made the callback (a box filled since would be read again from its stored pick and lost).
+    const shownValues = useRef(values);
+    shownValues.current = values;
     usePickBoxes(tool, ctx, fields, values, (next) => {
         for (const field of fields) {
-            if (next[field.key] !== values[field.key]) {
+            if (next[field.key] !== shownValues.current[field.key]) {
                 put(field.key, next[field.key] as PickItem[]);
             }
         }
@@ -218,7 +223,7 @@ export function WcsSection({ job, set }: { job: CamJob; set: Set }) {
                 </>
             )}
             {selection && (
-                <div className="cam-model-box">
+                <div className="cam-model-box cam-wcs-pick">
                     {box('zPick')}
                     <CheckField label="Flip Z" value={!!w.flipZ} onChange={(flipZ) => wcs({ flipZ })} />
                     {box('xPick')}
@@ -235,7 +240,7 @@ export function WcsSection({ job, set }: { job: CamJob; set: Set }) {
                     onChange={(v) => wcs({ point: w.point.map((old, n) => n === i ? v as Side : old) as Wcs['point'] })} />
             ))}
             {w.from === 'selection' && (
-                <div className="cam-model-box">
+                <div className="cam-model-box cam-wcs-pick">
                     {box('originPick')}
                     <p className="tb-note">Click a vertex, or a round edge for its centre.</p>
                 </div>

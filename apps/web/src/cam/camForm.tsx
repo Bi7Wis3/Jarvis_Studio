@@ -1,7 +1,7 @@
 // The pieces every CAM form is made of: the PropertyManager-style form, its collapsible sections and its icon tabs.
 
 import { useState, type ReactNode } from 'react';
-import type { CamOperation } from '@jarvis/core/cam';
+import { workOffsetProblem, type CamOperation } from '@jarvis/core/cam';
 import { cancelEditing, saveEditing, useJobs, type Editing } from './camJobs';
 
 /** `soon`: a section of the reference form that is not built yet: shown in its place, greyed, and it cannot be turned on. */
@@ -28,10 +28,26 @@ export function Section({ title, tick, onTick, soon, children }: { title: string
     );
 }
 
+/** A quiet line for as long as the server is working for the panel: planning toolpaths, saving, posting. */
+export function Busy() {
+    const planning = useJobs((s) => s.planning);
+    const saving = useJobs((s) => s.saving);
+    const posting = useJobs((s) => s.posting);
+    const text = posting ? 'Making the NC program…' : saving ? planning ? 'Saving once the toolpaths being worked out are done…' : 'Saving…'
+        : planning ? 'Working out toolpaths…' : null;
+    return text ? <p className="cam-busy" role="status"><i aria-hidden="true" />{text}</p> : null;
+}
+
 export function Form({ name, kind, children, tabs }: { name: string; kind: string; children: ReactNode; tabs?: ReactNode }) {
     const message = useJobs((s) => s.message);
     const problem = useJobs((s) => s.problem);
     const editing = useJobs((s) => s.editing);
+    const saving = useJobs((s) => s.saving);
+    // What the toolpath of the operation in the form warns of (the job's own warnings are in the tree's place).
+    const warnings = useJobs((s) => editing?.kind === 'operation' ? s.preview?.operations.find((o) => o.id === editing.operationId)?.path?.warnings : undefined);
+    // Why OK or the preview was refused, each once: a work offset's problem stands beside its field instead.
+    const beside = editing?.kind === 'job' ? workOffsetProblem(editing.job) : null;
+    const errors = [...new Set([message?.error ? message.text : null, problem])].filter((t): t is string => !!t && t !== beside);
     // A protected operation's settings stay as they are; its name and notes can still change.
     const locked = editing?.kind === 'operation' && !!editing.operation?.protected;
     const notes = editing && (editing.kind === 'job' || editing.operation) ? <NotesSection editing={editing} /> : null;
@@ -40,13 +56,14 @@ export function Form({ name, kind, children, tabs }: { name: string; kind: strin
             onKeyDown={(e) => { if (e.key === 'Escape') { e.stopPropagation(); cancelEditing(); } }}>
             <div className="cam-pm-head"><b>{name}</b><span>{kind}</span></div>
             <div className="cam-ok-row">
-                <button type="submit" className="cam-ok" title="OK (Enter)" aria-label="OK">✓</button>
+                <button type="submit" className="cam-ok" title="OK (Enter)" aria-label="OK" disabled={saving}>✓</button>
                 <button type="button" className="cam-cancel" title="Cancel (Esc)" aria-label="Cancel" onClick={cancelEditing}>✗</button>
             </div>
             {tabs}
             <div className="cam-form-body">
-                {message?.error && <p className="cam-error">{message.text}</p>}
-                {problem && <p className="cam-error">{problem}</p>}
+                <Busy />
+                {errors.map((text) => <p key={text} className="cam-error">{text}</p>)}
+                {warnings?.map((w) => <p key={w} className="cam-warning">{w}</p>)}
                 {locked && <p className="tb-note">Protected: the toolpath is kept as it is. Unprotect it (right-click it in the tree) to change its settings.</p>}
                 {editing?.notes && notes}
                 {locked ? <fieldset className="cam-locked" disabled>{children}</fieldset> : children}

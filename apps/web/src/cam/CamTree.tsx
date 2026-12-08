@@ -31,7 +31,7 @@ const FolderIcon = () => (
 );
 
 export function CamTree({ jobs }: { jobs: CamJob[] }) {
-    const { jobId, operationId, selected, renaming, closed, preview } = useJobs();
+    const { jobId, operationId, selected, renaming, closed, preview, planning } = useJobs();
     const shown = jobs.find((j) => j.id === jobId) ?? jobs[0];
     const list = useRef<HTMLDivElement>(null);
     const anchor = useRef<string | null>(null);
@@ -184,14 +184,17 @@ export function CamTree({ jobs }: { jobs: CamJob[] }) {
     });
 
     const operationRow = (job: CamJob, op: CamOperation, depth: number) => {
-        const error = errorOf(op.id);
         const on = jobId === job.id && (selected.includes(op.id) || operationId === op.id);
+        // While the toolpaths are worked out: the operation in hand, and any that has no result yet, are marked.
+        const working = planning && job.id === shown?.id && !op.suppressed && (operationId === op.id || !preview?.operations.some((o) => o.id === op.id));
+        const error = working ? undefined : errorOf(op.id);
         const title = [error, op.protected ? 'Protected: the toolpath is kept as it is, and the settings cannot be changed until it is unprotected' : '',
             op.notes ? `Notes: ${op.notes}` : '', 'Double-click to edit, right-click for the menu'].filter(Boolean).join('\n');
         return (
-            <div key={op.id} role="treeitem" aria-selected={on} title={title} className={`cam-node op depth${depth} ${on ? 'on' : ''} ${op.suppressed ? 'off' : ''} ${dropClass(op.id)}`}
+            <div key={op.id} role="treeitem" aria-selected={on} title={title} className={`cam-node op depth${depth} ${on ? 'on' : ''} ${op.suppressed ? 'off' : ''} ${working ? 'working' : ''} ${dropClass(op.id)}`}
                 {...rowEvents(job, op.id)} onDoubleClick={() => { slow.cancel(); editOperation(job, op); }}>
                 <span className="cam-label">
+                    {working && <i className="cam-working" aria-label="Working out its toolpath" />}
                     {error ? <i className="cam-error">!</i> : null}
                     {op.protected && <Lock />}
                     {nameOrInput(job, op.id, op.name)} {'tool' in op && <em>T{num(op.tool.nc, 'number')}</em>}

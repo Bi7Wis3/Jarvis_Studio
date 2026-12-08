@@ -136,7 +136,10 @@ export function pocketToolpath(op: PocketOperation, g: JobGeometry, picked: Oper
         throw new Error('The finishing overlap cannot be less than 0');
     }
     const leadIn: ContourLead | undefined = p.leadIn?.on ? p.leadIn : undefined;
-    const leadOut: ContourLead | undefined = (p.sameAsLeadIn ?? true) ? leadIn : p.leadOut?.on ? p.leadOut : undefined;
+    // Same as lead-in belongs to the lead-out: it takes the lead-in's sizes only while the lead-out is on. An
+    // operation saved before the lead-out had its own switch leads out as it leads in.
+    const outOn = p.leadOut ? p.leadOut.on : !!leadIn;
+    const leadOut: ContourLead | undefined = !outOn ? undefined : (p.sameAsLeadIn ?? true) ? (p.leadIn ? { ...p.leadIn, on: true } : undefined) : p.leadOut;
     for (const lead of [leadIn, leadOut]) {
         if (lead && (!(lead.radius >= 0) || !(lead.length >= 0) || !(lead.sweep >= 0) || lead.sweep > 180)) {
             throw new Error('Lead radii and lengths cannot be less than 0, and the sweep must be 0 to 180 degrees');

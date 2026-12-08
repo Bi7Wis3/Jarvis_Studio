@@ -239,7 +239,7 @@ describe('CAM jobs', () => {
         expect(() => jobs.saveOperation(job.id, { id: operation.id, type: 'face' })).toThrow('cannot be changed');
 
         const contour = jobs.saveOperation(job.id, { type: 'contour2d', toolId: 't1', geometry: { faces: [{ at: [0, 10, 0], normal: [0, 1, 0] }] } });
-        expect(contour.operation.name).toBe('2D Contour2');
+        expect(contour.operation.name).toBe('2D Contour1');
         jobs.moveOperation(job.id, contour.operation.id, -1);
         expect(jobs.job(job.id).operations.map((o) => o.type)).toEqual(['contour2d', 'drill']);
         jobs.moveOperation(job.id, contour.operation.id, 5);
@@ -531,7 +531,7 @@ describe('CAM turning jobs', () => {
             jobs.saveOperation(job.id, { type, toolId });
         }
         const saved = jobs.job(job.id);
-        expect(saved.operations.map((o) => o.name)).toEqual(['Turning Face1', 'Turning Profile2', 'Turning Part3']);
+        expect(saved.operations.map((o) => o.name)).toEqual(['Turning Face1', 'Turning Profile1', 'Turning Part1']);
         const preview = await jobs.preview(saved);
         expect(preview.geometry.frame.z).toEqual([1, 0, 0]);
         expect(preview.geometry.frame.origin).toEqual([30, 0, 0]);

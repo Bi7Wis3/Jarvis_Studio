@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { HoleGeometry, OperationGeometry } from './geometry';
 import type { JobGeometry, Vec3 } from './job';
-import { newThreadOperation, threadSense, threadToolpath } from './thread';
+import { newThreadOperation, threadSense, threadToolpath, threadToolWarnings } from './thread';
 import type { Toolpath } from './toolpath';
 import { newTool } from './tools';
 
@@ -187,5 +187,18 @@ describe('thread', () => {
         const flat = op();
         flat.thread.leadRadius = 0;
         expect(farthest(threadToolpath(flat, g, picked([hole(0, 0)])), hole(0, 0))).toBeLessThan(2 + 1e-9);
+    });
+
+    it('warns of a tool that is not a thread mill, or one made for another pitch', () => {
+        const flat = threadToolpath(op(), g, picked([hole(0, 0)]));
+        expect(flat.warnings).toEqual(['The tool is a flat end mill, not a thread mill: only a thread mill cuts the form of the thread']);
+        const t = newTool('thread mill', 't', 1);
+        t.body = { ...t.body, diameter: 6, 'thread-pitch': 1.25 };
+        const own = newThreadOperation('t', 'Thread1', t);
+        // It starts at the tool's own pitch, and then has nothing to warn of.
+        expect(own.thread.pitch).toBe(1.25);
+        expect(threadToolpath(own, g, picked([hole(0, 0)])).warnings).toBeUndefined();
+        own.thread.pitch = 1.5;
+        expect(threadToolWarnings(own)).toEqual(['The thread mill is made for a pitch of 1.25 mm, but the operation cuts a pitch of 1.5 mm']);
     });
 });

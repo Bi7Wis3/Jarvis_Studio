@@ -762,3 +762,58 @@
     color: var(--text);
     font: inherit;
 }
+
+/* The server is working for the panel: a quiet line with a small turning ring, and the rows it is working on. */
+.cam-busy {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin: 4px 8px;
+    color: var(--muted);
+    font-size: 12px;
+}
+
+.cam-busy i,
+.cam-node .cam-working {
+    flex: none;
+    width: 9px;
+    height: 9px;
+    border: 1.5px solid var(--line);
+    border-top-color: var(--accent);
+    border-radius: 50%;
+    animation: cam-turn 0.9s linear infinite;
+}
+
+.cam-node.working .cam-name {
+    color: var(--muted);
+}
+
+/* What the panel last told (a post's result) stands at the top, beside the actions. */
+.cam-message {
+    margin: 4px 8px;
+    font-size: 12px;
+}
+
+@keyframes cam-turn {
+    to {
+        transform: rotate(360deg);
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .cam-busy i,
+    .cam-node .cam-working {
+        animation: none;
+    }
+}
+
+/* The work coordinates' boxes hold one pick each: named, and one line tall. */
+.cam-wcs-pick .pm-pick > span {
+    display: block;
+    margin-bottom: 2px;
+}
+
+.cam-wcs-pick .pm-pick-list {
+    min-height: 0;
+    margin-bottom: 6px;
+}

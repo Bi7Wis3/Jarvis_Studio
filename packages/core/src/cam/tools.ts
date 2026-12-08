@@ -5,7 +5,7 @@ export type ToolUnit = 'millimeters' | 'inches';
 
 export const MILL_TYPES = [
     'flat end mill', 'ball end mill', 'bull nose end mill', 'chamfer mill', 'face mill', 'radius mill',
-    'drill', 'center drill', 'spot drill', 'counter sink', 'tap right hand', 'tap left hand', 'probe',
+    'drill', 'center drill', 'spot drill', 'counter sink', 'tap right hand', 'tap left hand', 'thread mill', 'probe',
 ] as const;
 export const TURN_TYPES = ['turning general', 'turning boring', 'turning grooving', 'turning threading'] as const;
 export const TOOL_TYPES: readonly string[] = [...MILL_TYPES, ...TURN_TYPES];
@@ -147,7 +147,7 @@ export function newTool(type: string, id: string, number: number): CamTool {
             : { number, 'length-offset': number, 'diameter-offset': number, turret: 0, 'manual-tool-change': false, 'break-control': false },
         body: turning ? {} : {
             diameter: 6, 'flute-length': 20, 'shoulder-length': 25, 'shaft-diameter': 6, 'body-length': 30, 'overall-length': 60,
-            'number-of-flutes': drill ? 2 : 3, 'thread-pitch': type.startsWith('tap') ? 1 : 0,
+            'number-of-flutes': drill ? 2 : 3, 'thread-pitch': type.startsWith('tap') || type === 'thread mill' ? 1 : 0,
             ...(type === 'bull nose end mill' || type === 'radius mill' ? { 'corner-radius': 1 } : {}),
             ...(drill ? { 'taper-angle': type === 'drill' ? 118 : 90, 'tip-diameter': 0 } : {}),
             ...(type === 'chamfer mill' || type === 'counter sink' ? { 'taper-angle': 45, 'tip-diameter': 1 } : {}),

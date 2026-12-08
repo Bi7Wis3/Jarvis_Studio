@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-    addFolder, copyName, folderKey, folderSuppressed, inFolderOrder, jobTree, noteComments, noteLines, operationsOfRows, pasteOperations, placeOperations,
+    addFolder, copyName, folderKey, freshName, nextName, folderSuppressed, inFolderOrder, jobTree, noteComments, noteLines, operationsOfRows, pasteOperations, placeOperations,
     removeFolders, stepRows, type CamJob, type CamOperation,
 } from '@jarvis/core/cam';
 
@@ -63,6 +63,20 @@ describe('operation manager tree', () => {
         const other = pasteOperations(job([op('z')]), [j.operations[1]], { newId, keepNames: true });
         expect(placed(other.operations)).toEqual(['z', 'new3']);
         expect(other.operations[1].name).toBe('B');
+    });
+
+    it('names new operations, folders and jobs with the lowest number not yet used', () => {
+        expect(nextName('Contour', [])).toBe('Contour1');
+        expect(nextName('Contour', ['Contour1', 'Contour3', 'Face2'])).toBe('Contour2');
+        expect(nextName('Job ', ['Job 1', 'Job 2'])).toBe('Job 3');
+        // A numbered name taken meanwhile moves to a free number; a name of the user's own is kept.
+        expect(freshName('Contour19', ['Contour19', 'Contour1'])).toBe('Contour2');
+        expect(freshName('Contour19', ['Contour1'])).toBe('Contour19');
+        expect(freshName('Rough', ['Rough'])).toBe('Rough');
+        const gap = addFolder(job([op('a')], [{ id: 'x', name: 'Folder2' }]), 'f');
+        expect(gap.folders.map((f) => f.name)).toEqual(['Folder2', 'Folder1']);
+        // A kept name already in the job is told apart all the same.
+        expect(pasteOperations(job([op('a')]), [op('a')], { newId: () => 'n', keepNames: true }).operations.map((o) => o.name)).toEqual(['A', 'A copy']);
     });
 
     it('names copies "copy", then "copy 2" and on, also when copying a copy', () => {

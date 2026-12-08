@@ -239,7 +239,8 @@ export function contourToolpath(op: ContourOperation, g: JobGeometry, picked: Op
     const p = op.contour;
     const f = op.feeds;
     const leadIn = p.leadIn;
-    const leadOut = p.sameAsLeadIn ? p.leadIn : p.leadOut;
+    // Same as lead-in belongs to the lead-out: with the lead-out off there is none.
+    const leadOut = p.leadOut.on && p.sameAsLeadIn ? { ...p.leadIn, on: true } : p.leadOut;
     if (!(f.cutting > 0) || !(f.plunge > 0) || (leadIn.on && !(f.leadIn > 0)) || (leadOut.on && !(f.leadOut > 0))) {
         throw new Error('The cutting, lead-in, lead-out and plunge feedrates must be more than 0');
     }

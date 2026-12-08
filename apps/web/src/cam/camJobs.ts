@@ -2,7 +2,7 @@
 
 import { optionsNow } from '../options';
 import { create } from 'zustand';
-import { isManualOperation, newManualOperation, ownSettings, takesFinishTolerance } from '@jarvis/core/cam';
+import { isManualOperation, newManualOperation, nextName, ownSettings, takesFinishTolerance } from '@jarvis/core/cam';
 import {
     defaultStock, defaultTurning, defaultWcs, fitToMachine, isTurning, isTurnType, newTurnOperation, operationMismatch, requireTurnOperationTool, turnJobMachine,
     newParallelOperation, newContour3dOperation, newPocket3dOperation, newHorizontalOperation, newRadialOperation, newSpiralOperation, newScallopOperation, newPencilOperation, newRampOperation, newProjectOperation, newMorphOperation, newFlowOperation, newAdaptive3dOperation, newMorphedSpiralOperation, newAdaptiveOperation, newChamferOperation, newSlotOperation, newThreadOperation, newTraceOperation, newBoreOperation, newCircularOperation, newContourOperation, newDrillOperation, newFaceOperation, newPocketOperation, OPERATION_KINDS, withTool,
@@ -56,11 +56,17 @@ interface JobsState {
     renaming: string | null;
     /** Jobs and folders (by key) shown closed in the tree. */
     closed: Record<string, boolean>;
+    /** A preview request is outstanding: the server is working the toolpaths out. */
+    planning: boolean;
+    /** The form's OK is waiting for the server (which answers once the toolpaths it is working on are done). */
+    saving: boolean;
+    /** Post process is waiting for the program. */
+    posting: boolean;
 }
 
 export const useJobs = create<JobsState>(() => ({
     jobId: null, operationId: null, editing: null, preview: null, problem: null, message: null, generation: 0, machines: null,
-    selected: [], renaming: null, closed: {},
+    selected: [], renaming: null, closed: {}, planning: false, saving: false, posting: false,
 }));
 
 const part = (): string | null => useStudio.getState().activePart;
@@ -75,7 +81,7 @@ function blankJob(type: JobType = 'milling'): CamJob | null {
         return null;
     }
     return {
-        id: crypto.randomUUID(), name: `Job ${(project.cam?.jobs.length ?? 0) + 1}`, type, comment: '', part: id,
+        id: crypto.randomUUID(), name: nextName('Job ', (project.cam?.jobs ?? []).map((j) => j.name)), type, comment: '', part: id,
         stock: defaultStock(), wcs: defaultWcs(), program: project.name, programComment: '', workOffset: 1,
         ...(type === 'turning' ? { turning: defaultTurning() } : {}), operations: [],
     };
@@ -119,7 +125,8 @@ export function newOperation(type: OperationType): void {
     const job = found ?? blankJob(isTurnType(type) ? 'turning' : 'milling');
     if (job) {
         const id = crypto.randomUUID();
-        const name = `${OPERATION_KINDS[type].label}${job.operations.length + 1}`;
+        // The lowest number free in the job: a gap left by a deletion is used again.
+        const name = nextName(OPERATION_KINDS[type].label, job.operations.map((o) => o.name));
         useJobs.setState({
             editing: {
                 kind: 'operation', job, operation: type === 'manualNc' ? newManualOperation(id, name) : null, type, operationId: id, operationName: name, isNew: true, newJob: !found,
@@ -206,9 +213,18 @@ const failed = (text: string) => useJobs.setState({ message: { text: text.replac
 
 export async function saveEditing(): Promise<void> {
     const e = useJobs.getState().editing;
-    if (!e) {
+    if (!e || useJobs.getState().saving) {
         return;
     }
+    useJobs.setState({ saving: true });
+    try {
+        await save(e);
+    } finally {
+        useJobs.setState({ saving: false });
+    }
+}
+
+async function save(e: Editing): Promise<void> {
     // The type goes with it: the server refuses a change of type on a job that is not new.
     const { operations: _operations, ...job } = e.job;
     if (e.kind === 'job' || e.newJob) {
@@ -279,6 +295,7 @@ export async function postProcess(): Promise<void> {
         failed('There is no job to post');
         return;
     }
+    useJobs.setState({ posting: true, message: null });
     try {
         const response = await fetch('/api/cam/post', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ job: job.id }) });
         const data = await response.json() as { code: string; warnings: string[]; fileName: string; minutes: number; error?: string };
@@ -293,6 +310,8 @@ export async function postProcess(): Promise<void> {
         URL.revokeObjectURL(link.href);
         useJobs.setState({ message: { text: [`${data.fileName} downloaded: ${data.minutes.toFixed(1)} min of cutting. Check it before it goes to the machine.`, ...data.warnings].join(' '), error: false } });
     } catch (error) {
-        failed(error instanceof Error ? error.message : String(error));
+        failed(`Not posted: ${error instanceof Error ? error.message : String(error)}`);
+    } finally {
+        useJobs.setState({ posting: false });
     }
 }

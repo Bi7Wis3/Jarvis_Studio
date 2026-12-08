@@ -161,4 +161,17 @@ describe('job setup', () => {
         expect(none.fixtures).toBeUndefined();
         expect((await jobs.preview(jobs.job(job.id))).warnings).toEqual([]);
     });
+
+    it('names new jobs and operations with the lowest number free, also when two saves take the same name', () => {
+        const jobs = setup();
+        const job = jobs.save({ part: 'p' });
+        const ids = [1, 2, 3].map(() => jobs.saveOperation(job.id, { toolId: 't1' }).operation.id);
+        expect(jobs.job(job.id).operations.map((o) => o.name)).toEqual(['Face1', 'Face2', 'Face3']);
+        jobs.removeOperation(job.id, ids[1]);
+        expect(jobs.saveOperation(job.id, { toolId: 't1' }).operation.name).toBe('Face2');
+        // Made by a form opened before another save took its number.
+        expect(jobs.saveOperation(job.id, { toolId: 't1', name: 'Face3' }).operation.name).toBe('Face4');
+        expect(jobs.saveOperation(job.id, { toolId: 't1', name: 'Rough' }).operation.name).toBe('Rough');
+        expect(jobs.save({ part: 'p' }).name).toBe('Job 2');
+    });
 });

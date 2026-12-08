@@ -15,7 +15,7 @@ import {
     defaultTurning, isManualOperation, manualLines, newManualOperation, MANUAL_COMMANDS, type CuttingOperation, isTurning, isTurnOperation, isTurnType, newTurnOperation, operationMismatch, postLatheGrbl, profilingToolFor, turnJobMachine, turnJobProfile, turnJobStock,
     turnOperationPath, turnToolpath, TURN_INFEED_MODES, TURN_OPERATION_TYPES, BOUNDARY_CONTAINMENTS, BOUNDARY_MODES, loopArea, newBoundary, newRest, newSlope, num, takesBoundary, unitScale, type P2,
     REST_SOURCES, restFromPrevious, Simulation, takesRestSource, type StandingStock,
-    inFolderOrder, noteComments, pasteOperations, stepRows, type CamFolder,
+    inFolderOrder, noteComments, pasteOperations, stepRows, freshName, nextName, type CamFolder,
     DUPLICATE_ORDERS, fixtureWarnings, jobWorkOffsets, placedPositions, sketchStockBody, STOCK_SHAPES, stockTopOf, WCS_ORIGINS, workOffsetCode, workOffsetProblem,
     type FixtureBody, type StockBody,
     type CamJob, type CamOperation, type CamTool, type JobGeometry, type MillOperation, type MillOperationType, type OperationGeometry, type OperationType, type Toolpath,
@@ -617,9 +617,8 @@ export class CamJobs {
         if (!found) {
             throw new Error('There is no part to machine');
         }
-        const count = this.list().length + 1;
         return {
-            id: randomUUID(), name: `Job ${count}`, type: 'milling', comment: '', part: found, stock: defaultStock(), wcs: defaultWcs(),
+            id: randomUUID(), name: nextName('Job ', this.list().map((j) => j.name)), type: 'milling', comment: '', part: found, stock: defaultStock(), wcs: defaultWcs(),
             program: this.store.get().name, programComment: '', workOffset: 1, operations: [],
         };
     }
@@ -692,7 +691,7 @@ export class CamJobs {
         const kind = KINDS[type];
         // Likewise a new operation under the caller's id comes with its tool in full.
         if (type === 'manualNc') {
-            const base = old && isManualOperation(old) ? old : newManualOperation(change.id ? String(change.id) : randomUUID(), `${kind.label}${job.operations.length + 1}`);
+            const base = old && isManualOperation(old) ? old : newManualOperation(change.id ? String(change.id) : randomUUID(), nextName(kind.label, job.operations.map((o) => o.name)));
             const parsed = operationSchema.safeParse({
                 ...withFlags(base, change), name: change.name ?? base.name, suppressed: change.suppressed ?? base.suppressed, manual: { ...base.manual, ...(change.manual as object | undefined) },
             });
@@ -727,7 +726,7 @@ export class CamJobs {
         }
         // A newly chosen tool brings its own feeds and the settings sized from it.
         const fresh = tool && tool.id !== old?.tool.id
-            ? FRESH[type as MillOperationType](old?.id ?? (change.id ? String(change.id) : randomUUID()), old?.name ?? `${kind.label}${job.operations.length + 1}`, tool) : null;
+            ? FRESH[type as MillOperationType](old?.id ?? (change.id ? String(change.id) : randomUUID()), old?.name ?? nextName(kind.label, job.operations.map((o) => o.name)), tool) : null;
         // A new operation starts within the job's machine; a change of tool on an old one too.
         if (fresh && !old && takesFinishTolerance(fresh)) {
             // A new 3D finishing operation starts with the tolerance from the options.
@@ -781,7 +780,9 @@ export class CamJobs {
         return next;
     }
 
-    private keep(job: CamJob, old: CamOperation | undefined, operation: CamOperation): { job: CamJob; operation: CamOperation } {
+    private keep(job: CamJob, old: CamOperation | undefined, given: CamOperation): { job: CamJob; operation: CamOperation } {
+        // A new operation does not repeat a numbered name already in the job (two saves made at once, say).
+        const operation = old ? given : { ...given, name: freshName(given.name, job.operations.filter((o) => o.id !== given.id).map((o) => o.name)) };
         const saved = { ...job, operations: old ? job.operations.map((o) => o.id === operation.id ? operation : o) : [...job.operations, operation] };
         this.put(saved);
         return { job: saved, operation };
@@ -815,7 +816,7 @@ export class CamJobs {
             base = tool ? { ...old, tool } : old;
         } else {
             const fresh = newTurnOperation(type, old?.id ?? (change.id ? String(change.id) : randomUUID()),
-                old?.name ?? `${kind.label}${job.operations.length + 1}`, tool!, this.turnContext(job));
+                old?.name ?? nextName(kind.label, job.operations.map((o) => o.name)), tool!, this.turnContext(job));
             base = old ? withTool(old, fresh) : fresh;
         }
         const given = (change.turn ?? {}) as Record<string, unknown>;

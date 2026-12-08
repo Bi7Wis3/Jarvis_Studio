@@ -28,8 +28,10 @@ export function CamOverlay({ project }: { project: Project }) {
     const jobId = useJobs((s) => s.jobId);
     const editing = useJobs((s) => s.editing);
     const job = active && found ? draftJob(jobsOfPart(project.cam?.jobs, found.id), { jobId, editing: editing?.job.part === found.id ? editing : null }) : null;
-    // The job's fixtures (and a stock part), see-through where they are placed against the part.
-    const others = job && job.type !== 'turning' ? project.parts.filter((p) => job.fixtures?.includes(p.id)) : [];
+    // The job's fixtures, see-through where they are placed against the part: from all the parts, as the view is given
+    // only those shown (in the part workspace the part alone, and never a part hidden in the assembly).
+    const allParts = useStudio((s) => s.history?.parts) ?? project.parts;
+    const others = job && job.type !== 'turning' ? allParts.filter((p) => job.fixtures?.includes(p.id)) : [];
     const ghosts = others.map((p) => <Ghost key={p.id} part={p} />);
     if (active && simulating && found) {
         return <>{ghosts}<SimView placed={partMatrix(found)} /></>;

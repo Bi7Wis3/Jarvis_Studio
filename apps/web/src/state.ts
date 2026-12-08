@@ -348,11 +348,12 @@ export function runTool(name: string, args: Record<string, unknown> = {}): Promi
         }
         toolCalls.set(id, resolve);
         send({ type: 'tool', id, name, args });
+        // A CAM call can wait behind toolpaths being worked out, which holds the server for minutes.
         window.setTimeout(() => {
             if (toolCalls.delete(id)) {
                 resolve({ text: 'The server did not answer in time.', isError: true });
             }
-        }, 120_000);
+        }, name.startsWith('cam_') ? 20 * 60_000 : 120_000);
     });
 }
 

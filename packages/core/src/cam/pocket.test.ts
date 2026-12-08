@@ -269,6 +269,12 @@ describe('2D pocket', { timeout: 30000 }, () => {
             // Along the walls: the overlap more than before (the leads touch the wall pass only where they meet it).
             expect(cut(path) - cut(before)).toBeGreaterThan(4 - 1e-6);
             expect(cut(path) - cut(before)).toBeLessThan(4 + 0.5);
+            // Same as lead-in belongs to the lead-out: with the lead-out off only the lead-in is made.
+            const inOnly = op();
+            Object.assign(inOnly.pocket, { finishingPass: true, leadIn: { on: true, radius: 1, sweep: 90, length: 1 }, leadOut: { on: false, radius: 1, sweep: 90, length: 1 }, sameAsLeadIn: true });
+            const fewer = pieces(pocketToolpath(inOnly, g, picked([{ z: -5, outer: rect(40, 30), holes: [] }])), ['lead']).filter(({ from, to }) => from[2] === -5 && to[2] === -5);
+            expect(fewer.length).toBeGreaterThan(0);
+            expect(fewer.length).toBeLessThan(leadMoves.length);
             // Without a finishing pass there are no leads.
             const rough = op();
             Object.assign(rough.pocket, { leadIn: { on: true, radius: 1, sweep: 90, length: 1 } });

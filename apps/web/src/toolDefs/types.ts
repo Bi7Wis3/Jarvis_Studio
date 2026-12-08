@@ -28,6 +28,8 @@ export interface Field {
     multi?: boolean;
     /** pick fields: only flat faces. */
     flat?: boolean;
+    /** pick fields: what to click, for the empty box ("a vertex or a round edge"); else made from the entities. */
+    pickWhat?: string;
     /** pick fields: why a picked item is refused, or null to take it. */
     accept?: (item: PickItem) => string | null;
     /** vec fields: once focused, a click on the part sets the value (pickField.ts). */

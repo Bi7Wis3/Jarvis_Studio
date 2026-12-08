@@ -59,6 +59,25 @@ export function tapsRightHand(op: DrillOperation): boolean {
     }
 }
 
+/** Cutters made to cut sideways, not to drill. */
+const SIDE_CUTTERS = ['flat end mill', 'ball end mill', 'bull nose end mill', 'face mill', 'radius mill', 'thread mill'];
+
+/** What is wrong with the kind of tool for the cycle, in plain words (the tap checks of tapping are in the toolpath). */
+export function drillToolWarnings(op: DrillOperation): string[] {
+    const type = op.tool.type;
+    const cycle = op.drill.cycle;
+    if (type === 'probe') {
+        return ['The tool is a probe: it does not cut'];
+    }
+    if (!isTapping(cycle) && type.startsWith('tap')) {
+        return [`The tool is a tap, but ${cycle} is not a tapping cycle: a tap must feed one pitch a turn and come out with the spindle reversed`];
+    }
+    if ((cycle === 'drilling' || cycle === 'chip breaking' || cycle === 'deep drilling' || cycle === 'break through') && SIDE_CUTTERS.includes(type)) {
+        return [`The tool is a ${type}, not a drill: plunged straight down it cuts poorly at its middle, and one that does not cut at the middle cannot drill at all`];
+    }
+    return [];
+}
+
 /** The fastest the cycle feeds (mm/min), to check against a machine. */
 export function drillFeed(op: DrillOperation): number {
     const f = op.feeds;
@@ -381,6 +400,7 @@ export function drillToolpath(op: DrillOperation, g: JobGeometry, picked: Operat
             warnings.push(`The tool is a ${op.tool.type.slice(4)} tap, but the cycle taps a ${right ? 'right' : 'left'} hand thread`);
         }
     }
+    warnings.push(...drillToolWarnings(op));
     if (p.cycle === 'stop boring') {
         warnings.push('Stop boring stops the spindle at the bottom of each hole and starts it again above it: GRBL goes on without waiting for it to come up to speed');
     }

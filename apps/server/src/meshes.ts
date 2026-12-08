@@ -164,8 +164,15 @@ export class MeshService {
     async ready(project: Project, quality: MeshQuality = this.quality, ids?: readonly string[]): Promise<void> {
         const print = project.print ?? DEFAULT_PRINT;
         const parts = ids ? project.parts.filter((p) => ids.includes(p.id)) : project.parts;
-        await Promise.all(parts.map((part) => this.build(effectivePart(part, project.parts), print,
-            combineContext(part, project.parts), quality).catch(() => undefined)));
+        const built = await Promise.all(parts.map((part) => this.build(effectivePart(part, project.parts), print,
+            combineContext(part, project.parts), quality).catch(() => null)));
+        // A hidden part built here that has no mesh to show (a CAM fixture, say) gets this one, so a browser can draw
+        // it where it is wanted see-through; the part stays hidden in the views.
+        const hidden = new Set(project.view.hidden ?? []);
+        const given = Object.fromEntries(parts.flatMap((part, i) => hidden.has(part.id) && built[i] && !this.status.keys[part.id] ? [[part.id, built[i]]] : []));
+        if (Object.keys(given).length) {
+            this.publish({ keys: { ...this.status.keys, ...given }, errors: this.status.errors });
+        }
     }
 
     update(project: Project): void {

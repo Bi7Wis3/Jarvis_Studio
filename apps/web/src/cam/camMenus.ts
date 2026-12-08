@@ -2,7 +2,7 @@
 // tree's keys run. Entries not built yet are greyed.
 
 import {
-    addFolder, folderIdOf, folderKey, folderSuppressed, isFolderKey, jobTree, operationMismatch, operationsOfRows, placeOperations, removeFolders, stepRows,
+    addFolder, copyName, folderIdOf, folderKey, folderSuppressed, isFolderKey, jobTree, operationMismatch, operationsOfRows, placeOperations, removeFolders, stepRows,
     type CamJob, type CamOperation, type OperationType,
 } from '@jarvis/core/cam';
 import { showError, type MenuEntry } from '../menus';
@@ -187,8 +187,10 @@ export async function duplicateRows(job: CamJob, keys: string[]): Promise<void> 
         const folder = fresh.folders?.find((x) => x.id === f);
         const ops = fresh.operations.filter((o) => o.folder === f);
         if (folder && ops.length) {
-            await run('cam_operations_paste', { job: job.id, operations: ops, after: ops[ops.length - 1].id, keepNames: true,
-                newFolder: { id: crypto.randomUUID(), name: `${folder.name} copy` } });
+            // Names not yet in the job: the folder's and its operations' ("Face1 copy", then "Face1 copy 2" and on).
+            const folders = (saved(job.id) ?? fresh).folders ?? [];
+            await run('cam_operations_paste', { job: job.id, operations: ops, after: ops[ops.length - 1].id,
+                newFolder: { id: crypto.randomUUID(), name: copyName(folder.name, folders.map((x) => x.name)) } });
         }
     }
     const ops = operationsOfRows(fresh, keys.filter((k) => !isFolderKey(k)));
@@ -248,7 +250,8 @@ export function selectAll(job: CamJob): void {
 export async function duplicateJob(job: CamJob): Promise<void> {
     const { operations, ...rest } = job;
     const id = crypto.randomUUID();
-    if (await run('cam_job_save', { ...rest, id, name: `${job.name} copy` }) && operations.length) {
+    const names = (useStudio.getState().history?.cam?.jobs ?? []).map((j) => j.name);
+    if (await run('cam_job_save', { ...rest, id, name: copyName(job.name, names) }) && operations.length) {
         await run('cam_operations_paste', { job: id, operations, keepNames: true });
     }
 }
