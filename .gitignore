@@ -9,3 +9,4 @@ projects
 .shots
 voices/stt
 .claude/worktrees
+.sessions
