@@ -438,4 +438,40 @@ describe('CAM geometry from picks (kernel)', () => {
             expect(area(open.regions[0].outer)).toBeCloseTo(Math.PI * 25, 0);
         }, SLOW);
     });
+
+    it('gives the machining boundary as the shadow of picked faces seen along the tool, and the loops of picked edges', () => {
+        const boundary = { ...contourOpts, boundary: true };
+        // The pocket floor: its outline with the island's foot as a hole.
+        const floor = camGeometry(plate, TOP, { faces: [FLOOR] }, boundary);
+        expect(floor.problems).toEqual([]);
+        expect(floor.shadows).toHaveLength(1);
+        const [sh] = floor.shadows!;
+        expect(area(sh.outer)).toBeCloseTo(26 * 30 - (4 - Math.PI) * 16, 0);
+        expect(sh.holes).toHaveLength(1);
+        expect(Math.abs(area(sh.holes[0]))).toBeCloseTo(Math.PI * 9, 0);
+        for (const p of sh.outer) {
+            expect(pocketOff(p)).toBeLessThanOrEqual(TOL + 1e-6);
+        }
+        // A round bar lying across the tool: what it covers is a rectangle as wide as the bar.
+        const bar = makeCylinder(5, 20, [0, 10, 0], [1, 0, 0]);
+        const round = camGeometry(bar, TOP, { faces: [{ at: [10, 15, 0], normal: [0, 1, 0] }] }, boundary);
+        expect(round.problems).toEqual([]);
+        expect(round.shadows).toHaveLength(1);
+        expect(area(round.shadows![0].outer)).toBeCloseTo(20 * 10, 0);
+        for (const p of round.shadows![0].outer) {
+            expect(p[0]).toBeGreaterThan(-1e-6);
+            expect(p[0]).toBeLessThan(20 + 1e-6);
+            expect(Math.abs(p[1])).toBeLessThanOrEqual(5 + 1e-6);
+        }
+        // A wall along the tool has no area seen along it; a lost pick is said.
+        const wall = camGeometry(plate, TOP, { faces: [{ at: [50, 10, 0], normal: [1, 0, 0] }, { at: [500, 500, 500] }] }, boundary);
+        expect(wall.problems).toEqual(['Face 1 stands along the tool: seen along it, it has no area', 'Face 2 was not found on the model (it may have changed)']);
+        // The four edges round the top: one closed loop in machine coordinates.
+        const rim = camGeometry(plate, TOP, { faces: [], edges: [[0, 20, 30], [50, 20, 0], [0, 20, -30], [-50, 20, 0]] }, boundary);
+        expect(rim.problems).toEqual([]);
+        expect(rim.chains).toHaveLength(1);
+        expect(rim.chains![0].closed).toBe(true);
+        expect(Math.abs(area(rim.chains![0].points.map((q): P2 => [q[0], q[1]])))).toBeCloseTo(100 * 60, 6);
+        rim.chains![0].points.forEach((q) => expect(q[2]).toBeCloseTo(20, 9));
+    }, SLOW);
 });

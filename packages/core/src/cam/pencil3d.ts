@@ -6,7 +6,7 @@ import { resolveHeights, type JobGeometry, type OperationBase, type Vec3 } from 
 import { checkFeeds, fieldFor, millingTool, new3dBase, refineAlong, runStep, stockLeft, THIN, writeRuns, type Run, type RunContext, shapeRuns } from './link3d';
 import { newPassShaping, type PassShaping } from './passes3d';
 import { pathWriter } from './moves';
-import { limitsOf } from './limits3d';
+import { limitsOf, type StandingStock } from './limits3d';
 import type { Grid } from './simulate';
 import { densify, thinPoints, type Surface3d } from './surface3d';
 import type { Toolpath } from './toolpath';
@@ -22,6 +22,11 @@ export interface PencilParams extends PassShaping {
     stockToLeave: boolean;
     radialStock: number;
     axialStock: number;
+    /**
+     * Added later (absent: 0). The corners are found for the tool grown by this much all round, so fillets up to its
+     * radius plus this are taken for corners too; the passes are then ridden with the tool itself.
+     */
+    overthickness?: number;
 }
 
 export interface PencilOperation extends OperationBase {
@@ -147,7 +152,7 @@ function chains(mask: Uint8Array, nx: number): number[][] {
     return out;
 }
 
-export function pencilToolpath(op: PencilOperation, g: JobGeometry, surface: Surface3d, boundary?: P2[][]): Toolpath {
+export function pencilToolpath(op: PencilOperation, g: JobGeometry, surface: Surface3d, boundary?: P2[][], before?: StandingStock): Toolpath {
     const { profile } = millingTool(op.tool, 'Pencil');
     const p = op.pencil;
     if (!(p.bitangencyAngle > 0) || !(p.bitangencyAngle < 180)) {
@@ -163,15 +168,22 @@ export function pencilToolpath(op: PencilOperation, g: JobGeometry, surface: Sur
     const { field, grid, floor, steps } = fieldFor(surface, profile, radial, axial);
     const tolerance = Math.max(p.tolerance, 0.000001);
     const ctx: RunContext = { field, grid, floor, heights: h, feeds: f, linking: op.linking, step: runStep(grid), tolerance, machineOutside: true,
-        ...limitsOf(op, g, surface, profile.radius, tolerance, boundary, { profile, radial, axial }) };
+        ...limitsOf(op, g, surface, profile.radius, tolerance, boundary, { profile, radial, axial, before }) };
     // The tip height exactly at a point: beside a wall, reading between cells would lift the tool up it.
     const exact = steps.exact!;
 
-    const mask = creaseCells(field, grid, floor, p.bitangencyAngle);
-    thinMask(mask, grid.nx);
-    const centre = (k: number): P2 => [grid.x0 + (k % grid.nx + 0.5) * grid.cellX, grid.y0 + (Math.floor(k / grid.nx) + 0.5) * grid.cellY];
+    const over = p.overthickness ?? 0;
+    if (!(over >= 0)) {
+        throw new Error('The overthickness cannot be less than 0');
+    }
+    // With an overthickness the creases are those of the grown tool's field: its corners are wider fillets.
+    const found = over > 0 ? fieldFor(surface, profile, radial + over, axial) : { field, grid, floor };
+    const mask = creaseCells(found.field, found.grid, found.floor, p.bitangencyAngle);
+    thinMask(mask, found.grid.nx);
+    const fg = found.grid;
+    const centre = (k: number): P2 => [fg.x0 + (k % fg.nx + 0.5) * fg.cellX, fg.y0 + (Math.floor(k / fg.nx) + 0.5) * fg.cellY];
     const lines: Vec3[][] = [];
-    for (const chain of chains(mask, grid.nx)) {
+    for (const chain of chains(mask, fg.nx)) {
         const xy = chain.map(centre);
         // Even out the cell-to-cell steps of a slanting line, wherever that does not lift the tool.
         const smooth = xy.map((q, i): P2 => {

@@ -395,12 +395,22 @@ themselves (`dropExact.ts`, closed form for flat, ball, bull-nose and pointed en
 - Pocket Clearing: tolerance, maximum stepover, maximum stepdown, direction, flat area detection, stock to leave
   (on from the start), ramping angle, ramp clearance height, helical ramp diameter. Level by level from the stock
   top; areas open to the outside are entered from beside the stock, closed ones by a helix.
-- Parallel: tolerance, stepover, pass direction, direction (also both ways), multiple depths, stock to leave.
+- Parallel: tolerance, stepover, pass direction, direction (also both ways), multiple depths, stock to leave, and
+  (2026-12-08) Add perpendicular passes: at each level the same passes again at the pass direction plus 90 degrees.
+  Not built: Machine steep areas (needs the passes' spacing measured across the slope at every point).
 - Contour: tolerance, maximum stepdown, direction, stock to leave. Closed passes at fixed heights; each is entered
-  by a plunge from the feed height.
+  by a plunge from the feed height. 2026-12-08: Order bottom-up (the same levels from the bottom up) and Flat area
+  detection (an extra level at the height of each flat area between top and bottom, plus the axial stock; levels
+  within the tolerance of each other merge). Not built: Machine shallow areas, Machine cusps, Contour offset (the
+  help gives no concrete rule for where the extra passes go).
 - Horizontal: tolerance, maximum stepover, direction, stock to leave. Level faces only, each at its own height.
+  2026-12-08: Axial offset passes (number of stepdowns over each flat area, maximum stepdown apart, the last on the
+  flat; only over the flat's own area, where nothing of the part stands higher, so they cannot cut into it) and
+  Order by depth (every flat at one step before the next step down; otherwise flat by flat).
 - Radial: angular step, angle from and to, inner and outer radius, centre, direction, multiple depths.
-- Spiral: stepover, clockwise, inner and outer radius, centre, from the inside outwards, multiple depths.
+- Spiral: stepover, clockwise, inner and outer radius, centre, from the inside outwards, multiple depths, and
+  (2026-12-08) Spiral mode: Spiral or Circles (closed circles a stepover apart from the inner to the outer radius,
+  keeping clockwise and inside-out). Not built: Spiral with circles (the help does not say where it changes over).
 - Scallop: tolerance, stepover, direction (also both ways), from the inside outwards, limit the number of stepovers.
   Passes run inwards from the part's edge an even distance apart, measured along the surface the tool's tip follows
   (not the part's own). Walls steeper than about 80 degrees are not followed: Contour is for those.
@@ -413,8 +423,10 @@ themselves (`dropExact.ts`, closed form for flat, ball, bull-nose and pointed en
   outline splits around a boss or a hole.
 - Ramp: tolerance, maximum stepdown, direction, stock to leave. Contour's steep-wall finishing with the tool ramping
   down along the wall; each chain is entered by a plunge. Shallow areas and floors are not finished.
-- Pencil: tolerance, bitangency angle, shortest pass kept. One pass along inside corners; no number of stepovers,
-  overthickness or direction, and it does not run down upright corners between two walls.
+- Pencil: tolerance, bitangency angle, shortest pass kept, and (2026-12-08) Overthickness: corners are found for the
+  tool grown by it, so fillets up to its radius plus the overthickness count as corners; the pass is ridden with the
+  real tool. One pass along inside corners; no number of stepovers or stepover (offset passes beside the corner need
+  offsetting along the surface, not built), no direction, and it does not run down upright corners between two walls.
 - Project (2026-12-06): picked edges of the part are followed as the tool sees them from above, the tip riding on the
   part below (placed against the triangles like every other strategy). Tolerance, axial offset (below 0 cuts into
   the part by that much), axial offset passes with maximum roughing stepdown, number of stepdowns and order by depth,
@@ -469,9 +481,14 @@ themselves (`dropExact.ts`, closed form for flat, ball, bull-nose and pointed en
   None, Bounding box (the rectangle of the model's box seen along the tool), Silhouette (the outline of the part seen
   along the tool, holes through it left out: found at the cell centres, placed on the triangles' own edges by halving
   and its corners closed in, so it is true to the operation's tolerance; a sliver of the part narrower than a cell
-  can be missed) and Selection (the closed outlines of sketches of the part ticked in a list, an outline inside
-  another a hole and one inside that an island again; an open line, an outline standing along the tool or a sketch
-  no longer in the part stops the operation with a line saying so). Tool containment: tool inside the boundary (moved
+  can be missed) and Selection (since 2026-12-08 faces and edges picked on the part in a selection box, besides
+  the closed outlines of sketches of the part ticked in a list. A picked face counts with what it covers seen along
+  the tool: its triangles meshed to 0.3 of the tolerance, projected, joined and their outline simplified to 0.7 of it,
+  so the shadow is true to the tolerance; a face standing along the tool has no shadow and is refused. Picked edges
+  must close into loops. Edge and sketch loops count even-odd (an outline inside another a hole and one inside that
+  an island again); the face shadows are added to that area. An open line, an outline or face standing along the
+  tool, a lost pick or a sketch no longer in the part stops the operation with a line saying so; stored as
+  `boundary.faces` [{at, normal}] and `boundary.edges` [points] in the part's frame). Tool containment: tool inside the boundary (moved
   in by the tool's radius), centre on it, or outside it (moved out by the radius, round corners); additional offset
   moves it further out (below 0: in). The result is the area the tool's centre may cut in. Passes are cut exactly
   where they cross it, the cut point placed on the pass and never below the tip's height there; ends carried on by
@@ -487,8 +504,7 @@ themselves (`dropExact.ts`, closed form for flat, ball, bull-nose and pointed en
   angle in degrees, 0 level and 90 upright; only where the surface the tool's tip rides on slopes within the range is
   cut (its steepest slope from tip heights 0.001 mm either side, looked at every cell along a pass and cut where a
   limit is passed to within the tolerance, 0.01 mm at most). Stay-down links may still cross steeper ground. Not
-  built: picking faces or edges of the model as the boundary (sketches stand in for them), Silhouette aperture,
-  Contact point boundary, Contact only, Reverse and tangent propagation.
+  built: Silhouette aperture, Contact point boundary, Contact only, Reverse and tangent propagation.
 - Rest machining (2026-12-07; Parallel, Radial, Scallop, Spiral, Morphed spiral, Pencil, Project, Morph, Contour,
   and since 2026-12-08 Ramp; `limits3d.ts` restArea). Its own tick in the Geometry tab; stored as `rest` {diameter, cornerRadius, stockToLeave},
   absent (or null) meaning off, and with it off every path is as before. Built: the rest material tool given by
@@ -510,9 +526,15 @@ themselves (`dropExact.ts`, closed form for flat, ball, bull-nose and pointed en
   left: the rest material tool reaches everywhere this tool does". Fillets (rounded inside corners) are not taken
   into account in the comparison. Costs about as much again as the operation's own drop: a Parallel on a 40 x 40 mm
   test part at 0.25 mm cells took 2.0 s against 1.0 s. Ramp cuts its outlines to the rest areas as Contour does (see
-  the boundary bullet for what that does to the ramping). Not built for these: the rest material source list (only
-  the rest material tool), the rest tool's taper angle and shoulder length, and the rest material adjustment (ignore
-  cusps, adjustment offset); rest machining on Horizontal and Flow.
+  the boundary bullet for what that does to the ramping). Rest material source (2026-12-08, all of these and the
+  two below): From operations (`rest.source: 'operations'`, the operations above this one in the job ticked in a
+  list under it, `rest.operations` their ids; none ticked stops the operation with a line saying so), From previous
+  operations (all above it) or From a rest material tool. From operations, the stock they leave (the simulation, as
+  for rest roughing below) is mapped onto the planning grid; this tool dropped on that stock and on the part (with
+  its stock to leave) at each cell, a cell is rest where the first is higher by more than the threshold, grown by a
+  cell, and passes are cut to it as above. So cusps an earlier finishing pass left count when taller than the
+  threshold. Not built: the rest tool's taper angle and shoulder length, a rest material file, and the rest material
+  adjustment (ignore cusps, adjustment offset). Horizontal and Flow have no rest machining in the reference.
 - Rest roughing (2026-12-08; Pocket Clearing and Adaptive Clearing; `limits3d.ts` restRough). The Rest machining
   section has a Rest material source list: From previous operations (stored `rest.source: 'previous'`) or From a rest
   material tool (`'tool'`; a saved `rest` without a source means this); the tool fields show only for the tool.
@@ -542,13 +564,44 @@ themselves (`dropExact.ts`, closed form for flat, ball, bull-nose and pointed en
   operation) and 1.0 s (from a rest tool) against 0.7 s for the plain pocket; Adaptive 2.8 s and 3.3 s. On the
   server a 20 x 20 mm part at 0.1 mm cells, an 8 mm pocket then a 4 mm rest pocket, simulation included, planned in
   3.2 s, and in 4 ms again with nothing changed. Not built: From job stock as its own choice (the first operation of a job with From
-  previous operations sees the fresh stock, which is the same thing), From operation(s) with an operation selection,
-  Union of all dependent operations, a rest material file, the rest tool's taper angle and shoulder length, the rest
+  previous operations sees the fresh stock, which is the same thing), Union of all dependent operations, a rest material file, the rest tool's taper angle and shoulder length, the rest
   material adjustment (ignore cusps, adjustment offset); slivers thinner than the threshold beside the tool are not
   counted.
 - Ours: "Also machine beside the part" (off: passes stop at the part's edge), "Centre on the part".
-- Not built in any of them: rest machining from the stock or earlier operations for the finishing strategies, shallow areas, cusp height, smoothing, feed optimisation, leads, holder
-  checks. Multi-axis Flow is not built (3D Flow is 3-axis only).
+- Retraction policy (2026-12-08; Linking tab of Parallel, Radial, Scallop, Spiral, Morphed spiral, Pencil, Project,
+  Morph, Flow, Contour and Ramp; `link3d.ts` linkTo). Where the tool does not stay down between passes: Full
+  retraction (up to the retract height, across, down; the default, and what an operation saved without
+  `linking.retraction` does, move for move), Minimum retraction (straight up to the lowest height at which the tool
+  clears the part all along the straight way across by the safe distance, across, rapid down to the safe distance
+  above the next pass and down at the plunge feedrate) and Shortest path (up by the safe distance, straight across to
+  the safe distance above the next pass where that line keeps the safe distance from the part all the way, otherwise
+  as minimum). The way across is checked against the triangles every quarter of a run step, the part grown by the
+  stock to leave (the safe distance is measured after it, as the help says). Neither goes above the retract height:
+  where that would be needed, full retraction. Safe distance (`linking.safeDistance`, default 2 mm) shows for
+  those two. Maximum stay-down distance is the existing stay-down distance (`keepDown`, `stayDown`; 0 is off), shown
+  on these forms (not Project, which links each picked curve on its own); stay-down links follow the part and
+  retract where they would leave it or climb steeper than 45 degrees, as before. Not built: the transition type and
+  its fields (the help names Straight line / Smooth / Follow surface without saying what decides them), lift height,
+  the ramp type and its fields for finishing passes, entry positions; the policy on Pocket, Horizontal and Adaptive
+  (they keep their own linking).
+- Shaft and holder (2026-12-08; Tool tab of every 3D strategy; `holder3d.ts`). Its own tick (`shaftHolder`, absent
+  or null meaning off, and with it off every path is as before). Mode: Disabled, Trimmed, Detect tool length, Fail
+  on collision; Use shaft and its clearance (default 1 mm), Use holder and its clearance (default 5 mm). The shaft is
+  the tool's body from the shoulder length (at least the flute length) up to the body length, as wide as the shaft
+  diameter (the cutter's when none); the holder the library's holder sections stacked on the body length (cones taken
+  as steps never narrower than they are, at most 0.05 mm too wide). Each piece is checked as an upright cylinder
+  reaching up forever grown by its clearance, dropped exactly on the triangles; so a holder that narrows upward
+  counts as wide as its widest piece below. Measured from the part, not the stock. Planned moves are looked at every
+  half cell. Trimmed: feed moves are cut where the check starts to fail (to within the tolerance, 0.01 mm at most)
+  and the pieces between left out, the tool going up to the retract height, across and down around each gap; a
+  warning says how many mm of cuts are left out; with nothing left the operation stops. Detect tool length: the path
+  is kept and a warning says how much further out of the holder the tool must stand (and the length below the
+  holder that makes), and where the shaft comes too near, which a longer tool does not help. Fail on collision: the
+  operation stops at the first place either comes too near. In every mode a rapid that comes too near is warned of.
+  Not built: Pull away (tilting the tool needs more than 3 axes), the holder drawn in the view, a check against the
+  stock or fixtures (the simulation still reports the holder entering the stock).
+- Not built in any of them: shallow areas, cusp height, smoothing, feed optimisation, leads. Multi-axis Flow is not
+  built (3D Flow is 3-axis only).
 - Toolpaths are kept by the server until an operation's settings, picks, the stock or the part change, since the
   roughing of a large part takes about a minute to work out.
 

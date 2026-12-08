@@ -84,7 +84,7 @@ describe('3D machining boundary and slope', { timeout: 300000 }, () => {
         expect(within(regions, [0, 0], 0)).toBe(true);
         expect(area(regions)).toBeCloseTo(400 - 100 + 16, 6);
         const { g, s } = setup(dome);
-        expect(() => boundaryRegions(bound('selection'), g, s, 3, 0.01, [])).toThrow('Tick the sketches');
+        expect(() => boundaryRegions(bound('selection'), g, s, 3, 0.01, [])).toThrow('Pick faces or edges of the part, or tick sketches');
         // The containment moves the hole's edge too: tool inside the boundary keeps it off the hole by its radius.
         const inside = boundaryRegions(bound('selection', 'inside'), g, s, 1, 0.001, [square(-10, -10, 10, 10), square(-5, -5, 5, 5)])!;
         expect(within(inside, [5.5, 0], 0)).toBe(false);

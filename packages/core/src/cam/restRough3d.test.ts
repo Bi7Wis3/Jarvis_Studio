@@ -182,7 +182,7 @@ describe('3D adaptive clearing within a machining boundary', { timeout: 600000 }
         // It clears up to the boundary's edge at the plate's level, beside the box.
         expect(feedPieces(path, ['cut']).some(({ to }) => to[0] > 4 - 0.1 && Math.abs(to[1]) > 7 && to[2] < 0.6)).toBe(true);
         expect(worstGouge(path, o.tool, boxOnPlate, Math.SQRT2 * RES, 0.08, o.adaptive3d.tolerance).depth).toBeLessThan(1e-3);
-        expect(() => adaptive3dToolpath(o, g, s)).toThrow('Tick the sketches');
+        expect(() => adaptive3dToolpath(o, g, s)).toThrow('Pick faces or edges of the part, or tick sketches');
     });
 });
 
@@ -245,6 +245,6 @@ describe('3D ramp with a machining boundary, slope limits and rest machining', {
         expect(worstGouge(path, o.tool, slotted, Math.SQRT2 * RES, 0.08, o.ramp.tolerance).depth).toBeLessThan(1e-3);
         expect(() => rampToolpath(ramp((x) => {
             x.rest = previous;
-        }), g, s)).toThrow('only built for pocket clearing and adaptive clearing');
+        }), g, s)).toThrow('The stock the earlier operations leave is not known here');
     });
 });

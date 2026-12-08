@@ -3,7 +3,7 @@
 import type { Chain, OperationGeometry, P2 } from './geometry';
 import { resolveHeights, type JobGeometry, type OperationBase, type OperationPicks } from './job';
 import { checkFeeds, fieldFor, limitRuns, millingTool, new3dBase, round4, runsAlong, runStep, stockLeft, tipAt, writeRuns, type Run, type RunContext } from './link3d';
-import { limitsOf } from './limits3d';
+import { limitsOf, type StandingStock } from './limits3d';
 import { checkPassShaping, newPassShaping, shapePasses, type PassShaping } from './passes3d';
 import { pathWriter } from './moves';
 import { densify, type Surface3d } from './surface3d';
@@ -154,7 +154,7 @@ export function morphPasses(first: Chain, second: Chain, p: Pick<MorphParams, 'u
     return passes;
 }
 
-export function morphToolpath(op: MorphOperation, g: JobGeometry, picked: OperationGeometry, surface: Surface3d, boundary?: P2[][]): Toolpath {
+export function morphToolpath(op: MorphOperation, g: JobGeometry, picked: OperationGeometry, surface: Surface3d, boundary?: P2[][], before?: StandingStock): Toolpath {
     const { profile } = millingTool(op.tool, 'Morph');
     // An operation saved before the pass options existed has none: as new.
     const p = { ...newPassShaping(), ...op.morph };
@@ -189,7 +189,7 @@ export function morphToolpath(op: MorphOperation, g: JobGeometry, picked: Operat
     const count = p.axialPasses ? p.stepdowns : 1;
     const w = pathWriter(op.linking);
     let passes: P2[][] | null = null;
-    const limits = limitsOf(op, g, surface, profile.radius, tolerance, boundary, { profile, radial, axial });
+    const limits = limitsOf(op, g, surface, profile.radius, tolerance, boundary, { profile, radial, axial, before });
     let any = false;
     for (let level = count - 1; level >= 0; level--) {
         // Each depth has the tool on the part with that much more left on it.

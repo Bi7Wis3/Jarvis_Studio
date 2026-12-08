@@ -55,6 +55,11 @@ export interface OperationGeometry {
     chains?: Chain[];
     /** Picked faces for flow passes. */
     flowFaces?: FlowFace[];
+    /**
+     * Picked faces of a machining boundary seen along the tool: their shadows joined, each area an outline
+     * (counter-clockwise) with its holes (clockwise). The picked edges come back as `chains`.
+     */
+    shadows?: { outer: P2[]; holes: P2[][] }[];
     /** Picks that could not be used, each with the reason. */
     problems: string[];
 }

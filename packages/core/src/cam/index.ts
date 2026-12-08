@@ -45,3 +45,4 @@ export { newAdaptive3dOperation, adaptive3dToolpath, type Adaptive3dOperation, t
 export * from './machine';
 export * from './manager';
 export * from './turnAll';
+export * from './holder3d';

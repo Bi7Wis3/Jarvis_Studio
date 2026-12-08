@@ -263,7 +263,15 @@ export interface Linking {
     sameAsLeadIn: boolean;
     leadOutRadius: number;
     transition: typeof TRANSITIONS[number];
+    // Added later (3D strategies): absent on operations saved before them, which then link as they did (full retraction).
+    /** How the tool goes between passes it does not stay down between (link3d.ts linkTo). */
+    retraction?: typeof RETRACTIONS[number];
+    /** Least distance kept from the part (with its stock to leave) on minimum retraction and shortest path moves. */
+    safeDistance?: number;
 }
+
+/** Up to the retract height; up only as high as the way across needs; straight across a safe distance above the part. */
+export const RETRACTIONS = ['full', 'minimum', 'shortest'] as const;
 
 export const BOUNDARY_MODES = ['none', 'box', 'silhouette', 'selection'] as const;
 export const BOUNDARY_CONTAINMENTS = ['inside', 'center', 'outside'] as const;
@@ -278,6 +286,10 @@ export interface MachiningBoundary {
     offset: number;
     /** Ids of the sketch steps whose closed outlines make the boundary (selection). */
     sketches?: string[];
+    /** Faces of the part whose outline seen along the tool is part of the boundary (selection), as picked. */
+    faces?: { at: Vec3; normal?: Vec3 }[];
+    /** Edges of the part that make closed loops of the boundary (selection), each by the point halfway along it. */
+    edges?: Vec3[];
 }
 
 /** Only where the surface under the tool slopes within these angles (degrees from level) is cut. */
@@ -287,7 +299,7 @@ export interface SlopeLimit {
     to: number;
 }
 
-export const REST_SOURCES = ['tool', 'previous'] as const;
+export const REST_SOURCES = ['tool', 'previous', 'operations'] as const;
 
 /**
  * Rest machining: cut only where a larger tool, given by its end, could not reach and left material (limits3d.ts).
@@ -295,8 +307,10 @@ export const REST_SOURCES = ['tool', 'previous'] as const;
  * take the rest material from the stock the job's earlier operations leave instead (source 'previous').
  */
 export interface RestMachining {
-    /** Absent: 'tool'. */
+    /** Absent: 'tool'. 'operations': the stock the chosen earlier operations alone leave. */
     source?: typeof REST_SOURCES[number];
+    /** Ids of the operations whose cuts make the rest material ('operations'). */
+    operations?: string[];
     diameter: number;
     cornerRadius: number;
     stockToLeave: number;
@@ -317,6 +331,20 @@ export interface OperationBase extends OperationFlags {
     slope?: SlopeLimit;
     /** 3D finishing strategies only; off when absent (null: taken off in a form). */
     rest?: RestMachining | null;
+    /** 3D strategies: the tool's shaft and holder kept clear of the part (holder3d.ts); off when absent or null. */
+    shaftHolder?: ShaftHolder | null;
+}
+
+export const HOLDER_MODES = ['disabled', 'trim', 'detect', 'fail'] as const;
+
+/** What a 3D strategy does where the tool's shaft or holder would come nearer the part than its clearance. */
+export interface ShaftHolder {
+    /** Nothing; leave out those pieces of the passes; report how far the tool must stick out; stop with an error. */
+    mode: typeof HOLDER_MODES[number];
+    useShaft: boolean;
+    shaftClearance: number;
+    useHolder: boolean;
+    holderClearance: number;
 }
 
 export interface FaceOperation extends OperationBase {

@@ -5,6 +5,7 @@ import { effectivePart, type Part } from '@jarvis/core';
 import {
     defaultTurning, DRILL_CYCLES, DRILL_LATER, isTapping, tapPitch, tapsRightHand, feedPerTooth, isTurnOperation, isTurnType, num, FILLET_TYPES, hasPassOptions, newPassShaping, onFaces, onLines, onSurface, OPERATION_KINDS, ownSettings, rpmForSurfaceSpeed, surfaceSpeed, unitScale,
     type MillOperation, type MillOperationType, newBoundary, newRest, newSlope, takesBoundary, takesRest, takesRestSource, takesSlope, type MachiningBoundary, type RestMachining, type SlopeLimit,
+    newShaftHolder, takesShaftHolder, type ShaftHolder,
     type CamJob, type CamOperation, type ContourLead, type ContourOperation, type DrillOperation, type FaceOperation, type Height, type HeightName,
     type AdaptiveOperation, type BoreOperation, type CircularOperation, type ChamferOperation, type SlotOperation, type ThreadOperation, type TraceOperation, type ProjectOperation, type MorphOperation, type FlowOperation, type Machine, newMachine, type PocketOperation,
     newFeedOptimization, type FeedOptimization, type StepdownOptions, type Vec3, type PickedPoint, type StayDownOptions,
@@ -355,13 +356,16 @@ function GeometryPicks({ editing, op, set }: { editing: Editing; op: DrillOperat
     const field = useMemo((): Field => ({ key: 'faces', label: WHAT[op.type].box, kind: 'pick', entities: op.type === 'drill' ? ['edge', 'face', 'vertex'] : op.type === 'trace' || onLines(op) ? ['edge'] : onFaces(op) ? ['face'] : ['edge', 'face'], multi: true }), [op.type]);
     const tool = useMemo(() => ({ id: `cam-${op.type}-geometry`, label: field.label, icon: '' }) as ToolDef, [op.type]);
     const ctx = useMemo((): Ctx => ({ part, project: null, edit: null }), [part]);
-    // A contour's tab positions are a second box, filled while its Tabs section asks for points.
+    // A contour's tab positions are a second box, filled while its Tabs section asks for points; a selection
+    // machining boundary another, in the Machining boundary section.
     const tabsAtPoints = op.type === 'contour2d' && !!op.contour.tabs && op.contour.tabPositioning === 'points';
-    const fields = useMemo(() => tabsAtPoints ? [field, TAB_FIELD] : [field], [field, tabsAtPoints]);
+    const bounded = takesBoundary(op) && op.boundary?.mode === 'selection';
+    const fields = useMemo(() => [field, ...(tabsAtPoints ? [TAB_FIELD] : []), ...(bounded ? [BOUNDARY_FIELD] : [])], [field, tabsAtPoints, bounded]);
     const values = useMemo((): Values => ({
         faces: [...itemsOf(op.geometry.edges, op.geometry.faces), ...(op.geometry.points ?? []).map((at): PickItem => ({ kind: 'vertex', at: [...at] }))],
         tabPoints: op.type === 'contour2d' ? tabItems(op) : [],
-    }), [op.geometry, op.type === 'contour2d' ? op.contour.tabPoints : null]);
+        boundaryPicks: boundaryItems(op.boundary),
+    }), [op.geometry, op.type === 'contour2d' ? op.contour.tabPoints : null, op.boundary]);
     const put = (items: Values[string]) => set({
         geometry: {
             ...op.geometry,
@@ -374,6 +378,8 @@ function GeometryPicks({ editing, op, set }: { editing: Editing; op: DrillOperat
             put(next.faces);
         } else if (op.type === 'contour2d' && next.tabPoints !== values.tabPoints) {
             set({ contour: { ...op.contour, tabPoints: tabPicks(next.tabPoints as PickItem[]) } });
+        } else if (bounded && next.boundaryPicks !== values.boundaryPicks) {
+            set({ boundary: { ...newBoundary(), ...op.boundary, ...boundaryPicks(next.boundaryPicks as PickItem[]) } });
         }
     });
     return (
@@ -421,7 +427,49 @@ function SketchPicks({ editing, op, set }: { editing: Editing; op: TraceOperatio
     );
 }
 
+/** The selection box of a selection machining boundary: faces (their shadow seen along the tool) and edges (closed loops). */
+const BOUNDARY_FIELD: Field = { key: 'boundaryPicks', label: 'Boundary', kind: 'pick', entities: ['edge', 'face'], multi: true, pickWhat: 'faces or the edges of closed loops' };
+const boundaryItems = (b: MachiningBoundary | undefined): PickItem[] => itemsOf(b?.edges, b?.faces);
+const boundaryPicks = (items: PickItem[]): Pick<MachiningBoundary, 'faces' | 'edges'> => ({ faces: faceRefs(items), edges: edgePoints(items) });
+
+/** Publishes the boundary's selection box to the view, for a strategy with nothing else to pick. */
+function BoundaryBox({ editing, op, put }: { editing: Editing; op: MillOperation; put: (change: Partial<MachiningBoundary>) => void }) {
+    const part = useStudio((s) => s.history?.parts.find((p) => p.id === editing.job.part) ?? null);
+    const tool = useMemo(() => ({ id: `cam-${op.type}-boundary`, label: 'Machining boundary', icon: '' }) as ToolDef, [op.type]);
+    const ctx = useMemo((): Ctx => ({ part, project: null, edit: null }), [part]);
+    const fields = useMemo(() => [BOUNDARY_FIELD], []);
+    const values = useMemo((): Values => ({ boundaryPicks: boundaryItems(op.boundary) }), [op.boundary]);
+    usePickBoxes(tool, ctx, fields, values, (next) => {
+        if (next.boundaryPicks !== values.boundaryPicks) {
+            put(boundaryPicks(next.boundaryPicks as PickItem[]));
+        }
+    });
+    return null;
+}
+
+/** The operations above this one in the job that cut (milling operations), for rest material from chosen ones. */
+function operationsAbove(editing: Editing): { id: string; name: string }[] {
+    const all = editing.job.operations;
+    const at = editing.operation ? all.findIndex((o) => o.id === editing.operation!.id) : -1;
+    return (at >= 0 ? all.slice(0, at) : all).filter((o) => !isTurnOperation(o) && o.type !== 'manualNc').map((o) => ({ id: o.id, name: o.name }));
+}
+
 /** The machining boundary and slope limits of a 3D strategy: where it may cut, seen along the tool. */
+/** Passes options added after operations were first saved: shown with these (off) values until changed. */
+const LATER_PASSES: Partial<Record<string, Record<string, number | boolean | string>>> = {
+    parallel3d: { perpendicularPasses: false },
+    contour3d: { orderBottomUp: false, flatAreaDetection: false },
+    horizontal3d: { axialPasses: false, maxStepdown: 1, stepdowns: 1, orderByDepth: false },
+    spiral3d: { spiralMode: 'spiral' },
+    pencil3d: { overthickness: 0 },
+};
+
+/** The 3D strategies that link their passes by the retraction policy (link3d.ts linkTo). */
+const RETRACTING: readonly string[] = ['parallel3d', 'radial3d', 'scallop3d', 'pencil3d', 'spiral3d', 'morphedSpiral3d', 'morph3d', 'flow3d', 'project3d', 'contour3d', 'ramp3d'];
+
+/** The roughing strategies: rest material from earlier operations is cleared level by level. */
+const REST_SOURCE_ROUGH: readonly string[] = ['pocket3d', 'adaptive3d'];
+
 function Limits({ editing, op, set }: { editing: Editing; op: MillOperation; set: (change: Partial<CamOperation>) => void }) {
     const parts = useStudio((s) => s.history?.parts);
     const raw = parts?.find((p) => p.id === editing.job.part);
@@ -433,8 +481,10 @@ function Limits({ editing, op, set }: { editing: Editing; op: MillOperation; set
     // Off is saved as null, so the server takes it off; first ticked it starts from twice the tool's diameter.
     const r = op.rest ?? newRest(num(op.tool.body, 'diameter') * unitScale(op.tool));
     const putRest = (change: Partial<RestMachining>) => set({ rest: { ...r, ...change } });
-    // Rest material from a tool: always outside pocket and adaptive clearing, where it is a choice.
-    const fromTool = !takesRestSource(op) || r.source !== 'previous';
+    const fromTool = !takesRestSource(op) || (r.source ?? 'tool') === 'tool';
+    const above = operationsAbove(editing);
+    const restOps = r.operations ?? [];
+    const chooseOp = (id: string, on: boolean) => putRest({ operations: on ? [...restOps.filter((x) => x !== id), id] : restOps.filter((x) => x !== id) });
     const chosen = b.sketches ?? [];
     const gone = chosen.filter((id) => !sketches.some((f) => f.id === id));
     const choose = (id: string, on: boolean) => putBoundary({ sketches: on ? [...chosen.filter((x) => x !== id), id] : chosen.filter((x) => x !== id) });
@@ -447,10 +497,13 @@ function Limits({ editing, op, set }: { editing: Editing; op: MillOperation; set
                 {b.mode === 'silhouette' && <p className="tb-note">The outline of the part seen along the tool. Holes through the part are not part of it.</p>}
                 {b.mode === 'selection' && (
                     <>
+                        {!('geometry' in op) && <BoundaryBox editing={editing} op={op} put={putBoundary} />}
+                        <div className="cam-model-box">
+                            <PickList field={BOUNDARY_FIELD} values={{ boundaryPicks: boundaryItems(op.boundary) }} change={(_key, items) => putBoundary(boundaryPicks(items as PickItem[]))} />
+                        </div>
                         {sketches.map((f) => <CheckField key={f.id} label={featureName(f)} value={chosen.includes(f.id)} onChange={(on) => choose(f.id, on)} />)}
                         {gone.map((id) => <CheckField key={id} label="A sketch no longer in the part (untick to drop it)" value onChange={() => choose(id, false)} />)}
-                        {!sketches.length && <p className="tb-note">This part has no sketches.</p>}
-                        <p className="tb-note">Tick the sketches whose closed outlines bound the area. An outline inside another is a hole. Picking faces or edges of the part as the boundary is not built yet.</p>
+                        <p className="tb-note">Click faces of the part: the area is what they cover seen along the tool. Click edges that close into loops, or tick sketches with closed outlines: an outline inside another is a hole.</p>
                     </>
                 )}
                 {b.mode !== 'none' && (
@@ -472,8 +525,10 @@ function Limits({ editing, op, set }: { editing: Editing; op: MillOperation; set
                 <Section title="Rest machining" tick={!!op.rest} onTick={(on) => set({ rest: on ? r : null })}>
                     {takesRestSource(op) && (
                         <SelectField label="Rest material source" value={r.source ?? 'tool'} onChange={(source) => putRest({ source: source as RestMachining['source'] })}
-                            options={[['previous', 'From previous operations'], ['tool', 'From a rest material tool']]} />
+                            options={[['operations', 'From operations'], ['previous', 'From previous operations'], ['tool', 'From a rest material tool']]} />
                     )}
+                    {r.source === 'operations' && above.map((o) => <CheckField key={o.id} label={o.name} value={restOps.includes(o.id)} onChange={(on) => chooseOp(o.id, on)} />)}
+                    {r.source === 'operations' && !above.length && <p className="tb-note">There is no operation above this one in the job.</p>}
                     {fromTool && (
                         <>
                             <NumberField label="Rest material tool diameter" unit="mm" value={r.diameter} onChange={(diameter) => putRest({ diameter })} />
@@ -482,9 +537,9 @@ function Limits({ editing, op, set }: { editing: Editing; op: MillOperation; set
                         </>
                     )}
                     {fromTool
-                        ? <p className="tb-note">Only where an earlier, larger tool could not reach and left material is cut. Corner radius 0 is a flat end mill, half the diameter a ball. The stock to leave is what that tool left on walls and floors.{takesRestSource(op) ? '' : ' Taking the rest material from the stock, from earlier operations or from a file is not built for this strategy.'}</p>
-                        : <p className="tb-note">Only the stock still standing after the operations above this one in the job (those not suppressed) is cleared, as the simulation works it out on its grid.</p>}
-                    {takesRestSource(op) && <p className="tb-note">Choosing single operations, a rest material file, the tool's taper angle and shoulder length, and the rest material adjustment are not built yet.</p>}
+                        ? <p className="tb-note">Only where an earlier, larger tool could not reach and left material is cut. Corner radius 0 is a flat end mill, half the diameter a ball. The stock to leave is what that tool left on walls and floors.</p>
+                        : <p className="tb-note">Only the stock still standing after {r.source === 'operations' ? 'the ticked operations' : 'the operations above this one in the job'} (those not suppressed) is {REST_SOURCE_ROUGH.includes(op.type) ? 'cleared' : 'cut where this tool would take more than the tolerance of it'}, as the simulation works it out on its grid.{REST_SOURCE_ROUGH.includes(op.type) ? '' : ' Cusps an earlier finishing pass left count too.'}</p>}
+                    <p className="tb-note">A rest material file, the tool's taper angle and shoulder length, and the rest material adjustment are not built yet.</p>
                 </Section>
             )}
         </>
@@ -602,13 +657,30 @@ function OperationForm({ editing }: { editing: Editing }) {
         </Section>
     );
     const directions: [string, string][] = [['climb', 'Climb'], ['conventional', 'Conventional']];
+    // The 3D finishing strategies' retraction policy, safe distance and stay-down distance (link3d.ts linkTo).
+    const retracting = RETRACTING.includes(op.type);
+    const policy = l.retraction ?? 'full';
     const rapids = (
         <Section title="Linking">
+            {retracting && <SelectField label="Retraction policy" value={policy} onChange={(v) => linking({ retraction: v as typeof policy, safeDistance: l.safeDistance ?? 2 })}
+                options={[['full', 'Full retraction'], ['minimum', 'Minimum retraction'], ['shortest', 'Shortest path']]} />}
             <SelectField label="High feedrate mode" value={l.rapidMode} onChange={(v) => linking({ rapidMode: v as typeof l.rapidMode })}
                 options={[['preserve', 'Preserve rapid movement'], ['axial-radial', 'Preserve axial and radial rapid movement'], ['axial', 'Preserve axial rapid movement'],
                     ['radial', 'Preserve radial rapid movement'], ['single', 'Preserve single axis rapid movement'], ['always', 'Always use high feed']]} />
             {l.rapidMode !== 'preserve' && rate('High feedrate', l.highFeed, (highFeed) => linking({ highFeed }))}
             <CheckField label="Allow rapid retract" value={l.rapidRetract} onChange={(rapidRetract) => linking({ rapidRetract })} />
+            {retracting && policy !== 'full' && mm('Safe distance', l.safeDistance ?? 2, (safeDistance) => linking({ safeDistance: Math.max(0, safeDistance) }))}
+            {retracting && op.type !== 'project3d' && mm('Maximum stay-down distance', l.keepDown ? l.stayDown : 0, (v) => linking({ keepDown: v > 0, stayDown: Math.max(0, v) }))}
+            {retracting && (
+                <p className="tb-note">
+                    {op.type === 'project3d' ? '' : 'Between passes no farther apart than the stay-down distance the tool stays down, following the part; otherwise, '}
+                    {op.type === 'project3d' ? 'Between passes ' : ''}
+                    {policy === 'full' ? 'it goes up to the retract height, across and down again.'
+                        : policy === 'minimum' ? 'it goes straight up only as high as the way across needs to clear the part by the safe distance, across, and down.'
+                            : 'it goes up by the safe distance and straight across to the next pass where that line keeps the safe distance from the part, otherwise as minimum retraction.'}
+                    {policy === 'full' ? '' : ' Never above the retract height.'}
+                </p>
+            )}
             {op.type === 'face' && <CheckField label="Keep tool down" value={l.keepDown} onChange={(keepDown) => linking({ keepDown })} />}
             {op.type === 'face' && l.keepDown && mm('Maximum stay-down distance', l.stayDown, (stayDown) => linking({ stayDown }))}
             {(op.type === 'contour2d' || op.type === 'pocket2d') && (() => {
@@ -647,6 +719,36 @@ function OperationForm({ editing }: { editing: Editing }) {
                         <div className="cam-op-tool"><ToolPreview tool={op.tool} /></div>
                         <SelectField label="Coolant" value={f.coolant || 'disabled'} options={COOLANTS} onChange={(coolant) => feeds({ coolant })} />
                     </Section>
+                    {takesShaftHolder(op) && (() => {
+                        // Off is saved as null, so the server takes it off.
+                        const sh = op.shaftHolder ?? newShaftHolder();
+                        const put = (change: Partial<ShaftHolder>) => set({ shaftHolder: { ...sh, ...change } });
+                        const k = unitScale(op.tool);
+                        const shaft = num(op.tool.body, 'body-length') > Math.max(num(op.tool.body, 'shoulder-length'), num(op.tool.body, 'flute-length'));
+                        const holder = !!op.tool.holder?.sections.length;
+                        return (
+                            <Section title="Shaft & holder" tick={!!op.shaftHolder} onTick={(on) => set({ shaftHolder: on ? sh : null })}>
+                                <SelectField label="Shaft and holder mode" value={sh.mode} onChange={(v) => put({ mode: v as ShaftHolder['mode'] })}
+                                    options={[['disabled', 'Disabled'], ['trim', 'Trimmed'], ['detect', 'Detect tool length'], ['fail', 'Fail on collision']]} />
+                                {sh.mode !== 'disabled' && (
+                                    <>
+                                        <CheckField label="Use shaft" value={sh.useShaft} onChange={(useShaft) => put({ useShaft })} />
+                                        {sh.useShaft && mm('Shaft clearance', sh.shaftClearance, (shaftClearance) => put({ shaftClearance: Math.max(0, shaftClearance) }))}
+                                        <CheckField label="Use holder" value={sh.useHolder} onChange={(useHolder) => put({ useHolder })} />
+                                        {sh.useHolder && mm('Holder clearance', sh.holderClearance, (holderClearance) => put({ holderClearance: Math.max(0, holderClearance) }))}
+                                        <p className="tb-note">
+                                            {sh.mode === 'trim' ? 'Cuts where the shaft or holder would come nearer the part than its clearance are left out; the tool goes up and across around them.'
+                                                : sh.mode === 'detect' ? 'The toolpath is kept; its warnings say how much further out of the holder the tool must stand for the holder to keep its clearance.'
+                                                    : 'Planning stops where the shaft or holder would come nearer the part than its clearance.'}
+                                            {' '}The shaft runs from the shoulder up to the holder ({Number((num(op.tool.body, 'body-length') * k).toFixed(4))} mm above the tip).
+                                            {!shaft && sh.useShaft ? ' This tool has no length below the holder above its shoulder, so there is no shaft to check.' : ''}
+                                            {!holder && sh.useHolder ? ' This tool has no holder in the library, so there is no holder to check.' : ''}
+                                        </p>
+                                    </>
+                                )}
+                            </Section>
+                        );
+                    })()}
                     <Section title="Feed & speed">
                         {mm('Spindle speed', f.rpm, (rpm) => feeds({ rpm }), 'rpm')}
                         <NumberField label="Surface speed" unit="m/min" decimals={4} value={surfaceSpeed(d, f.rpm, 'millimeters')} onChange={(v) => feeds({ rpm: rpmForSurfaceSpeed(d, v, 'millimeters') })} />
@@ -779,7 +881,7 @@ function OperationForm({ editing }: { editing: Editing }) {
             {tab === 'passes' && op.type === 'drill' && <DrillCycle op={op} set={set} />}
             {tab === 'passes' && (onSurface(op) || onLines(op) || onFaces(op)) && (() => {
                 // An operation saved before the pass options existed shows them as new.
-                const p = { ...(hasPassOptions(op) ? newPassShaping() : {}), ...ownSettings(op) } as Record<string, number | boolean | string>;
+                const p = { ...(hasPassOptions(op) ? newPassShaping() : {}), ...LATER_PASSES[op.type], ...ownSettings(op) } as Record<string, number | boolean | string>;
                 const key = OPERATION_KINDS[op.type].key;
                 const put = (change: Record<string, number | boolean | string>) => set({ [key]: { ...p, ...change } } as Partial<CamOperation>);
                 const has = (name: string) => name in p;
@@ -799,6 +901,9 @@ function OperationForm({ editing }: { editing: Editing }) {
                             {has('isoDirection') && <NumberField label="Number of stepovers" unit="" decimals={0} value={p.numberOfStepovers as number} onChange={(v) => put({ numberOfStepovers: Math.max(1, Math.round(v)) })} />}
                             {number('passExtension', 'Pass extension')}
                             {number('passAngle', 'Pass direction', 'deg')}
+                            {tick('perpendicularPasses', 'Add perpendicular passes')}
+                            {has('spiralMode') && <SelectField label="Spiral mode" value={p.spiralMode as string} onChange={(v) => put({ spiralMode: v })}
+                                options={[['spiral', 'Spiral'], ['circles', 'Circles']]} />}
                             {number('angularStep', 'Angular step', 'deg')}
                             {number('angleFrom', 'Angle from', 'deg')}
                             {number('angleTo', 'Angle to', 'deg')}
@@ -811,6 +916,7 @@ function OperationForm({ editing }: { editing: Editing }) {
                             {has('direction') && <SelectField label="Direction" value={p.direction as string} onChange={(v) => put({ direction: v })}
                                 options={op.type === 'parallel3d' || op.type === 'radial3d' || op.type === 'scallop3d' ? [...directions, ['both', 'Both ways']] : directions} />}
                             {tick('linkFromInsideToOutside', 'From the inside outwards')}
+                            {tick('orderBottomUp', 'Order bottom-up')}
                             {tick('multipleDepths', 'Multiple depths')}
                             {number('axialOffset', 'Axial offset')}
                             {tick('axialPasses', 'Axial offset passes')}
@@ -827,6 +933,7 @@ function OperationForm({ editing }: { editing: Editing }) {
                             {has('numberOfStepovers') && p.limitStepovers && number('numberOfStepovers', 'Number of stepovers', '')}
                             {number('bitangencyAngle', 'Bitangency angle', 'deg')}
                             {number('minimumLength', 'Shortest pass kept')}
+                            {number('overthickness', 'Overthickness')}
                             {tick('flatAreaDetection', 'Flat area detection')}
                             {tick('machineOutside', 'Also machine beside the part')}
                         </Section>

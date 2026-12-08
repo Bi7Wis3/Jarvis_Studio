@@ -1,12 +1,12 @@
 // 3D horizontal: finds the flat areas of the part and clears each at its own height, like the floor of a pocket.
 
 import { resolveHeights, type JobGeometry, type OperationBase } from './job';
-import { areaLoops, cutAreaLoops } from './clear3d';
+import { areaLoops, cutAreaLoops, type AreaLoop } from './clear3d';
 import { checkFeeds, fieldFor, leave, millingTool, new3dBase, round4, stockLeft } from './link3d';
 import type { P2 } from './geometry';
 import { boundaryRegions } from './limits3d';
 import { pathWriter } from './moves';
-import { offsetRegions } from './offset';
+import { offsetRegions, type Region2 } from './offset';
 import { combineRegions, levelRegions, maskRegions, type Surface3d } from './surface3d';
 import type { Toolpath } from './toolpath';
 import type { CamTool } from './tools';
@@ -20,6 +20,13 @@ export interface HorizontalParams {
     stockToLeave: boolean;
     radialStock: number;
     axialStock: number;
+    // Added later: absent on operations saved before them, which then cut as they did.
+    /** Axial offset passes: `stepdowns` passes over each flat area, `maxStepdown` apart, the last at the flat. */
+    axialPasses?: boolean;
+    maxStepdown?: number;
+    stepdowns?: number;
+    /** With axial offset passes: every flat at one step before the next step down (otherwise flat by flat). */
+    orderByDepth?: boolean;
 }
 
 export interface HorizontalOperation extends OperationBase {
@@ -124,7 +131,20 @@ export function horizontalToolpath(op: HorizontalOperation, g: JobGeometry, surf
     const reverse = (p.direction === 'climb') !== f.clockwise;
     const allowed = boundaryRegions(op.boundary, g, surface, profile.radius, tolerance, boundary);
 
+    // Axial offset passes: heights above each flat, highest first, the last the flat itself.
+    const passes = p.axialPasses ? p.stepdowns ?? 1 : 1;
+    if (p.axialPasses) {
+        if (!Number.isInteger(passes) || passes < 1 || passes > 1000) {
+            throw new Error('The number of stepdowns must be a whole number from 1 to 1000');
+        }
+        if (!((p.maxStepdown ?? 0) > 0)) {
+            throw new Error('The maximum roughing stepdown must be more than 0');
+        }
+    }
+    const offsets = Array.from({ length: passes }, (_, i) => (passes - 1 - i) * (p.axialPasses ? p.maxStepdown! : 0));
+
     const w = pathWriter(op.linking);
+    const jobs: { z: number; r: Region2; loops: AreaLoop[] }[] = [];
     for (const area of flatAreas(padded)) {
         const z = area.z + axial;
         if (area.z < h.bottom - 1e-9 || area.z > h.top + 1e-9) {
@@ -141,9 +161,24 @@ export function horizontalToolpath(op: HorizontalOperation, g: JobGeometry, surf
             const loops = areaLoops(r, p.stepover, flatR * (1 - 1e-6), tolerance, false)
                 .map((l) => reverse ? { ...l, pts: [...l.pts].reverse() } : l);
             if (loops.length) {
-                cutAreaLoops(w, h, f, r, loops, z, () => null);
+                jobs.push({ z, r, loops });
             }
         }
+    }
+    // Every area is one the tool reaches at its flat's height (the field there is no higher), so it is clear higher up
+    // too. Heights above the top height cut nothing and are left out.
+    const cutAt = (job: typeof jobs[number], dz: number) => {
+        if (dz === 0 || job.z + dz <= h.top + 1e-9) {
+            if (job.z + dz > h.retract + 1e-9) {
+                throw new Error('An axial offset pass lies above the retract height');
+            }
+            cutAreaLoops(w, h, f, job.r, job.loops, job.z + dz, () => null);
+        }
+    };
+    if (p.axialPasses && p.orderByDepth) {
+        offsets.forEach((dz) => jobs.forEach((job) => cutAt(job, dz)));
+    } else {
+        jobs.forEach((job) => offsets.forEach((dz) => cutAt(job, dz)));
     }
     leave(w, h, f);
     return w.done();

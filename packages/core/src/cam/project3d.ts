@@ -2,8 +2,8 @@
 
 import type { OperationGeometry, P2 } from './geometry';
 import { resolveHeights, type JobGeometry, type OperationBase, type OperationPicks, type Vec3 } from './job';
-import { checkFeeds, enterAt, fieldFor, leave, limitRuns, millingTool, new3dBase, NO_REST_PASS, round4, runsAlong, runStep, stockLeft, tipAt, type RunContext } from './link3d';
-import { limitsOf } from './limits3d';
+import { checkFeeds, fieldFor, leave, limitRuns, linkTo, millingTool, new3dBase, NO_REST_PASS, round4, runsAlong, runStep, stockLeft, tipAt, type RunContext } from './link3d';
+import { limitsOf, type StandingStock } from './limits3d';
 import { checkPassShaping, leadArc, leadOutArc, newPassShaping, shapePasses, type PassShaping } from './passes3d';
 import { pathWriter, where } from './moves';
 import { densify, type Surface3d } from './surface3d';
@@ -64,7 +64,7 @@ export function projectOffsets(p: ProjectParams): number[] {
     return Array.from({ length: count }, (_, i) => p.axialOffset + (count - 1 - i) * (p.axialPasses ? p.maxStepdown : 0));
 }
 
-export function projectToolpath(op: ProjectOperation, g: JobGeometry, picked: OperationGeometry, surface: Surface3d, boundary?: P2[][]): Toolpath {
+export function projectToolpath(op: ProjectOperation, g: JobGeometry, picked: OperationGeometry, surface: Surface3d, boundary?: P2[][], before?: StandingStock): Toolpath {
     const { profile } = millingTool(op.tool, 'Project');
     // An operation saved before the pass options existed has none: as new.
     const p = { ...newPassShaping(), ...op.project };
@@ -93,7 +93,7 @@ export function projectToolpath(op: ProjectOperation, g: JobGeometry, picked: Op
     const { field, grid, floor } = fieldFor(surface, profile, radial, axial, filletRadius(p));
     const tolerance = Math.max(p.tolerance, 0.000001);
     const ctx: RunContext = { field, grid, floor, heights: h, feeds: f, linking: op.linking, step: runStep(grid), tolerance, machineOutside: false,
-        ...limitsOf(op, g, surface, profile.radius, tolerance, boundary, { profile, radial, axial }) };
+        ...limitsOf(op, g, surface, profile.radius, tolerance, boundary, { profile, radial, axial, before }) };
 
     // Each line on the part: the edges seen from above, with the tip's height below every point.
     let lines: Vec3[][] = [];
@@ -173,7 +173,7 @@ export function projectToolpath(op: ProjectOperation, g: JobGeometry, picked: Op
             w.feed('plunge', start, f.plunge);
         } else {
             const arc = leadArc(run, p.leadInRadius, tolerance, h.retract, below);
-            enterAt(w, h, f, arc[0] ?? start);
+            linkTo(w, ctx, arc[0] ?? start);
             [...arc.slice(1), ...(arc.length ? [start] : [])].forEach((q) => w.feed('lead', q, f.leadIn));
         }
         run.slice(1).forEach((q) => w.feed('cut', q, f.cutting));

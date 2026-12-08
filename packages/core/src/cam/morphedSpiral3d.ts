@@ -6,7 +6,7 @@ import type { P2 } from './geometry';
 import { resolveHeights, type JobGeometry, type OperationBase } from './job';
 import { checkFeeds, fieldFor, millingTool, new3dBase, round4, runsAlong, runStep, stockLeft, writeRuns, type Run, type RunContext } from './link3d';
 import { pathWriter } from './moves';
-import { limitsOf } from './limits3d';
+import { limitsOf, type StandingStock } from './limits3d';
 import { loopLength, regionLoops, startNearest, toLoops, toSegment } from './offset';
 import { surfaceDistance } from './scallop3d';
 import { densify, levelRegions, type Surface3d } from './surface3d';
@@ -88,7 +88,7 @@ interface Loop {
     used: boolean;
 }
 
-export function morphedSpiralToolpath(op: MorphedSpiralOperation, g: JobGeometry, surface: Surface3d, boundary?: P2[][]): Toolpath {
+export function morphedSpiralToolpath(op: MorphedSpiralOperation, g: JobGeometry, surface: Surface3d, boundary?: P2[][], before?: StandingStock): Toolpath {
     const { profile } = millingTool(op.tool, 'Morphed spiral');
     const p = op.morphedSpiral;
     if (!(p.stepover > 0)) {
@@ -101,7 +101,7 @@ export function morphedSpiralToolpath(op: MorphedSpiralOperation, g: JobGeometry
     const { field, grid, floor } = fieldFor(surface, profile, radial, axial);
     const tolerance = Math.max(p.tolerance, 0.000001);
     const ctx: RunContext = { field, grid, floor, heights: h, feeds: f, linking: op.linking, step: runStep(grid), tolerance, machineOutside: true,
-        ...limitsOf(op, g, surface, profile.radius, tolerance, boundary, { profile, radial, axial }) };
+        ...limitsOf(op, g, surface, profile.radius, tolerance, boundary, { profile, radial, axial, before }) };
 
     const N = grid.nx * grid.ny;
     const area = new Uint8Array(N);

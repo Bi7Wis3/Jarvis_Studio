@@ -34,6 +34,11 @@ export interface CamGeometryOptions {
     flow?: boolean;
     /** True for a chamfer: a loop at the foot of a wall (an inside corner) is refused, as the tool would cut into the wall. */
     chamfer?: boolean;
+    /**
+     * True for a 3D machining boundary: picked faces come back as their shadows seen along the tool (shadows), picked
+     * edges as runs of points (chains); nothing else is read.
+     */
+    boundary?: boolean;
 }
 
 type Pnt = { X(): number; Y(): number; Z(): number };
@@ -440,6 +445,43 @@ function flowFace(face: Face, f: Frame, tolerance: number): FlowFace {
     }
 }
 
+// ---- Faces of a machining boundary ----------------------------------------------------------------------------
+
+/**
+ * A face seen along the tool: its triangles' shadows joined (meshed to 0.3 of the tolerance, the outlines then thinned
+ * to the rest of it). A face standing along the tool casts none.
+ */
+function faceShadow(face: Face, f: Frame, tolerance: number): Region2[] {
+    const oc = getOC();
+    new oc.BRepMesh_IncrementalMesh(face.wrapped, tolerance * 0.3, false, 0.2, false).delete();
+    const mesh = face.triangulation(0);
+    if (!mesh) {
+        return [];
+    }
+    const v = mesh.vertices;
+    const at = (i: number): P2 => {
+        const m = machine(f, [v[i * 3], v[i * 3 + 1], v[i * 3 + 2]]);
+        return [m[0], m[1]];
+    };
+    const t = mesh.trianglesIndexes;
+    const pieces: Region2[] = [];
+    for (let i = 0; i + 2 < t.length; i += 3) {
+        const tri = [at(t[i]), at(t[i + 1]), at(t[i + 2])];
+        const longest = Math.max(...tri.map((q, j) => gap(q, tri[(j + 1) % 3])));
+        // Triangles seen edge on cast no shadow.
+        if (longest > 0 && 2 * Math.abs(signedArea(tri)) / longest > tolerance * 1e-3) {
+            pieces.push({ outer: oriented(tri, true), holes: [] });
+        }
+    }
+    if (!pieces.length) {
+        return [];
+    }
+    return unionAll(pieces).map((r) => ({
+        outer: oriented(simplified(r.outer, tolerance * 0.7), true),
+        holes: r.holes.map((h) => oriented(simplified(h, tolerance * 0.7), false)).filter((h) => h.length >= 3),
+    })).filter((r) => r.outer.length >= 3);
+}
+
 // ---- The picks ----------------------------------------------------------------------------------------------
 
 /**
@@ -472,6 +514,44 @@ export function camGeometry(shape: Shape3D, frame: Frame, picks: OperationPicks,
             pieces.push(sampleEdge(edge, options.tolerance).map((p) => machine(frame, p)));
         });
         // Edges that meet end to end become one run.
+        out.chains = joinPieces(pieces);
+        return out;
+    }
+    if (options.boundary) {
+        const shadows: Region2[] = [];
+        picks.faces.forEach((pick, i) => {
+            let face: Face | undefined;
+            try {
+                face = resolveFaces(shape, [{ at: pick.at, ...(pick.normal ? { normal: pick.normal } : {}) }])[0];
+            } catch {
+                face = undefined;
+            }
+            if (!face) {
+                out.problems.push(`Face ${i + 1} was not found on the model (it may have changed)`);
+                return;
+            }
+            const shadow = faceShadow(face, frame, tolerance);
+            if (!shadow.length) {
+                out.problems.push(`Face ${i + 1} stands along the tool: seen along it, it has no area`);
+                return;
+            }
+            shadows.push(...shadow);
+        });
+        out.shadows = shadows.length ? unionAll(shadows) : [];
+        const pieces: Vec3[][] = [];
+        (picks.edges ?? []).forEach((at, i) => {
+            let edge: Edge | undefined;
+            try {
+                edge = resolveEdges(shape, [at])[0];
+            } catch {
+                edge = undefined;
+            }
+            if (!edge) {
+                out.problems.push(`Edge ${i + 1} was not found on the model (it may have changed)`);
+                return;
+            }
+            pieces.push(sampleEdge(edge, tolerance).map((p) => machine(frame, p)));
+        });
         out.chains = joinPieces(pieces);
         return out;
     }

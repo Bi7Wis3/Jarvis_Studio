@@ -3,10 +3,11 @@
 
 import type { P2 } from './geometry';
 import { resolveHeights, type JobGeometry, type OperationBase, type Vec3 } from './job';
-import { checkFeeds, clearAbove, enterAt, fieldFor, leave, millingTool, new3dBase, round4, runStep, stockLeft, tipAt } from './link3d';
-import { clipLoop, limitsOf, restPieces, slopePieces } from './limits3d';
+import { checkFeeds, clearAbove, fieldFor, leave, linkTo, millingTool, new3dBase, round4, runStep, stockLeft, tipAt } from './link3d';
+import { clipLoop, limitsOf, restPieces, slopePieces, type StandingStock } from './limits3d';
 import { pathWriter } from './moves';
 import { loopLength, regionLoops, segmentInside, startNearest, toLoops } from './offset';
+import { flatAreas } from './horizontal3d';
 import { levelRegions, type Surface3d } from './surface3d';
 import { filletRadius, newFillets, type FilletParams } from './fillet3d';
 import { depthLevels, type Toolpath } from './toolpath';
@@ -21,6 +22,11 @@ export interface Contour3dParams extends FilletParams {
     stockToLeave: boolean;
     radialStock: number;
     axialStock: number;
+    // Added later: absent on operations saved before them, which then cut as they did.
+    /** The levels from the bottom up, in place of from the top down. */
+    orderBottomUp?: boolean;
+    /** An extra level at the height of each flat area of the part (plus the axial stock), so flats get their pass at their own height. */
+    flatAreaDetection?: boolean;
 }
 
 export interface Contour3dOperation extends OperationBase {
@@ -45,7 +51,7 @@ export function newContour3dOperation(id: string, name: string, tool: CamTool): 
     };
 }
 
-export function contour3dToolpath(op: Contour3dOperation, g: JobGeometry, surface: Surface3d, boundary?: P2[][]): Toolpath {
+export function contour3dToolpath(op: Contour3dOperation, g: JobGeometry, surface: Surface3d, boundary?: P2[][], before?: StandingStock): Toolpath {
     const { profile } = millingTool(op.tool, 'Contour');
     const p = op.contour3d;
     if (!(p.maxStepdown > 0)) {
@@ -55,10 +61,20 @@ export function contour3dToolpath(op: Contour3dOperation, g: JobGeometry, surfac
     checkFeeds(f);
     const { radial, axial } = stockLeft(p.stockToLeave, p.radialStock, p.axialStock);
     const h = resolveHeights(op.heights, g);
-    const levels = depthLevels(h.top, h.bottom, true, p.maxStepdown, 0);
-    const { field, grid, steps } = fieldFor(surface, profile, radial, axial, filletRadius(p));
+    const { field, grid, steps, surface: padded } = fieldFor(surface, profile, radial, axial, filletRadius(p));
     const tolerance = Math.max(p.tolerance, 0.000001);
-    const { allowed, slope, rest } = limitsOf(op, g, surface, profile.radius, tolerance, boundary, { profile, radial, axial });
+    let levels = depthLevels(h.top, h.bottom, true, p.maxStepdown, 0);
+    // A flat's own level is read a hair above it: the field over the flat is its height to the float's last place.
+    const flatLevels = new Set<number>();
+    if (p.flatAreaDetection) {
+        const flats = flatAreas(padded).map((a) => a.z + axial).filter((z) => z < h.top - tolerance && z > h.bottom + tolerance);
+        flats.forEach((z) => flatLevels.add(z));
+        levels = [...levels, ...flats].sort((a, b) => b - a).filter((z, i, all) => i === 0 || all[i - 1] - z > tolerance);
+    }
+    if (p.orderBottomUp) {
+        levels = [...levels].reverse();
+    }
+    const { allowed, slope, rest } = limitsOf(op, g, surface, profile.radius, tolerance, boundary, { profile, radial, axial, before });
     const tip = (x: number, y: number) => tipAt({ field, grid }, x, y);
     /** A loop at height z cut by the boundary, the slope range and the rest areas: whole, or open pieces. */
     const limit = (loop: P2[], z: number): { pts: P2[]; closed: boolean }[] => {
@@ -92,7 +108,7 @@ export function contour3dToolpath(op: Contour3dOperation, g: JobGeometry, surfac
     const link = op.linking;
     let any = false;
     for (const z of levels) {
-        const left = levelRegions(field, grid, z, tolerance, steps)
+        const left = levelRegions(field, grid, flatLevels.has(z) ? z + 4 * Math.abs(z) * 2 ** -23 + 1e-9 : z, tolerance, steps)
             .flatMap(regionLoops)
             .filter((l) => !l.every(onEdge) && loopLength(l) > 4 * tolerance)
             .map((l) => reverse ? [...l].reverse() : l)
@@ -119,8 +135,8 @@ export function contour3dToolpath(op: Contour3dOperation, g: JobGeometry, surfac
             if (near && clearAbove(field, grid, at, start, h.bottom)) {
                 w.feed('cut', start, f.cutting);
             } else {
-                // Down at the loop's start from the feed height.
-                enterAt(w, h, f, start);
+                // Down at the loop's start, by the retraction policy.
+                linkTo(w, { field, grid, heights: h, feeds: f, linking: link }, start);
             }
             for (const q of item.closed ? [...pts.slice(1), pts[0]] : pts.slice(1)) {
                 w.feed('cut', [q[0], q[1], z], f.cutting);

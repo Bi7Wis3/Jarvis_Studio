@@ -5,8 +5,8 @@ import { createHash, randomUUID } from 'node:crypto';
 import {
     adaptive3dToolpath, adaptiveToolpath, boreToolpath, chamferToolpath, circularToolpath, contour3dToolpath, contourToolpath, drillFeed, drillToolpath,
     faceToolpath, fixtureWarnings, flowToolpath, horizontalToolpath, machineWarnings, morphedSpiralToolpath, morphToolpath, parallelToolpath, partIndex,
-    partWarning, pencilToolpath, pocket3dToolpath, pocketToolpath, projectToolpath, radialToolpath, rampToolpath, restFromPrevious, scallopToolpath,
-    Simulation, slotToolpath, spiralToolpath, surfaceFromMesh, takesRestSource, threadToolpath, traceToolpath,
+    partWarning, pencilToolpath, pocket3dToolpath, pocketToolpath, projectToolpath, radialToolpath, rampToolpath, restFromPrevious, restOperationIds, scallopToolpath,
+    ownSettings, shaftHolderPath, Simulation, slotToolpath, spiralToolpath, surfaceFromMesh, takesRestSource, takesShaftHolder, threadToolpath, traceToolpath,
     type CamOperation, type FixtureBody, type JobGeometry, type Machine, type MillOperation, type OperationGeometry, type P2, type PartIndex, type StandingStock,
     type Surface3d, type Toolpath,
 } from '@jarvis/core/cam';
@@ -85,16 +85,16 @@ function pathOf(op: MillOperation, geometry: JobGeometry, picked: OperationGeome
         return faceToolpath(op, geometry);
     }
     switch (op.type) {
-        case 'parallel3d': return parallelToolpath(op, geometry, surface(), boundary);
-        case 'contour3d': return contour3dToolpath(op, geometry, surface(), boundary);
+        case 'parallel3d': return parallelToolpath(op, geometry, surface(), boundary, before);
+        case 'contour3d': return contour3dToolpath(op, geometry, surface(), boundary, before);
         case 'pocket3d': return pocket3dToolpath(op, geometry, surface(), boundary, before);
         case 'horizontal3d': return horizontalToolpath(op, geometry, surface(), boundary);
-        case 'radial3d': return radialToolpath(op, geometry, surface(), boundary);
-        case 'spiral3d': return spiralToolpath(op, geometry, surface(), boundary);
-        case 'scallop3d': return scallopToolpath(op, geometry, surface(), boundary);
-        case 'pencil3d': return pencilToolpath(op, geometry, surface(), boundary);
-        case 'ramp3d': return rampToolpath(op, geometry, surface(), boundary);
-        case 'morphedSpiral3d': return morphedSpiralToolpath(op, geometry, surface(), boundary);
+        case 'radial3d': return radialToolpath(op, geometry, surface(), boundary, before);
+        case 'spiral3d': return spiralToolpath(op, geometry, surface(), boundary, before);
+        case 'scallop3d': return scallopToolpath(op, geometry, surface(), boundary, before);
+        case 'pencil3d': return pencilToolpath(op, geometry, surface(), boundary, before);
+        case 'ramp3d': return rampToolpath(op, geometry, surface(), boundary, before);
+        case 'morphedSpiral3d': return morphedSpiralToolpath(op, geometry, surface(), boundary, before);
         case 'adaptive3d': return adaptive3dToolpath(op, geometry, surface(), boundary, before);
         default:
     }
@@ -121,10 +121,10 @@ function pathOf(op: MillOperation, geometry: JobGeometry, picked: OperationGeome
         return traceToolpath(op, geometry, picked);
     }
     if (op.type === 'project3d') {
-        return projectToolpath(op, geometry, picked, surface(), boundary);
+        return projectToolpath(op, geometry, picked, surface(), boundary, before);
     }
     if (op.type === 'morph3d') {
-        return morphToolpath(op, geometry, picked, surface(), boundary);
+        return morphToolpath(op, geometry, picked, surface(), boundary, before);
     }
     if (op.type === 'flow3d') {
         return flowToolpath(op, geometry, picked, surface(), boundary);
@@ -196,14 +196,19 @@ export function planMill(input: MillPlanInput, cache: PlanCache, onOperation?: (
         }
         let made = '';
         try {
-            // Rest machining from the earlier operations also needs them unchanged.
+            // Rest machining from the earlier operations (all of them, or the chosen ones) also needs them unchanged.
             const fromEarlier = takesRestSource(op) && restFromPrevious(op);
-            const key = JSON.stringify([settingsOf(op), geometryKey, given.picked, given.boundary ?? null, ...(fromEarlier ? [earlier.map((e) => e.made)] : [])]);
+            const sources = fromEarlier ? restOperationIds(op.rest!, earlier.map((e) => e.op.id)) : [];
+            const used = earlier.filter((e) => sources.includes(e.op.id));
+            const key = JSON.stringify([settingsOf(op), geometryKey, given.picked, given.boundary ?? null, ...(fromEarlier ? [used.map((e) => e.made)] : [])]);
             made = sha1(key);
             let last = cache.get(op.id);
             if (!last || last.key !== key || last.mesh !== input.meshHash) {
                 onOperation?.(given.op, index);
-                const planned = pathOf(given.op, geometry, given.picked, surface, given.boundary, fromEarlier ? standingBefore(geometry, earlier) : undefined);
+                const made3d = pathOf(given.op, geometry, given.picked, surface, given.boundary, fromEarlier ? standingBefore(geometry, used) : undefined);
+                // The tool's shaft and holder kept clear of the part, as the operation asks.
+                const planned = takesShaftHolder(op) && op.shaftHolder
+                    ? shaftHolderPath(made3d, op, geometry, surface(), Math.max(ownSettings(op).tolerance as number, 0.000001)) : made3d;
                 // A 2D toolpath that cuts into the part itself (as asked, or past what the picks say) says so.
                 const into = partWarning(given.op, planned, part);
                 const path = into ? { ...planned, warnings: [...planned.warnings ?? [], into] } : planned;

@@ -287,6 +287,84 @@ export function enterAt(w: PathWriter, h: Record<HeightName, number>, f: Feeds, 
     w.feed('plunge', p, f.plunge);
 }
 
+/** The safe distance of minimum retraction and shortest path moves (2 mm when not given). */
+export const safeDistanceOf = (link: Linking): number => {
+    const d = link.safeDistance ?? 2;
+    if (!(d >= 0)) {
+        throw new Error('The safe distance cannot be less than 0');
+    }
+    return d;
+};
+
+type LinkContext = Pick<RunContext, 'field' | 'grid' | 'heights' | 'feeds' | 'linking'>;
+
+/** How finely the straight way a to b is looked at against the field: a quarter of the run step against triangles. */
+const lookSteps = (ctx: LinkContext, a: Vec3 | P2, b: Vec3 | P2): number =>
+    Math.max(1, Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / runStep(ctx.grid) * (EXACT.get(ctx.field) ? 4 : 1)));
+
+/** The highest the tool's tip must be (on the part, its stock to leave included, and the bottom height) along the straight way a to b seen from above. */
+export function highestAlong(ctx: LinkContext, a: Vec3 | P2, b: Vec3 | P2): number {
+    const n = lookSteps(ctx, a, b);
+    let top = -Infinity;
+    for (let i = 0; i <= n; i++) {
+        const t = i / n;
+        top = Math.max(top, tipAt(ctx, a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t));
+    }
+    return Math.max(top, ctx.heights.bottom);
+}
+
+/** Whether the straight move a to b keeps the tool at least `gap` above where its tip may be, all the way. */
+export function clearBy(ctx: LinkContext, a: Vec3, b: Vec3, gap: number): boolean {
+    const n = lookSteps(ctx, a, b);
+    for (let i = 0; i <= n; i++) {
+        const t = i / n;
+        const z = a[2] + (b[2] - a[2]) * t;
+        if (z < Math.max(tipAt(ctx, a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t), ctx.heights.bottom) + gap - 1e-9) {
+            return false;
+        }
+    }
+    return true;
+}
+
+/**
+ * From where the tool is to p (where a pass or its lead starts) when it does not stay down, by the linking's
+ * retraction policy. Full retraction (also when none is given, as before the policy existed): up to the retract
+ * height, across and down (enterAt). Minimum retraction: straight up to the lowest height at which the tool clears
+ * the part all along the straight way across plus the safe distance, across, rapid down to the safe distance above p
+ * and down to it at the plunge feedrate. Shortest path: up by the safe distance, straight across to the safe distance
+ * above p where that line keeps the safe distance from the part all the way, and down; otherwise as minimum retraction.
+ * Never above the retract height: where that would be needed, full retraction.
+ */
+export function linkTo(w: PathWriter, ctx: LinkContext, p: Vec3): void {
+    const at = w.at();
+    const policy = ctx.linking.retraction ?? 'full';
+    const { heights: h, feeds: f } = ctx;
+    if (!at || policy === 'full') {
+        enterAt(w, h, f, p);
+        return;
+    }
+    const safe = safeDistanceOf(ctx.linking);
+    if (policy === 'shortest') {
+        const a: Vec3 = [at[0], at[1], at[2] + safe];
+        const b: Vec3 = [p[0], p[1], p[2] + safe];
+        if (Math.max(a[2], b[2]) < h.retract - 1e-9 && clearBy(ctx, a, b, safe)) {
+            w.retract(a, f.cutting);
+            w.rapid(b);
+            w.feed('plunge', p, f.plunge);
+            return;
+        }
+    }
+    const z = Math.max(highestAlong(ctx, at, p), at[2], p[2]) + safe;
+    if (z >= h.retract - 1e-9) {
+        enterAt(w, h, f, p);
+        return;
+    }
+    w.retract([at[0], at[1], z], f.cutting);
+    w.rapid([p[0], p[1], z]);
+    w.rapid([p[0], p[1], p[2] + safe]);
+    w.feed('plunge', p, f.plunge);
+}
+
 /** Up to the retract height, then to clearance height. */
 export function leave(w: PathWriter, h: Record<HeightName, number>, f: Feeds): void {
     const at = w.at();
@@ -415,7 +493,7 @@ export function writeRuns(w: PathWriter, ctx: RunContext, runs: Run[]): void {
                 off(prev);
             }
             const arc = ctx.leads && ctx.leads.in > 0 ? leadArc(run.pts, ctx.leads.in, ctx.tolerance, h.retract, tip) : [];
-            enterAt(w, h, f, arc[0] ?? start);
+            linkTo(w, ctx, arc[0] ?? start);
             [...arc.slice(1), ...(arc.length ? [start] : [])].forEach((p) => w.feed('lead', p, f.leadIn));
         }
         run.pts.slice(1).forEach((p) => w.feed('cut', p, f.cutting));

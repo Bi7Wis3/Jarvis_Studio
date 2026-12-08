@@ -21,14 +21,30 @@ const CLEARING: readonly CamOperation['type'][] = ['pocket3d', 'horizontal3d', '
 export const SLOPE_TYPES: readonly CamOperation['type'][] = BOUNDARY_TYPES.filter((t) => !CLEARING.includes(t));
 export const takesBoundary = (op: Pick<CamOperation, 'type'>): boolean => BOUNDARY_TYPES.includes(op.type);
 export const takesSlope = (op: Pick<CamOperation, 'type'>): boolean => SLOPE_TYPES.includes(op.type);
-/** The roughing strategies whose rest material can also come from the job's earlier operations. */
-export const REST_SOURCE_TYPES: readonly CamOperation['type'][] = ['pocket3d', 'adaptive3d'];
 /** The strategies that take rest machining: those with slope limits, and the two roughing ones. */
-export const REST_TYPES: readonly CamOperation['type'][] = [...SLOPE_TYPES, ...REST_SOURCE_TYPES];
+export const REST_TYPES: readonly CamOperation['type'][] = [...SLOPE_TYPES, 'pocket3d', 'adaptive3d'];
+/** The strategies whose rest material can also come from the job's earlier operations: all that take rest machining. */
+export const REST_SOURCE_TYPES: readonly CamOperation['type'][] = REST_TYPES;
 export const takesRest = (op: Pick<CamOperation, 'type'>): boolean => REST_TYPES.includes(op.type);
 export const takesRestSource = (op: Pick<CamOperation, 'type'>): boolean => REST_SOURCE_TYPES.includes(op.type);
-/** Whether an operation's rest material is the stock the earlier operations leave. */
-export const restFromPrevious = (op: Pick<OperationBase, 'rest'>): boolean => op.rest?.source === 'previous';
+/** Whether rest material is the stock the job's earlier operations leave (all of them, or the chosen ones). */
+export const fromEarlier = (rest: RestMachining | null | undefined): boolean => rest?.source === 'previous' || rest?.source === 'operations';
+/** Whether an operation's rest material is the stock earlier operations leave. */
+export const restFromPrevious = (op: Pick<OperationBase, 'rest'>): boolean => fromEarlier(op.rest);
+/**
+ * The earlier operations whose cuts make an operation's rest material, from the ids of the job's operations above it
+ * in order: all of them, or with source 'operations' the chosen ones (at least one of which must be above it).
+ */
+export function restOperationIds(rest: RestMachining, above: string[]): string[] {
+    if (rest.source !== 'operations') {
+        return above;
+    }
+    const chosen = above.filter((id) => rest.operations?.includes(id));
+    if (!chosen.length) {
+        throw new Error('Choose at least one operation above this one in the job (not suppressed) for the rest material');
+    }
+    return chosen;
+}
 
 export const newBoundary = (): MachiningBoundary => ({ mode: 'none', containment: 'center', offset: 0 });
 export const newSlope = (): SlopeLimit => ({ on: false, from: 0, to: 90 });
@@ -53,6 +69,8 @@ export interface OwnTool {
     profile: ToolProfile;
     radial: number;
     axial: number;
+    /** The stock the job's earlier operations leave, for rest material from them. */
+    before?: StandingStock;
 }
 
 // ---- The boundary ----
@@ -225,7 +243,7 @@ export function boundaryRegions(b: MachiningBoundary | undefined, g: JobGeometry
         area = silhouette(surface, tolerance);
     } else {
         if (!loops?.length) {
-            throw new Error('Tick the sketches whose closed outlines make the machining boundary');
+            throw new Error('Pick faces or edges of the part, or tick sketches, for the machining boundary');
         }
         area = selectionRegions(loops);
     }
@@ -299,8 +317,11 @@ export const restThreshold = (g: Grid, tolerance: number): number => Math.max(to
  * The mask is grown by one cell all round, so a pass is cut a little into the ground beside rest material.
  */
 export function restArea(rest: RestMachining, surface: Surface3d, own: OwnTool, tolerance: number): RestMask {
-    if (rest.source === 'previous') {
-        throw new Error('Rest material from the earlier operations is only built for pocket clearing and adaptive clearing: give the rest material tool instead');
+    if (fromEarlier(rest)) {
+        if (!own.before) {
+            throw new Error('The stock the earlier operations leave is not known here, so it cannot be the rest material');
+        }
+        return restFromStock(own.before, surface, own, tolerance);
     }
     const profile = restProfile(rest);
     const radial = rest.stockToLeave + own.radial;
@@ -344,6 +365,51 @@ export function restArea(rest: RestMachining, surface: Surface3d, own: OwnTool, 
                 }
             }
         }
+    }
+    return { grid: g, mask };
+}
+
+/**
+ * The cells where this operation's tool, centred there at the height it rides the part (with its stock to leave),
+ * would cut more than restThreshold of the stock the earlier operations leave (the simulation's heights, read at
+ * this grid's cell centres): its own end, not grown, dropped on that stock against its drop on the part. Both are
+ * read at the same cell centres, so walls stand where the grids put them: rest material thinner than about a cell
+ * beside a wall can be missed. Cusps an earlier finishing pass left count when they stand higher than the threshold.
+ * Grown by one cell all round, as restArea does.
+ */
+function restFromStock(before: StandingStock, surface: Surface3d, own: OwnTool, tolerance: number): RestMask {
+    const s = padSurface(surface, own.profile.radius + own.radial + 3 * cellSize(surface.grid));
+    const g = s.grid;
+    const N = g.nx * g.ny;
+    const stock = new Float32Array(N).fill(-Infinity);
+    for (let j = 0; j < g.ny; j++) {
+        for (let i = 0; i < g.nx; i++) {
+            const c = cellAt(before.grid, g.x0 + (i + 0.5) * g.cellX, g.y0 + (j + 0.5) * g.cellY);
+            if (c >= 0) {
+                stock[j * g.nx + i] = before.heights[c];
+            }
+        }
+    }
+    const onPart = dropField(s, toolEnd(own.profile, own.radial), own.axial);
+    const onStock = dropField({ grid: g, model: stock, floor: s.floor }, toolEnd(own.profile, 0));
+    const limit = restThreshold(g, tolerance);
+    const mask = new Uint8Array(N);
+    let any = false;
+    for (let j = 0; j < g.ny; j++) {
+        for (let i = 0; i < g.nx; i++) {
+            if (onStock[j * g.nx + i] - onPart[j * g.nx + i] <= limit) {
+                continue;
+            }
+            any = true;
+            for (let jj = Math.max(0, j - 1); jj <= Math.min(g.ny - 1, j + 1); jj++) {
+                for (let ii = Math.max(0, i - 1); ii <= Math.min(g.nx - 1, i + 1); ii++) {
+                    mask[jj * g.nx + ii] = 1;
+                }
+            }
+        }
+    }
+    if (!any) {
+        throw new Error('No pass is left: the earlier operations leave no material this tool would cut');
     }
     return { grid: g, mask };
 }
@@ -451,7 +517,7 @@ export function restRough(rest: RestMachining, g: JobGeometry, surface: Surface3
     // From a rest tool: where to cut from the surface it leaves worked out low, where nothing stands from it worked out high.
     let stock: Surface3d;
     let high: Surface3d;
-    if (rest.source === 'previous') {
+    if (fromEarlier(rest)) {
         if (!before) {
             throw new Error('The stock the earlier operations leave is not known here, so it cannot be the rest material');
         }
@@ -528,7 +594,7 @@ export function restRough(rest: RestMachining, g: JobGeometry, surface: Surface3
             return true;
         },
         materialAt: (z) => regions((k) => stock.model[k] > z + threshold, false),
-        nothing: rest.source === 'previous'
+        nothing: fromEarlier(rest)
             ? 'No rest material is left for this tool: the earlier operations leave nothing it can reach between the top and bottom heights'
             : 'No rest material is left for this tool: the rest material tool reaches everywhere this tool does between the top and bottom heights',
     };

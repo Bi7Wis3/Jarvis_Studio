@@ -12,7 +12,7 @@ export interface RestReach {
 }
 
 export function checkRest(rest: RestMachining): void {
-    if (rest.source === 'previous') {
+    if (rest.source && rest.source !== 'tool') {
         throw new Error('Rest material from previous operations is not built for 2D operations: choose a rest material tool');
     }
     if (!(rest.diameter > 0) || !(rest.cornerRadius >= 0) || rest.cornerRadius > rest.diameter / 2 + 1e-12 || !(rest.stockToLeave >= 0)) {

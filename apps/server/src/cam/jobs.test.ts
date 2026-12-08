@@ -147,9 +147,20 @@ describe('CAM jobs', () => {
         expect(() => jobs.saveOperation(job.id, { id: operation.id, boundary: { mode: 'faces' } })).toThrow('boundary mode');
         expect(() => jobs.saveOperation(job.id, { id: operation.id, boundary: { containment: 'beside' } })).toThrow('boundary containment');
         expect(() => jobs.saveOperation(job.id, { id: operation.id, slope: { to: 95 } })).toThrow('slope to');
-        expect((await jobs.preview(saved.job)).operations[0].error).toBe('The machining boundary has an open line: only closed outlines can bound the area');
+        // Picked faces and edges for the boundary, the retraction policy and the shaft and holder check are kept.
+        const picked = jobs.saveOperation(job.id, {
+            id: operation.id, boundary: { faces: [{ at: [1, 2, 3], normal: [0, 0, 1] }], edges: [[4, 5, 6]] },
+            linking: { retraction: 'minimum', safeDistance: 0.5 }, shaftHolder: { mode: 'detect' },
+        }).operation;
+        expect(picked).toMatchObject({ boundary: { faces: [{ at: [1, 2, 3], normal: [0, 0, 1] }], edges: [[4, 5, 6]], sketches: ['open'] }, linking: { retraction: 'minimum', safeDistance: 0.5 },
+            shaftHolder: { mode: 'detect', useShaft: true, shaftClearance: 1, useHolder: true, holderClearance: 5 } });
+        expect(jobs.saveOperation(job.id, { id: operation.id, shaftHolder: null }).operation).not.toHaveProperty('shaftHolder');
+        expect(() => jobs.saveOperation(job.id, { id: operation.id, linking: { retraction: 'sideways' } })).toThrow('retraction');
+        expect(() => jobs.saveOperation(job.id, { id: operation.id, shaftHolder: { mode: 'pull' } })).toThrow('mode');
+        jobs.saveOperation(job.id, { id: operation.id, boundary: { faces: [], edges: [] }, linking: { retraction: 'full' } });
+        expect((await jobs.preview(saved.job)).operations[0].error).toBe('The machining boundary has an open line: only closed outlines can bound the area (pick every edge of a loop)');
         const none = jobs.saveOperation(job.id, { id: operation.id, boundary: { sketches: [] } });
-        expect((await jobs.preview(none.job)).operations[0].error).toBe('Tick the sketches whose closed outlines make the machining boundary');
+        expect((await jobs.preview(none.job)).operations[0].error).toBe('Pick faces or edges of the part, or tick sketches, for the machining boundary');
         const gone = jobs.saveOperation(job.id, { id: operation.id, boundary: { sketches: ['nothing'] } });
         expect((await jobs.preview(gone.job)).operations[0].error).toBe('Machining boundary: Sketch 1 of the chosen sketches is no longer in the part');
         // A closed outline gets past the boundary: what stops this path is the test's stand-in mesh.

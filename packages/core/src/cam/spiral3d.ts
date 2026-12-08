@@ -4,7 +4,7 @@ import type { P2 } from './geometry';
 import { resolveHeights, type JobGeometry, type OperationBase } from './job';
 import { checkFeeds, fieldFor, millingTool, new3dBase, round4, runsAlong, runStep, stockLeft, writeRuns, type Run, type RunContext } from './link3d';
 import { pathWriter } from './moves';
-import { limitsOf } from './limits3d';
+import { limitsOf, type StandingStock } from './limits3d';
 import { radialLayout } from './radial3d';
 import type { Surface3d } from './surface3d';
 import { depthLevels, type Toolpath } from './toolpath';
@@ -33,7 +33,11 @@ export interface SpiralParams {
     axialStock: number;
     /** Also cut where the tool is clear of the part, at the bottom height. */
     machineOutside: boolean;
+    /** One spiral, or closed circles a stepover apart from the inner radius to the outer one. Absent: a spiral. */
+    spiralMode?: typeof SPIRAL_MODES[number];
 }
+
+export const SPIRAL_MODES = ['spiral', 'circles'] as const;
 
 export interface SpiralOperation extends OperationBase {
     type: 'spiral3d';
@@ -65,7 +69,7 @@ export function newSpiralOperation(id: string, name: string, tool: CamTool): Spi
     };
 }
 
-export function spiralToolpath(op: SpiralOperation, g: JobGeometry, surface: Surface3d, boundary?: P2[][]): Toolpath {
+export function spiralToolpath(op: SpiralOperation, g: JobGeometry, surface: Surface3d, boundary?: P2[][], before?: StandingStock): Toolpath {
     const { profile } = millingTool(op.tool, 'Spiral');
     const p = op.spiral;
     if (!(p.stepover > 0)) {
@@ -94,27 +98,51 @@ export function spiralToolpath(op: SpiralOperation, g: JobGeometry, surface: Sur
     const tolerance = Math.max(p.tolerance, 0.000001);
     const step = runStep(grid);
     const ctx: RunContext = { field, grid, floor, heights: h, feeds: f, linking: op.linking, step, tolerance, machineOutside: p.machineOutside,
-        ...limitsOf(op, g, surface, profile.radius, tolerance, boundary, { profile, radial, axial }) };
+        ...limitsOf(op, g, surface, profile.radius, tolerance, boundary, { profile, radial, axial, before }) };
 
     // r = inner + stepover * t / (2 pi); points no further apart than the step along the curve.
     // Made from the inside out and turned round for outside in: the way round is that of travel either way.
-    const sense = (p.clockwise ? -1 : 1) * (p.linkFromInsideToOutside ? 1 : -1);
-    const end = 2 * Math.PI * turns;
-    const xy: P2[] = [];
-    for (let t = 0; ; ) {
-        const r = p.innerRadius + p.stepover * t / (2 * Math.PI);
-        xy.push([centre[0] + r * Math.cos(sense * t), centre[1] + r * Math.sin(sense * t)]);
-        if (t >= end) {
-            break;
-        }
-        t = Math.min(end, t + step / Math.max(Math.hypot(r, p.stepover / (2 * Math.PI)), step));
+    if (p.spiralMode !== undefined && !SPIRAL_MODES.includes(p.spiralMode)) {
+        throw new Error('The spiral mode must be a spiral or concentric circles');
     }
-    if (!p.linkFromInsideToOutside) {
-        xy.reverse();
+    const paths: P2[][] = [];
+    if (p.spiralMode === 'circles') {
+        // Concentric circles a stepover apart, each run the way the spiral would turn, the last at the outer radius.
+        const sense = p.clockwise ? -1 : 1;
+        const count = Math.ceil(turns - 1e-9);
+        for (let k = 0; k <= count; k++) {
+            const r = Math.min(outer, p.innerRadius + k * p.stepover);
+            if (r < step / 2) {
+                continue;
+            }
+            const n = Math.max(8, Math.ceil(2 * Math.PI * r / step));
+            paths.push(Array.from({ length: n + 1 }, (_, i): P2 => [centre[0] + r * Math.cos(sense * 2 * Math.PI * i / n), centre[1] + r * Math.sin(sense * 2 * Math.PI * i / n)]));
+        }
+        if (!p.linkFromInsideToOutside) {
+            paths.reverse();
+        }
+    } else {
+        const sense = (p.clockwise ? -1 : 1) * (p.linkFromInsideToOutside ? 1 : -1);
+        const end = 2 * Math.PI * turns;
+        const xy: P2[] = [];
+        for (let t = 0; ; ) {
+            const r = p.innerRadius + p.stepover * t / (2 * Math.PI);
+            xy.push([centre[0] + r * Math.cos(sense * t), centre[1] + r * Math.sin(sense * t)]);
+            if (t >= end) {
+                break;
+            }
+            t = Math.min(end, t + step / Math.max(Math.hypot(r, p.stepover / (2 * Math.PI)), step));
+        }
+        if (!p.linkFromInsideToOutside) {
+            xy.reverse();
+        }
+        paths.push(xy);
     }
     const runs: Run[] = [];
     for (const level of levels) {
-        runs.push(...runsAlong(ctx, xy, level));
+        for (const xy of paths) {
+            runs.push(...runsAlong(ctx, xy, level));
+        }
     }
     const w = pathWriter(op.linking);
     writeRuns(w, ctx, runs);

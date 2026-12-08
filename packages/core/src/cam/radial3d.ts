@@ -5,7 +5,7 @@ import { resolveHeights, type JobGeometry, type OperationBase } from './job';
 import { checkFeeds, fieldFor, millingTool, new3dBase, round4, runsAlong, runStep, stockLeft, writeRuns, type Run, type RunContext, shapeRuns } from './link3d';
 import { newPassShaping, type PassShaping } from './passes3d';
 import { pathWriter } from './moves';
-import { limitsOf } from './limits3d';
+import { limitsOf, type StandingStock } from './limits3d';
 import { densify, type Surface3d } from './surface3d';
 import { filletRadius, newFillets, type FilletParams } from './fillet3d';
 import { depthLevels, type Toolpath } from './toolpath';
@@ -88,7 +88,7 @@ export function radialLayout(g: JobGeometry, useModelCenter: boolean, centerX: n
     return { centre, outer };
 }
 
-export function radialToolpath(op: RadialOperation, g: JobGeometry, surface: Surface3d, boundary?: P2[][]): Toolpath {
+export function radialToolpath(op: RadialOperation, g: JobGeometry, surface: Surface3d, boundary?: P2[][], before?: StandingStock): Toolpath {
     const { profile } = millingTool(op.tool, 'Radial');
     const p = op.radial;
     if (!(p.angularStep > 0)) {
@@ -124,7 +124,7 @@ export function radialToolpath(op: RadialOperation, g: JobGeometry, surface: Sur
     const { field, grid, floor } = fieldFor(surface, profile, radial, axial, filletRadius(p));
     const tolerance = Math.max(p.tolerance, 0.000001);
     const ctx: RunContext = { field, grid, floor, heights: h, feeds: f, linking: op.linking, step: runStep(grid), tolerance, machineOutside: p.machineOutside,
-        ...limitsOf(op, g, surface, profile.radius, tolerance, boundary, { profile, radial, axial }) };
+        ...limitsOf(op, g, surface, profile.radius, tolerance, boundary, { profile, radial, axial, before }) };
     const at = (r: number, a: number): P2 => [centre[0] + r * Math.cos(a), centre[1] + r * Math.sin(a)];
     // Climb with a clockwise spindle and spokes stepping counter-clockwise keeps the uncut side on the right going inwards.
     const firstOut = p.direction === 'both' ? p.linkFromInsideToOutside : (p.direction === 'climb') !== f.clockwise;

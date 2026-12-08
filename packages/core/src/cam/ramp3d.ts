@@ -6,8 +6,8 @@
 
 import type { P2 } from './geometry';
 import { resolveHeights, type JobGeometry, type OperationBase, type Vec3 } from './job';
-import { checkFeeds, clearAbove, endRound, enterAt, fieldFor, follow, leave, millingTool, new3dBase, round4, runStep, stockLeft, tipAt } from './link3d';
-import { clipLoop, inRest, limitsOf, restPieces, slopeAt, slopePieces } from './limits3d';
+import { checkFeeds, clearAbove, endRound, fieldFor, follow, linkTo, leave, millingTool, new3dBase, round4, runStep, stockLeft, tipAt } from './link3d';
+import { clipLoop, inRest, limitsOf, restPieces, slopeAt, slopePieces, type StandingStock } from './limits3d';
 import { pathWriter } from './moves';
 import { insideRegion, loopLength, regionLoops, segmentInside, startNearest, toLoops, toSegment } from './offset';
 import { densify, levelRegions, thinPoints, type Surface3d } from './surface3d';
@@ -89,7 +89,7 @@ interface Loop {
 }
 
 /** `boundary`: the closed outlines of a selection boundary. */
-export function rampToolpath(op: RampOperation, g: JobGeometry, surface: Surface3d, boundary?: P2[][]): Toolpath {
+export function rampToolpath(op: RampOperation, g: JobGeometry, surface: Surface3d, boundary?: P2[][], before?: StandingStock): Toolpath {
     const { profile } = millingTool(op.tool, 'Ramp');
     const p = op.ramp;
     if (!(p.maxStepdown > 0)) {
@@ -129,7 +129,7 @@ export function rampToolpath(op: RampOperation, g: JobGeometry, surface: Surface
         return Math.max(wanted, need <= wanted + slack ? wanted : need, h.bottom);
     };
     const tolerance = Math.max(p.tolerance, 0.000001);
-    const { allowed, slope, rest } = limitsOf(op, g, surface, profile.radius, tolerance, boundary, { profile, radial, axial });
+    const { allowed, slope, rest } = limitsOf(op, g, surface, profile.radius, tolerance, boundary, { profile, radial, axial, before });
     const limited = !!(allowed || slope || rest);
     const tip = (x: number, y: number) => tipAt({ field, grid }, x, y);
     /** Whether the tool's centre at a point is within the boundary, the slope range and the rest areas. */
@@ -254,7 +254,7 @@ export function rampToolpath(op: RampOperation, g: JobGeometry, surface: Surface
         if (near && clearAbove(field, grid, at, start, h.bottom)) {
             w.feed('cut', start, f.cutting);
         } else {
-            enterAt(w, h, f, start);
+            linkTo(w, { field, grid, heights: h, feeds: f, linking: link }, start);
         }
     };
     /** Whether every point along the straight pieces lies within the limits. */
