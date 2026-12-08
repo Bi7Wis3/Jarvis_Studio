@@ -32,7 +32,7 @@ const at3 = ([u, v]: Pt): [number, number, number] => [u, v, 0];
 
 /** The polyline of an entity, as EntityLine draws it. */
 export function entityLine(entity: NewEntity, color: string, width: number, dashed = false): BatchLine {
-    return { points: entityPoints(entity as Entity).map(at3), color, width, dashed, dashSize: 2, gapSize: 1.5, renderOrder: 20 };
+    return { points: entityPoints(entity as Entity).map(at3), color, width, dashed, dashSize: 0.6, gapSize: 0.5, renderOrder: 20 };
 }
 
 /** A sketch point as the DOM dots drew it: picked and selected ones half as big again, locked ones square. */

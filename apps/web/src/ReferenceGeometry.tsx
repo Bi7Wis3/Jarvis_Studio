@@ -290,8 +290,8 @@ function SketchLinePicker({ part }: { part: Part }) {
                             color={hover === l.id ? HOVER : on ? CHOSEN : '#e9eef6'}
                             lineWidth={on || hover === l.id ? 3.2 : 2}
                             dashed={l.construction}
-                            dashSize={2}
-                            gapSize={1}
+                            dashSize={0.6}
+                            gapSize={0.5}
                             depthTest={false}
                             renderOrder={19}
                             onPointerOver={(e) => {

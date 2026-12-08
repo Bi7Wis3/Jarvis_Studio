@@ -27,7 +27,7 @@ function dashFor(lines: V3[][]): number {
         }
     }
     const size = Number.isFinite(u0) ? Math.hypot(u1 - u0, v1 - v0) : 0;
-    return Math.min(5, Math.max(0.2, size / 60));
+    return Math.min(1.5, Math.max(0.05, size / 200));
 }
 
 const flat = ([u, v]: [number, number]): V3 => [u, v, 0];
