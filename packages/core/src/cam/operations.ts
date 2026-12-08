@@ -5,8 +5,8 @@ import { isManualOperation, isTurnOperation, type CamOperation, type OperationTy
 export const OPERATION_KINDS: Record<OperationType, { key: string; label: string; sized: string[] }> = {
     face: { key: 'face', label: 'Face', sized: ['stepover', 'finishFeed'] },
     drill: { key: 'drill', label: 'Drill', sized: ['peckDepth', 'minPeck', 'accumulatedPeck', 'pitch'] },
-    contour2d: { key: 'contour', label: '2D Contour', sized: ['roughingStepover', 'maxStepdown', 'leadIn', 'leadOut'] },
-    pocket2d: { key: 'pocket', label: '2D Pocket', sized: ['stepover', 'finishingStepover', 'maxStepdown', 'helixDiameter'] },
+    contour2d: { key: 'contour', label: '2D Contour', sized: ['roughingStepover', 'maxStepdown', 'leadIn', 'leadOut', 'finishFeed'] },
+    pocket2d: { key: 'pocket', label: '2D Pocket', sized: ['stepover', 'finishingStepover', 'maxStepdown', 'helixDiameter', 'finishFeed'] },
     adaptive2d: { key: 'adaptive', label: '2D Adaptive Clearing', sized: ['optimalLoad', 'minCuttingRadius', 'maxStepdown', 'helixDiameter', 'noEngagementFeed'] },
     chamfer2d: { key: 'chamfer', label: '2D Chamfer', sized: ['leadIn', 'leadOut'] },
     slot: { key: 'slot', label: 'Slot', sized: ['maxStepdown'] },

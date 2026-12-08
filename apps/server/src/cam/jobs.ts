@@ -11,7 +11,7 @@ import { DEFAULT_PRINT, effectivePart, type Part, type Project } from '@jarvis/c
 import {
     AXES, defaultStock, defaultWcs, DRILL_CYCLES, DRILL_LATER, HEIGHT_MODES, jobGeometry, newContourOperation,
     newAdaptiveOperation, newParallelOperation, newContour3dOperation, newPocket3dOperation,
-    takesFinishTolerance, newHorizontalOperation, newRadialOperation, newSpiralOperation, newScallopOperation, newPencilOperation, newRampOperation, newProjectOperation, newMorphOperation, newFlowOperation, ISO_DIRECTIONS, onLines, onFaces, UP_DOWN, newMorphedSpiralOperation, newAdaptive3dOperation, newChamferOperation, newSlotOperation, newThreadOperation, newTraceOperation, newBoreOperation, newCircularOperation, newDrillOperation, newFaceOperation, newPocketOperation, OPERATION_KINDS, ownSettings, fitToMachine, postGrbl, RAMP_TYPES, RAPID_MODES, TAB_SHAPES, TRANSITIONS, wcsProblem, withTool,
+    takesFinishTolerance, newHorizontalOperation, newRadialOperation, newSpiralOperation, newScallopOperation, newPencilOperation, newRampOperation, newProjectOperation, newMorphOperation, newFlowOperation, ISO_DIRECTIONS, onLines, onFaces, UP_DOWN, newMorphedSpiralOperation, newAdaptive3dOperation, newChamferOperation, newSlotOperation, newThreadOperation, newTraceOperation, newBoreOperation, newCircularOperation, newDrillOperation, newFaceOperation, newPocketOperation, OPERATION_KINDS, ownSettings, fitToMachine, postGrbl, RAMP_TYPES, RAPID_MODES, TAB_POSITIONS, TAB_SHAPES, TRANSITIONS, wcsProblem, withTool,
     defaultTurning, isManualOperation, manualLines, newManualOperation, MANUAL_COMMANDS, type CuttingOperation, isTurning, isTurnOperation, isTurnType, newTurnOperation, operationMismatch, postLatheGrbl, profilingToolFor, turnJobMachine, turnJobProfile, turnJobStock,
     turnOperationPath, turnToolpath, TURN_INFEED_MODES, TURN_OPERATION_TYPES, BOUNDARY_CONTAINMENTS, BOUNDARY_MODES, loopArea, newBoundary, newRest, newSlope, num, takesBoundary, unitScale, type P2,
     REST_SOURCES, restFromPrevious, takesRestSource,
@@ -77,6 +77,9 @@ const drill = z.object({
     breakThroughFeed: n.positive().default(DRILL_LATER.breakThroughFeed),
 });
 const lead = z.object({ on: z.boolean(), radius: n.min(0), sweep: n.min(0).max(180), length: n.min(0) });
+// Added later to the 2D operations: absent on operations saved before them, which then cut as they did.
+const feedOptimization = z.object({ on: z.boolean(), maxChange: n.min(0).lt(180), radius: n.min(0), distance: n.min(0), feed: n.positive(), innerOnly: z.boolean() });
+const stepdowns = { finishingStepdowns: n.int().min(0).max(1000).optional(), finishingStepdown: n.positive().optional(), evenStepdowns: z.boolean().optional() };
 const contour = z.object({
     tolerance: n.positive(), direction: z.enum(['climb', 'conventional']), roughingPasses: z.boolean(), roughingCount: n.int().min(1).max(100),
     roughingStepover: n.positive(), multipleDepths: z.boolean(), maxStepdown: n.positive(), stockToLeave: z.boolean(), radialStock: n, axialStock: n,
@@ -87,6 +90,9 @@ const contour = z.object({
     reverse: z.boolean().optional(), tangentialExtension: n.min(0).optional(), separateEndExtension: z.boolean().optional(),
     tangentialEndExtension: n.min(0).optional(), finishingOverlap: n.min(0).optional(), ramp: z.boolean().optional(),
     rampAngle: n.positive().lt(90).optional(), rampMaxStepdown: n.positive().optional(), rampClearance: n.min(0).optional(),
+    tabPositioning: z.enum(TAB_POSITIONS).optional(), tabPoints: z.array(z.object({ kind: z.enum(['vertex', 'edge', 'face']), at: vec })).optional(), finishingPasses: z.boolean().optional(),
+    finishingCount: n.int().min(1).max(100).optional(), finishingStepover: n.positive().optional(), repeatFinishingPass: z.boolean().optional(),
+    finishFeed: n.positive().optional(), finishAtFinalDepth: z.boolean().optional(), ...stepdowns, feedOptimization: feedOptimization.optional(),
 });
 const pocket = z.object({
     tolerance: n.positive(), stepover: n.positive(), direction: z.enum(['climb', 'conventional']), finishingPass: z.boolean(), finishingStepover: n.positive(),
@@ -94,7 +100,8 @@ const pocket = z.object({
     rampType: z.enum(RAMP_TYPES), rampAngle: n.positive().max(90), helixDiameter: n.positive(), rampClearance: n.min(0),
     // Operations saved before these have none, and cut as they did.
     rampMaxStepdown: n.positive().optional(), finishingOverlap: n.min(0).optional(), leadIn: lead.optional(), leadOut: lead.optional(),
-    sameAsLeadIn: z.boolean().optional(),
+    sameAsLeadIn: z.boolean().optional(), finishingCount: n.int().min(1).max(100).optional(), repeatFinishingPass: z.boolean().optional(),
+    finishFeed: n.positive().optional(), finishAtFinalDepth: z.boolean().optional(), ...stepdowns, feedOptimization: feedOptimization.optional(),
 });
 const passes = { multiplePasses: z.boolean(), stepovers: n.int().min(1).max(1000), stepover: n.positive(), direction: z.enum(['climb', 'conventional']),
     repeatFinishingPass: z.boolean(), stockToLeave: z.boolean(), radialStock: n.min(0), tolerance: n.positive() };
@@ -103,12 +110,12 @@ const circular = z.object({ ...passes, multipleDepths: z.boolean(), maxStepdown:
 const adaptive = z.object({
     tolerance: n.positive(), optimalLoad: n.positive(), minCuttingRadius: n.min(0), multipleDepths: z.boolean(), maxStepdown: n.positive(),
     direction: z.enum(['climb', 'conventional']), stockToLeave: z.boolean(), radialStock: n.min(0), axialStock: n.min(0), rampAngle: n.positive().max(90),
-    helixDiameter: n.positive(), rampClearance: n.min(0), liftHeight: n.min(0), noEngagementFeed: n.positive(),
+    helixDiameter: n.positive(), rampClearance: n.min(0), liftHeight: n.min(0), noEngagementFeed: n.positive(), feedOptimization: feedOptimization.optional(),
 });
 const chamfer = z.object({ tolerance: n.positive(), direction: z.enum(['climb', 'conventional']), chamferWidth: n.min(0), tipOffset: n.min(0), leadIn: lead, leadOut: lead, sameAsLeadIn: z.boolean() });
-const slot = z.object({ tolerance: n.positive(), multipleDepths: z.boolean(), maxStepdown: n.positive(), rampAngle: n.positive().max(90), repeatFinishingPass: z.boolean(), stockToLeave: z.boolean(), axialStock: n.min(0) });
+const slot = z.object({ tolerance: n.positive(), multipleDepths: z.boolean(), maxStepdown: n.positive(), rampAngle: n.positive().max(90), repeatFinishingPass: z.boolean(), stockToLeave: z.boolean(), axialStock: n.min(0), feedOptimization: feedOptimization.optional() });
 const thread = z.object({ ...passes, pitch: n.positive(), hand: z.enum(['right', 'left']), pitchDiameterOffset: n, leadRadius: n.min(0), leadToCenter: z.boolean() });
-const trace = z.object({ tolerance: n.positive(), axialOffset: n, axialPasses: z.boolean(), maxStepdown: n.positive(), stepdowns: n.int().min(1).max(1000), passExtension: n.min(0), bothWays: z.boolean(), repeatFinishingPass: z.boolean() });
+const trace = z.object({ tolerance: n.positive(), axialOffset: n, axialPasses: z.boolean(), maxStepdown: n.positive(), stepdowns: n.int().min(1).max(1000), passExtension: n.min(0), bothWays: z.boolean(), repeatFinishingPass: z.boolean(), feedOptimization: feedOptimization.optional() });
 const dir2 = z.enum(['climb', 'conventional']);
 const dir3 = z.enum(['climb', 'conventional', 'both']);
 const left = { stockToLeave: z.boolean(), radialStock: n.min(0), axialStock: n.min(0) };
@@ -1279,10 +1286,16 @@ export function camJobTools(jobs: CamJobs): AnyTool[] {
                 + 'roughingStepover, multipleDepths, maxStepdown, stockToLeave, radialStock, axialStock, leadIn and leadOut {on, radius, sweep, length}, sameAsLeadIn, tabs (bridges left at the bottom so a cut-out part stays held), tabShape '
                 + 'rectangular|triangular, tabWidth, tabHeight, tabDistance, reverse, tangentialExtension (open lines carried on straight past their ends, mm), '
                 + 'separateEndExtension, tangentialEndExtension, finishingOverlap (a closed pass runs on past its start, mm), ramp (down along the pass at rampAngle, '
-                + 'rampMaxStepdown the most per turn, from rampClearance above the level before), rampAngle, rampMaxStepdown, rampClearance. '
+                + 'rampMaxStepdown the most per turn, from rampClearance above the level before), rampAngle, rampMaxStepdown, rampClearance, '
+                + 'tabPositioning distance|points with tabPoints [{kind vertex|edge|face, at: [x,y,z]}] (part frame: a tab at the pass point nearest each), finishingPasses with finishingCount and '
+                + 'finishingStepover (passes nearest the wall), repeatFinishingPass, finishFeed (finishing passes, or the last pass), finishAtFinalDepth. '
+                + 'contour and pocket also take finishingStepdowns and finishingStepdown (the lowest levels that far apart), evenStepdowns, and the operation\'s '
+                + 'rest {diameter, cornerRadius, stockToLeave} (only where that earlier tool could not reach; null takes it off). contour, pocket, adaptive, slot and '
+                + 'trace take feedOptimization {on, maxChange (deg), radius, distance, feed, innerOnly}: the feed is reduced within distance of corners. '
                 + `pocket: tolerance, stepover, direction, finishingPass, finishingStepover, multipleDepths, maxStepdown, stockToLeave, radialStock, axialStock, `
                 + `rampType ${RAMP_TYPES.join('|')} (profile: down along the first pass; zigzag: back and forth along a line helixDiameter long), rampAngle, helixDiameter, rampClearance, `
-                + 'rampMaxStepdown (most a ramp drops per turn or per zig-zag), finishingOverlap, leadIn and leadOut {on, radius, sweep, length} and sameAsLeadIn (arc leads onto and off the finishing pass). '
+                + 'rampMaxStepdown (most a ramp drops per turn or per zig-zag), finishingOverlap, leadIn and leadOut {on, radius, sweep, length} and sameAsLeadIn (arc leads onto and off the finishing pass), '
+                + 'finishingCount (passes along the walls, each finishingStepover further in), repeatFinishingPass, finishFeed, finishAtFinalDepth. '
                 + 'bore: tolerance, pitch, multiplePasses, stepovers, stepover, finishingPass, finishingStepover, direction, repeatFinishingPass, stockToLeave, radialStock. '
                 + 'circular: tolerance, multiplePasses, stepovers, stepover, multipleDepths, maxStepdown, evenStepdowns, direction, repeatFinishingPass, stockToLeave, radialStock, leadRadius, leadToCenter. '
                 + 'adaptive: tolerance, optimalLoad, minCuttingRadius, multipleDepths, maxStepdown, direction, stockToLeave, radialStock, axialStock, rampAngle, helixDiameter, rampClearance, liftHeight, noEngagementFeed. '

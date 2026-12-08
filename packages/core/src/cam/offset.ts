@@ -175,6 +175,17 @@ export function offsetRegions(regions: Region2[], delta: number, tolerance: numb
     return fromTree(tree);
 }
 
+/** a and b intersected, a minus b, or both together. */
+export function clipRegions(a: Region2[], b: Region2[], how: 'and' | 'minus' | 'or'): Region2[] {
+    const c = new ClipperLib.Clipper(0);
+    c.AddPaths(pathsOf(a), ClipperLib.PolyType.ptSubject, true);
+    c.AddPaths(pathsOf(b), ClipperLib.PolyType.ptClip, true);
+    const tree = new ClipperLib.PolyTree();
+    const type = how === 'and' ? ClipperLib.ClipType.ctIntersection : how === 'minus' ? ClipperLib.ClipType.ctDifference : ClipperLib.ClipType.ctUnion;
+    c.Execute(type, tree, ClipperLib.PolyFillType.pftNonZero, ClipperLib.PolyFillType.pftNonZero);
+    return fromTree(tree);
+}
+
 /** The regions minus the areas within `radius` of the loops (each loop taken as a closed line). */
 export function minusNearLoops(regions: Region2[], loops: P2[][], radius: number, tolerance: number): Region2[] {
     const co = new ClipperLib.ClipperOffset(2, Math.max(tolerance, 1e-6) * SCALE);

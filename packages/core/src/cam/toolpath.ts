@@ -1,6 +1,6 @@
 // Toolpaths: the tool tip's moves in machining coordinates (mm). Ours, not those of any other program.
 
-import { resolveHeights, unitScale, type FaceOperation, type JobGeometry, type Vec3 } from './job';
+import { resolveHeights, unitScale, type FaceOperation, type JobGeometry, type StepdownOptions, type Vec3 } from './job';
 import { isTurning, num } from './tools';
 
 export type MoveKind = 'rapid' | 'plunge' | 'lead' | 'cut' | 'dwell';
@@ -48,6 +48,47 @@ export function depthLevels(top: number, bottom: number, multiple: boolean, maxS
         levels.push(bottom);
     }
     return levels;
+}
+
+/**
+ * depthLevels with the finishing stepdowns of 2D contour and pocket: the lowest `finishingStepdowns` levels are the
+ * finishing stepdown apart, the roughing levels above them at most the maximum stepdown apart (all alike when even).
+ */
+export function stepLevels(top: number, bottom: number, multiple: boolean, maxStep: number, o: StepdownOptions): number[] {
+    const count = Math.round(o.finishingStepdowns ?? 0);
+    const fine = o.finishingStepdown ?? 0;
+    if (!multiple || top - bottom <= 0 || (!(count > 0) && !o.evenStepdowns)) {
+        return depthLevels(top, bottom, multiple, maxStep, 0);
+    }
+    if (!(maxStep > 0)) {
+        throw new Error('The maximum stepdown must be more than 0');
+    }
+    if (count > 0 && !(fine > 0)) {
+        throw new Error('The finishing stepdown must be more than 0');
+    }
+    if (count > 1000) {
+        throw new Error('There can be at most 1000 finishing stepdowns');
+    }
+    const finishing: number[] = [];
+    for (let j = Math.max(0, count) - 1; j >= 0; j--) {
+        if (bottom + j * fine < top - 1e-9) {
+            finishing.push(bottom + j * fine);
+        }
+    }
+    const roughEnd = Math.min(top, bottom + Math.max(0, count) * fine);
+    const levels: number[] = [];
+    if (top - roughEnd > 1e-9) {
+        const n = Math.ceil((top - roughEnd) / maxStep - 1e-9);
+        if (n > 10000) {
+            throw new Error('The stepdown gives more than 10000 levels');
+        }
+        const step = o.evenStepdowns ? (top - roughEnd) / n : maxStep;
+        for (let i = 1; i < n; i++) {
+            levels.push(Math.max(roughEnd, top - i * step));
+        }
+        levels.push(roughEnd);
+    }
+    return [...levels, ...finishing].filter((z, i, all) => i === 0 || all[i - 1] - z > 1e-9);
 }
 
 type P = [number, number];

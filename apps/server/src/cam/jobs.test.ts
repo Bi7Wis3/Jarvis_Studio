@@ -298,8 +298,10 @@ describe('CAM jobs', () => {
         jobs.saveOperation(job.id, { id: pocket.operation.id, geometry: { faces: [], sketches: ['box'] } });
 
         // Operations saved before the new settings existed plan as before, and keep none of them when saved again.
-        const later = { contour: ['reverse', 'tangentialExtension', 'separateEndExtension', 'tangentialEndExtension', 'finishingOverlap', 'ramp', 'rampAngle', 'rampMaxStepdown', 'rampClearance'],
-            pocket: ['rampMaxStepdown', 'finishingOverlap', 'leadIn', 'leadOut', 'sameAsLeadIn'] };
+        const steps = ['finishingStepdowns', 'finishingStepdown', 'evenStepdowns', 'feedOptimization', 'repeatFinishingPass', 'finishFeed', 'finishAtFinalDepth'];
+        const later = { contour: ['reverse', 'tangentialExtension', 'separateEndExtension', 'tangentialEndExtension', 'finishingOverlap', 'ramp', 'rampAngle', 'rampMaxStepdown', 'rampClearance',
+            'tabPositioning', 'tabPoints', 'finishingPasses', 'finishingCount', 'finishingStepover', ...steps],
+        pocket: ['rampMaxStepdown', 'finishingOverlap', 'leadIn', 'leadOut', 'sameAsLeadIn', 'finishingCount', ...steps] };
         const strip = (op: CamOperation) => {
             const copy = structuredClone(op) as unknown as Record<string, Record<string, unknown>>;
             const key = op.type === 'pocket2d' ? 'pocket' : 'contour';
@@ -317,6 +319,29 @@ describe('CAM jobs', () => {
         expect(before.operations.map((o) => o.path!.moves)).toEqual(result.operations.map((o) => o.path!.moves));
         const resaved = jobs.saveOperation(job.id, { id: contour.id, name: 'Renamed' }).operation as unknown as { contour: Record<string, unknown> };
         expect(Object.keys(resaved.contour).filter((k) => later.contour.includes(k))).toEqual([]);
+    });
+
+    it('saves the later 2D settings: finishing, stepdowns, tabs at points, rest machining and feed optimization', () => {
+        const jobs = setup();
+        const { job, operation } = jobs.saveOperation(undefined, { type: 'contour2d', toolId: 't1', geometry: { faces: [{ at: [0, 10, 0], normal: [0, 1, 0] }] } });
+        const fresh = operation as unknown as { contour: Record<string, unknown> };
+        expect(fresh.contour).toMatchObject({ tabPositioning: 'distance', finishingPasses: false, finishingCount: 1, repeatFinishingPass: false, finishingStepdowns: 0, evenStepdowns: false });
+        expect(fresh.contour.feedOptimization).toMatchObject({ on: false, maxChange: 25, radius: 0.25, distance: 1, innerOnly: true });
+        const feedOptimization = { on: true, maxChange: 30, radius: 0.5, distance: 2, feed: 77.0001, innerOnly: false };
+        const saved = jobs.saveOperation(job.id, {
+            id: operation.id, rest: { diameter: 12.0001, cornerRadius: 0.5, stockToLeave: 0.0001 },
+            contour: { tabs: true, tabPositioning: 'points', tabPoints: [{ kind: 'face', at: [1, 2, 3] }], finishingPasses: true, finishingCount: 3, finishingStepover: 0.1234,
+                repeatFinishingPass: true, finishFeed: 99.5, finishAtFinalDepth: true, finishingStepdowns: 2, finishingStepdown: 0.0001, evenStepdowns: true, feedOptimization },
+        }).operation as unknown as { contour: Record<string, unknown>; rest: unknown };
+        expect(saved.contour).toMatchObject({ tabPositioning: 'points', tabPoints: [{ kind: 'face', at: [1, 2, 3] }], finishingCount: 3, finishingStepover: 0.1234, finishFeed: 99.5,
+            finishAtFinalDepth: true, finishingStepdowns: 2, finishingStepdown: 0.0001, evenStepdowns: true, feedOptimization });
+        expect(saved.rest).toEqual({ diameter: 12.0001, cornerRadius: 0.5, stockToLeave: 0.0001 });
+        const pocket = jobs.saveOperation(job.id, { type: 'pocket2d', toolId: 't1', pocket: { finishingPass: true, finishingCount: 2, finishFeed: 55, repeatFinishingPass: true }, geometry: { faces: [] } });
+        expect((pocket.operation as unknown as { pocket: Record<string, unknown> }).pocket).toMatchObject({ finishingCount: 2, finishFeed: 55, repeatFinishingPass: true });
+        expect(() => jobs.saveOperation(job.id, { id: operation.id, contour: { finishingCount: 0 } })).toThrow('contour finishingCount');
+        expect(() => jobs.saveOperation(job.id, { id: operation.id, contour: { feedOptimization: { ...feedOptimization, feed: 0 } } })).toThrow('feedOptimization');
+        const off = jobs.saveOperation(job.id, { id: operation.id, rest: null }).operation as unknown as { rest?: unknown };
+        expect(off.rest).toBeUndefined();
     });
 
     it('saves and plans the later drilling cycles, and plans a drill saved before them as before', async () => {

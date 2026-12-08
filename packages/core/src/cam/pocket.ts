@@ -3,12 +3,13 @@
 import type { OperationGeometry, P2 } from './geometry';
 import { leads, tangentAt, walk } from './contour';
 import { newFaceOperation, resolveHeights, unitScale, type ContourLead, type JobGeometry, type PocketOperation } from './job';
-import { arcPieces, pathWriter, where } from './moves';
+import { arcPieces, newFeedOptimization, pathWriter, reduceCornerFeeds, where } from './moves';
 import {
-    insideRegion, levelOutlines, loopLength, loopMiddle, minusNearLoops, offsetRegions, regionLoops, safeOffset, segmentInside, startNearest, toLoops,
+    clipRegions, insideRegion, levelOutlines, loopLength, loopMiddle, minusNearLoops, offsetRegions, regionLoops, safeOffset, segmentInside, startNearest, toLoops,
     type Region2,
 } from './offset';
-import { depthLevels, type Toolpath } from './toolpath';
+import { checkRest, restInPocket, restReach } from './rest2d';
+import { stepLevels, type Toolpath } from './toolpath';
 import { isTurning, num, type CamTool } from './tools';
 
 export function newPocketOperation(id: string, name: string, tool: CamTool): PocketOperation {
@@ -59,6 +60,14 @@ export function newPocketOperation(id: string, name: string, tool: CamTool): Poc
             leadIn: { on: true, radius: round(diameter / 10), sweep: 90, length: round(diameter / 10) },
             leadOut: { on: true, radius: round(diameter / 10), sweep: 90, length: round(diameter / 10) },
             sameAsLeadIn: true,
+            finishingCount: 1,
+            repeatFinishingPass: false,
+            finishFeed: face.feeds.cutting,
+            finishAtFinalDepth: false,
+            finishingStepdowns: 0,
+            finishingStepdown: 0.2,
+            evenStepdowns: false,
+            feedOptimization: newFeedOptimization(face.feeds.cutting),
         },
     };
 }
@@ -74,7 +83,7 @@ type Step =
     | { type: 'link'; to: P2 }
     | { type: 'lead'; pts: P2[] }
     /** Round the loop and back to its first point, then on along the overlap and the lead out. */
-    | { type: 'loop'; pts: P2[]; after?: P2[]; out?: P2[] };
+    | { type: 'loop'; pts: P2[]; after?: P2[]; out?: P2[]; feed?: number };
 
 interface LoopToCut {
     pts: P2[];
@@ -86,6 +95,8 @@ interface LoopToCut {
     ramp: boolean;
     /** The pass along the walls: overlap and leads. */
     finishing?: boolean;
+    /** Reached straight down where the tool meets no rest material (rest machining). */
+    air?: (q: P2) => boolean;
 }
 
 export function pocketToolpath(op: PocketOperation, g: JobGeometry, picked: OperationGeometry): Toolpath {
@@ -112,6 +123,19 @@ export function pocketToolpath(op: PocketOperation, g: JobGeometry, picked: Oper
     }
     if (p.finishingPass && !(p.finishingStepover > 0)) {
         throw new Error('The finishing stepover must be more than 0');
+    }
+    const finishCount = p.finishingPass ? Math.round(p.finishingCount ?? 1) : 0;
+    if (p.finishingPass && (!(finishCount >= 1) || finishCount > 100)) {
+        throw new Error('There can be 1 to 100 finishing passes');
+    }
+    const finishFeed = p.finishFeed ?? op.feeds.cutting;
+    if (!(finishFeed > 0)) {
+        throw new Error('The finish feedrate must be more than 0');
+    }
+    const finalOnly = !!p.finishAtFinalDepth && finishCount > 0 && p.multipleDepths;
+    const rest = op.rest ?? null;
+    if (rest) {
+        checkRest(rest);
     }
     const f = op.feeds;
     // A pocket has no lead feedrates of its own: where it retracts at a feed, that is the cutting feedrate.
@@ -171,40 +195,50 @@ export function pocketToolpath(op: PocketOperation, g: JobGeometry, picked: Oper
         }
         // The plan in XY for the islands that reach above a level: one that ends below it is passed over.
         const planned = new Map<string, Step[]>();
-        const planAt = (z: number): Step[] => {
+        const planAt = (z: number, final: boolean): Step[] => {
             const standing = region.holes.map((_hole, i) => i).filter((i) => {
                 const top = region.holeTops?.[i];
                 return typeof top !== 'number' || top > z + 1e-9;
             });
-            const key = standing.join();
+            const withFinish = p.finishingPass && (final || !finalOnly);
+            const reachNow = rest ? restReach(rest, z - h.bottom) : null;
+            const key = `${standing.join()} ${withFinish} ${rest ? reachNow ? `${reachNow.radius} ${reachNow.stock}` : 'all' : ''}`;
             if (!planned.has(key)) {
-                planned.set(key, planOf(standing.map((i) => region.holes[i])));
+                planned.set(key, planOf(standing.map((i) => region.holes[i]), withFinish, reachNow ? { reach: reachNow } : null));
             }
             return planned.get(key)!;
         };
-        const planOf = (islands: P2[][]): Step[] => {
+        const planOf = (islands: P2[][], withFinish: boolean, restNow: { reach: { radius: number; stock: number } } | null): Step[] => {
             const floor: Region2 = { outer: region.outer, holes: islands };
             const [mx, my] = loopMiddle(region.outer);
             const wallOffset = radius + radialStock;
-            const finish = p.finishingPass ? safeOffset([floor], -wallOffset, tolerance) : [];
-            const d0 = wallOffset + (p.finishingPass ? p.finishingStepover : 0);
-            const first = safeOffset([floor], -d0, tolerance);
-            const reach = p.finishingPass ? finish : first;
-            if (!reach.length) {
+            const count = Math.max(1, finishCount);
+            const fullFinish = p.finishingPass ? safeOffset([floor], -wallOffset, tolerance) : [];
+            const d0 = wallOffset + (p.finishingPass ? count * p.finishingStepover : 0);
+            const fullFirst = safeOffset([floor], -d0, tolerance);
+            if (!(p.finishingPass ? fullFinish : fullFirst).length) {
                 throw new Error(`The tool does not fit into the pocket at ${where(mx, my)}`);
             }
+            // Rest machining: only where the tool meets what the earlier tool left (grown a little, so its edge is reached).
+            const material = restNow ? restInPocket(floor, restNow.reach, tolerance) : null;
+            const zone = material ? offsetRegions(material, radius + 2 * tolerance, tolerance) : null;
+            const within = (r: Region2[]) => zone ? clipRegions(r, zone, 'and') : r;
+            const clearOfRest = material ? offsetRegions(material, radius, tolerance) : null;
+            const air = clearOfRest ? (q: P2) => !clearOfRest.some((r) => insideRegion(q, r)) && toLoops(q, clearOfRest.flatMap(regionLoops)).d >= tolerance : undefined;
+            const finish = withFinish ? within(fullFinish) : [];
+            const first = within(fullFirst);
+            const reach = withFinish ? finish : first;
 
             // Concentric levels of tool centre regions, from the walls inwards. Later ones keep a stepover clear of
             // the first, so they need no extra care for the walls.
             const rings: Region2[][] = [];
             for (let i = 0; ; i++) {
-                const made = i === 0 ? first : offsetRegions([floor], -(d0 + i * p.stepover), tolerance);
-                if (!made.length) {
+                const whole = i === 0 ? fullFirst : offsetRegions([floor], -(d0 + i * p.stepover), tolerance);
+                if (!whole.length) {
                     break;
                 }
-                if (i > 0 && i * p.stepover < tolerance) {
-                    rings.push(safeOffset([floor], -(d0 + i * p.stepover), tolerance));
-                } else {
+                const made = within(i > 0 && i * p.stepover < tolerance ? safeOffset([floor], -(d0 + i * p.stepover), tolerance) : whole);
+                if (made.length) {
                     rings.push(made);
                 }
                 if (rings.length > 5000) {
@@ -217,14 +251,24 @@ export function pocketToolpath(op: PocketOperation, g: JobGeometry, picked: Oper
                 for (const r of rings[i]) {
                     group++;
                     for (const l of regionLoops(r)) {
-                        loops.push({ pts: sense(l), within: [r], group, ramp: true });
+                        loops.push({ pts: sense(l), within: [r], group, ramp: true, air });
                     }
                 }
             }
-            const finishing: LoopToCut[] = finish.flatMap((r) => {
-                group++;
-                return regionLoops(r).map((l) => ({ pts: sense(l), within: [r], group, ramp: true, finishing: true }));
-            });
+            // The passes along the walls, the furthest in first; the last one once more when asked.
+            const finishing: LoopToCut[] = [];
+            if (withFinish) {
+                for (let j = count - 1; j >= (p.repeatFinishingPass ? -1 : 0); j--) {
+                    const ring = j <= 0 ? finish : within(safeOffset([floor], -(wallOffset + j * p.finishingStepover), tolerance));
+                    for (const r of ring) {
+                        group++;
+                        finishing.push(...regionLoops(r).map((l) => ({ pts: sense(l), within: [r], group, ramp: true, finishing: true, air })));
+                    }
+                }
+            }
+            if (!loops.length && !finishing.length) {
+                return [];
+            }
 
             // What the flat end does not reach (inner corners, the middle of the last ring) gets passes of its own.
             const cleanup: LoopToCut[] = [];
@@ -240,7 +284,7 @@ export function pocketToolpath(op: PocketOperation, g: JobGeometry, picked: Oper
                 }
                 fresh = left.flatMap(regionLoops);
                 for (const l of fresh) {
-                    cleanup.push({ pts: sense(l), within: reach, group: ++group, ramp: false });
+                    cleanup.push({ pts: sense(l), within: reach, group: ++group, ramp: false, air });
                 }
             }
 
@@ -249,7 +293,7 @@ export function pocketToolpath(op: PocketOperation, g: JobGeometry, picked: Oper
 
         const h = resolveHeights(op.heights, g, { top: region.z, bottom: region.z });
         clearance = Math.max(clearance, h.clearance);
-        const levels = depthLevels(h.top, h.bottom + axialStock, p.multipleDepths, p.maxStepdown, 0);
+        const levels = stepLevels(h.top, h.bottom + axialStock, p.multipleDepths, p.maxStepdown, p);
         if (levels[levels.length - 1] > h.retract + 1e-9) {
             throw new Error('The stock to leave puts the cut above the retract height');
         }
@@ -272,7 +316,10 @@ export function pocketToolpath(op: PocketOperation, g: JobGeometry, picked: Oper
                 w.rapid([xy[0], xy[1], h.retract]);
             };
             const feedZ = Math.min(h.retract, Math.max(h.feed, z));
-            const plan = planAt(z);
+            const plan = planAt(z, i === levels.length - 1);
+            if (!plan.length) {
+                return;
+            }
             for (const step of plan) {
                 if (step.type === 'plunge') {
                     // A tool that cannot cut at its centre should not plunge into material: that is the user's choice of tool.
@@ -350,9 +397,10 @@ export function pocketToolpath(op: PocketOperation, g: JobGeometry, picked: Oper
                 } else if (step.type === 'lead') {
                     step.pts.forEach((q) => w.feed('lead', [q[0], q[1], z], f.leadIn));
                 } else {
-                    step.pts.slice(1).forEach((q) => w.feed('cut', [q[0], q[1], z], f.cutting));
-                    w.feed('cut', [step.pts[0][0], step.pts[0][1], z], f.cutting);
-                    step.after?.forEach((q) => w.feed('cut', [q[0], q[1], z], f.cutting));
+                    const feed = step.feed ?? f.cutting;
+                    step.pts.slice(1).forEach((q) => w.feed('cut', [q[0], q[1], z], feed));
+                    w.feed('cut', [step.pts[0][0], step.pts[0][1], z], feed);
+                    step.after?.forEach((q) => w.feed('cut', [q[0], q[1], z], feed));
                     step.out?.forEach((q) => w.feed('lead', [q[0], q[1], z], f.leadOut));
                 }
             }
@@ -403,6 +451,12 @@ export function pocketToolpath(op: PocketOperation, g: JobGeometry, picked: Oper
                 plan.push({ type: 'plunge', at: from }, { type: 'link', to: target });
             } else if (into.length) {
                 plan.push({ type: 'plunge', at: target });
+            } else if (item.air && !after.length && !out.length && pts.some(item.air)) {
+                // Rest machining: straight down where the earlier tool has cleared and this one meets nothing.
+                const k = pts.findIndex(item.air);
+                pts = [...pts.slice(k), ...pts.slice(0, k)];
+                start = pts[0];
+                plan.push({ type: 'plunge', at: start });
             } else {
                 // A fresh entry.
                 const fresh = item.ramp && item.within.length === 1;
@@ -434,7 +488,7 @@ export function pocketToolpath(op: PocketOperation, g: JobGeometry, picked: Oper
             }
             left.splice(index, 1);
             const extra = into.length || out.length || after.length ? { after, out } : {};
-            plan.push({ type: 'loop', pts, ...extra });
+            plan.push({ type: 'loop', pts, ...extra, ...(finishing && finishFeed !== f.cutting ? { feed: finishFeed } : {}) });
             cut.push(pts);
             at = out.length ? out[out.length - 1] : end;
             if (!into.length && !out.length && !after.length) {
@@ -540,8 +594,11 @@ export function pocketToolpath(op: PocketOperation, g: JobGeometry, picked: Oper
     }
 
     const last = w.at();
+    if (!last && rest) {
+        throw new Error('No pass is left: the rest material tool reaches everywhere this tool does');
+    }
     if (last) {
         w.rapid([last[0], last[1], Math.max(clearance, last[2])]);
     }
-    return w.done();
+    return reduceCornerFeeds(w.done(), p.feedOptimization, ccw);
 }

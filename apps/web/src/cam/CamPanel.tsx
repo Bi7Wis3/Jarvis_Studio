@@ -7,6 +7,7 @@ import {
     type MillOperation, type MillOperationType, newBoundary, newRest, newSlope, takesBoundary, takesRest, takesRestSource, takesSlope, type MachiningBoundary, type RestMachining, type SlopeLimit,
     type CamJob, type CamOperation, type ContourLead, type ContourOperation, type DrillOperation, type FaceOperation, type Height, type HeightName,
     type AdaptiveOperation, type BoreOperation, type CircularOperation, type ChamferOperation, type SlotOperation, type ThreadOperation, type TraceOperation, type ProjectOperation, type MorphOperation, type FlowOperation, type Machine, newMachine, type PocketOperation,
+    newFeedOptimization, type FeedOptimization, type StepdownOptions, type Vec3,
 } from '@jarvis/core/cam';
 import { PickList, usePickBoxes } from '../PickList';
 import { edgePoints, faceRefs, itemsOf, type PickItem } from '../pickField';
@@ -306,15 +307,24 @@ function HeightBoxes({ editing, fields, values, put }: { editing: Editing; field
     return null;
 }
 
+/** The selection box of a contour's tabs placed at picked points (shown in its Tabs section). */
+const TAB_FIELD: Field = { key: 'tabPoints', label: 'Tab positions', kind: 'pick', entities: ['vertex', 'edge', 'face'], multi: true };
+const tabItems = (op: ContourOperation): PickItem[] => (op.contour.tabPoints ?? []).map((t) => ({ kind: t.kind, at: [...t.at] }) as PickItem);
+const tabPicks = (items: PickItem[]) => items.flatMap((i) => i.kind === 'ref' ? [] : [{ kind: i.kind, at: [...i.at] as Vec3 }]);
+
 /** The selection box of an operation: clicks on the part's faces go into it while this tab is open. */
 function GeometryPicks({ editing, op, set }: { editing: Editing; op: DrillOperation | ContourOperation | PocketOperation | BoreOperation | CircularOperation | AdaptiveOperation | ChamferOperation | SlotOperation | ThreadOperation | TraceOperation | ProjectOperation | MorphOperation | FlowOperation; set: (change: Partial<CamOperation>) => void }) {
     const part = useStudio((s) => s.history?.parts.find((p) => p.id === editing.job.part) ?? null);
     const field = useMemo((): Field => ({ key: 'faces', label: WHAT[op.type].box, kind: 'pick', entities: op.type === 'drill' ? ['edge', 'face', 'vertex'] : op.type === 'trace' || onLines(op) ? ['edge'] : onFaces(op) ? ['face'] : ['edge', 'face'], multi: true }), [op.type]);
     const tool = useMemo(() => ({ id: `cam-${op.type}-geometry`, label: field.label, icon: '' }) as ToolDef, [op.type]);
     const ctx = useMemo((): Ctx => ({ part, project: null, edit: null }), [part]);
+    // A contour's tab positions are a second box, filled while its Tabs section asks for points.
+    const tabsAtPoints = op.type === 'contour2d' && !!op.contour.tabs && op.contour.tabPositioning === 'points';
+    const fields = useMemo(() => tabsAtPoints ? [field, TAB_FIELD] : [field], [field, tabsAtPoints]);
     const values = useMemo((): Values => ({
         faces: [...itemsOf(op.geometry.edges, op.geometry.faces), ...(op.geometry.points ?? []).map((at): PickItem => ({ kind: 'vertex', at: [...at] }))],
-    }), [op.geometry]);
+        tabPoints: op.type === 'contour2d' ? tabItems(op) : [],
+    }), [op.geometry, op.type === 'contour2d' ? op.contour.tabPoints : null]);
     const put = (items: Values[string]) => set({
         geometry: {
             ...op.geometry,
@@ -322,7 +332,13 @@ function GeometryPicks({ editing, op, set }: { editing: Editing; op: DrillOperat
             points: (items as PickItem[]).flatMap((i) => i.kind === 'vertex' ? [[...i.at]] : []),
         },
     } as Partial<CamOperation>);
-    usePickBoxes(tool, ctx, [field], values, (next) => put(next.faces));
+    usePickBoxes(tool, ctx, fields, values, (next) => {
+        if (next.faces !== values.faces) {
+            put(next.faces);
+        } else if (op.type === 'contour2d' && next.tabPoints !== values.tabPoints) {
+            set({ contour: { ...op.contour, tabPoints: tabPicks(next.tabPoints as PickItem[]) } });
+        }
+    });
     return (
         <>
             <div className="cam-model-box">
@@ -507,6 +523,41 @@ function OperationForm({ editing }: { editing: Editing }) {
             {p.multipleDepths && mm('Maximum roughing stepdown', p.maxStepdown, (maxStepdown) => put({ maxStepdown }))}
         </>
     );
+    // Multiple depths of 2D contour and pocket, with the finishing stepdowns.
+    const depths2d = (p: { multipleDepths: boolean; maxStepdown: number; finishAtFinalDepth?: boolean } & StepdownOptions,
+        put: (change: { multipleDepths?: boolean; maxStepdown?: number; finishAtFinalDepth?: boolean } & StepdownOptions) => void, finishing: boolean) => (
+        <>
+            <CheckField label="Multiple depths" value={p.multipleDepths} onChange={(multipleDepths) => put({ multipleDepths })} />
+            {p.multipleDepths && (
+                <>
+                    {mm('Maximum roughing stepdown', p.maxStepdown, (maxStepdown) => put({ maxStepdown }))}
+                    <NumberField label="Finishing stepdowns" unit="" decimals={0} value={p.finishingStepdowns ?? 0}
+                        onChange={(v) => put({ finishingStepdowns: Math.max(0, Math.round(v)), finishingStepdown: p.finishingStepdown ?? 0.2 })} />
+                    {(p.finishingStepdowns ?? 0) > 0 && mm('Finishing stepdown', p.finishingStepdown ?? 0.2, (finishingStepdown) => put({ finishingStepdown }))}
+                    {finishing && <CheckField label="Finish only at final depth" value={!!p.finishAtFinalDepth} onChange={(finishAtFinalDepth) => put({ finishAtFinalDepth })} />}
+                    <CheckField label="Use even stepdowns" value={!!p.evenStepdowns} onChange={(evenStepdowns) => put({ evenStepdowns })} />
+                </>
+            )}
+        </>
+    );
+    // Feed optimization: `sided` when the material's side is known, so inner corners can be told apart.
+    const feedOptimization = (o: FeedOptimization | undefined, put: (o: FeedOptimization) => void, sided: boolean) => {
+        const v = o ?? newFeedOptimization(f.cutting);
+        const change = (c: Partial<FeedOptimization>) => put({ ...v, ...c });
+        return (
+            <Section title="Feed optimization" tick={v.on} onTick={(on) => change({ on })}>
+                {mm('Maximum directional change', v.maxChange, (maxChange) => change({ maxChange }), 'deg')}
+                {mm('Reduced feed radius', v.radius, (radius) => change({ radius }))}
+                {mm('Reduced feed distance', v.distance, (distance) => change({ distance }))}
+                {rate('Reduced feedrate', v.feed, (feed) => change({ feed }))}
+                {sided && <CheckField label="Only inner corners" value={v.innerOnly} onChange={(innerOnly) => change({ innerOnly })} />}
+                <p className="tb-note">
+                    Where the path turns by more than the directional change, or round a curve tighter than the radius, cuts within the distance before and after
+                    run at the reduced feedrate.{sided ? ' Inner corners are those with the material round the outside of the turn.' : ' Every corner counts here.'} Only level cuts are slowed.
+                </p>
+            </Section>
+        );
+    };
     const stockToLeave = (p: { stockToLeave: boolean; radialStock: number; axialStock: number }, put: (change: { stockToLeave?: boolean; radialStock?: number; axialStock?: number }) => void) => (
         <Section title="Stock to leave" tick={p.stockToLeave} onTick={(on) => put({ stockToLeave: on })}>
             {mm('Radial (wall) stock to leave', p.radialStock, (radialStock) => put({ radialStock }))}
@@ -592,9 +643,17 @@ function OperationForm({ editing }: { editing: Editing }) {
                                     onChange={(tabShape) => put({ tabShape: tabShape as 'rectangular' | 'triangular' })} />
                                 {mm('Tab width', p.tabWidth ?? 6, (tabWidth) => put({ tabWidth }))}
                                 {mm('Tab height', p.tabHeight ?? 2, (tabHeight) => put({ tabHeight }))}
-                                <SelectField label="Tab positioning" value="distance" options={[['distance', 'By distance']]} onChange={() => { }} />
-                                {mm('Tab distance', p.tabDistance ?? 50, (tabDistance) => put({ tabDistance }))}
-                                <p className="tb-note">Tabs are spread evenly along the outline. Placing them at picked points is not built yet.</p>
+                                <SelectField label="Tab positioning" value={p.tabPositioning ?? 'distance'} options={[['distance', 'By distance'], ['points', 'At points']]}
+                                    onChange={(tabPositioning) => put({ tabPositioning: tabPositioning as 'distance' | 'points', tabPoints: p.tabPoints ?? [] })} />
+                                {p.tabPositioning !== 'points' && mm('Tab distance', p.tabDistance ?? 50, (tabDistance) => put({ tabDistance }))}
+                                {p.tabPositioning === 'points' && (
+                                    <div className="cam-model-box">
+                                        <PickList field={TAB_FIELD} values={{ tabPoints: tabItems(op) }} change={(_key, items) => put({ tabPoints: tabPicks(items as PickItem[]) })} />
+                                    </div>
+                                )}
+                                <p className="tb-note">{p.tabPositioning === 'points'
+                                    ? 'Click a vertex, an edge (its middle) or a spot on a face for each tab: it goes where the last pass comes nearest, on the outline nearest the click.'
+                                    : 'Tabs are spread evenly along the outline.'}</p>
                             </Section>
                         );
                     })()}
@@ -606,7 +665,25 @@ function OperationForm({ editing }: { editing: Editing }) {
                         </Section>
                     )}
                     <Section title="Tool orientation" soon />
-                    {!holes && !onFaces(op) && !takesRest(op) && <Section title="Rest machining" soon />}
+                    {(op.type === 'contour2d' || op.type === 'pocket2d') && (() => {
+                        // Off is saved as null, so the server takes it off; first ticked it starts from twice the tool's diameter.
+                        const r = op.rest ?? newRest(d);
+                        const putRest = (change: Partial<RestMachining>) => set({ rest: { ...r, ...change } });
+                        return (
+                            <Section title="Rest machining" tick={!!op.rest} onTick={(on) => set({ rest: on ? r : null })}>
+                                {mm('Rest material tool diameter', r.diameter, (diameter) => putRest({ diameter }))}
+                                {mm('Rest material tool corner radius', r.cornerRadius, (cornerRadius) => putRest({ cornerRadius }))}
+                                {mm('Rest material stock to leave', r.stockToLeave, (stockToLeave) => putRest({ stockToLeave }))}
+                                <p className="tb-note">
+                                    {op.type === 'pocket2d'
+                                        ? 'Only what an earlier pocket with that tool could not reach is cleared: corners, narrow places, and with a corner radius the rounded foot of the walls. The tool comes straight down where the earlier tool has cleared.'
+                                        : 'Only the stretches of each pass where the tool meets what an earlier contour with that tool left are cut, each straight down and up where the earlier tool has cleared, without leads or ramps. Closed outlines only; not with tabs.'}
+                                    {' '}Corner radius 0 is a flat end mill. Its stock to leave is what it left on walls and floors.
+                                </p>
+                            </Section>
+                        );
+                    })()}
+                    {!holes && !onFaces(op) && !takesRest(op) && op.type !== 'contour2d' && op.type !== 'pocket2d' && <Section title="Rest machining" soon />}
                 </>
             )}
             {tab === 'heights' && (
@@ -770,6 +847,7 @@ function OperationForm({ editing }: { editing: Editing }) {
                         <Section title="Stock to leave" tick={p.stockToLeave} onTick={(stockToLeave) => put({ stockToLeave })}>
                             {mm('Axial (floor) stock to leave', p.axialStock, (axialStock) => put({ axialStock }))}
                         </Section>
+                        {feedOptimization(p.feedOptimization, (feedOptimization) => put({ feedOptimization }), false)}
                     </>
                 );
             })()}
@@ -800,16 +878,19 @@ function OperationForm({ editing }: { editing: Editing }) {
                 const p = op.trace;
                 const put = (change: Partial<typeof p>) => set({ trace: { ...p, ...change } });
                 return (
-                    <Section title="Trace">
-                        {mm('Axial offset', p.axialOffset, (axialOffset) => put({ axialOffset }))}
-                        <CheckField label="Repeat finishing pass" value={p.repeatFinishingPass} onChange={(repeatFinishingPass) => put({ repeatFinishingPass })} />
-                        {mm('Pass extension', p.passExtension, (passExtension) => put({ passExtension }))}
-                        <CheckField label="Axial offset passes" value={p.axialPasses} onChange={(axialPasses) => put({ axialPasses })} />
-                        {p.axialPasses && mm('Maximum roughing stepdown', p.maxStepdown, (maxStepdown) => put({ maxStepdown }))}
-                        {p.axialPasses && <NumberField label="Number of stepdowns" unit="" decimals={0} value={p.stepdowns} onChange={(v) => put({ stepdowns: Math.max(1, Math.round(v)) })} />}
-                        <CheckField label="Both ways" value={p.bothWays} onChange={(bothWays) => put({ bothWays })} />
-                        <p className="tb-note">The tip follows the edges themselves: an axial offset below 0 cuts into the part by that much.</p>
-                    </Section>
+                    <>
+                        <Section title="Trace">
+                            {mm('Axial offset', p.axialOffset, (axialOffset) => put({ axialOffset }))}
+                            <CheckField label="Repeat finishing pass" value={p.repeatFinishingPass} onChange={(repeatFinishingPass) => put({ repeatFinishingPass })} />
+                            {mm('Pass extension', p.passExtension, (passExtension) => put({ passExtension }))}
+                            <CheckField label="Axial offset passes" value={p.axialPasses} onChange={(axialPasses) => put({ axialPasses })} />
+                            {p.axialPasses && mm('Maximum roughing stepdown', p.maxStepdown, (maxStepdown) => put({ maxStepdown }))}
+                            {p.axialPasses && <NumberField label="Number of stepdowns" unit="" decimals={0} value={p.stepdowns} onChange={(v) => put({ stepdowns: Math.max(1, Math.round(v)) })} />}
+                            <CheckField label="Both ways" value={p.bothWays} onChange={(bothWays) => put({ bothWays })} />
+                            <p className="tb-note">The tip follows the edges themselves: an axial offset below 0 cuts into the part by that much.</p>
+                        </Section>
+                        {feedOptimization(p.feedOptimization, (feedOptimization) => put({ feedOptimization }), false)}
+                    </>
                 );
             })()}
             {tab === 'linking' && (op.type === 'slot' || op.type === 'trace' || op.type === 'thread') && (
@@ -837,6 +918,7 @@ function OperationForm({ editing }: { editing: Editing }) {
                             <p className="tb-note">The width of cut stays near the optimal load; in tight places between a wall and an island it can reach about two and a half times that.</p>
                         </Section>
                         {stockToLeave(p, put)}
+                        {feedOptimization(p.feedOptimization, (feedOptimization) => put({ feedOptimization }), true)}
                     </>
                 );
             })()}
@@ -904,13 +986,21 @@ function OperationForm({ editing }: { editing: Editing }) {
                         <Section title="Passes">
                             {mm('Tolerance', p.tolerance, (tolerance) => put({ tolerance }))}
                             <SelectField label="Sideways compensation" value={p.direction} options={directions} onChange={(v) => put({ direction: v as typeof p.direction })} />
+                            <CheckField label="Multiple finishing passes" value={!!p.finishingPasses}
+                                onChange={(finishingPasses) => put({ finishingPasses, finishingCount: p.finishingCount ?? 1, finishingStepover: p.finishingStepover ?? Number(Math.max(0.05, d / 20).toFixed(4)) })} />
+                            {p.finishingPasses && <NumberField label="Number of finishing passes" unit="" decimals={0} value={p.finishingCount ?? 1} onChange={(v) => put({ finishingCount: Math.min(100, Math.max(1, Math.round(v))) })} />}
+                            {p.finishingPasses && mm('Finishing stepover', p.finishingStepover ?? 0, (finishingStepover) => put({ finishingStepover }))}
+                            {mm('Finishing overlap', p.finishingOverlap ?? 0, (finishingOverlap) => put({ finishingOverlap }))}
+                            <CheckField label="Repeat finishing pass" value={!!p.repeatFinishingPass} onChange={(repeatFinishingPass) => put({ repeatFinishingPass })} />
+                            {rate('Finish feedrate', p.finishFeed ?? f.cutting, (finishFeed) => put({ finishFeed }))}
                             <CheckField label="Roughing passes" value={p.roughingPasses} onChange={(roughingPasses) => put({ roughingPasses })} />
                             {p.roughingPasses && <NumberField label="Number of roughing passes" unit="" decimals={0} value={p.roughingCount} onChange={(v) => put({ roughingCount: Math.max(1, Math.round(v)) })} />}
                             {p.roughingPasses && mm('Roughing stepover', p.roughingStepover, (roughingStepover) => put({ roughingStepover }))}
-                            {mm('Finishing overlap', p.finishingOverlap ?? 0, (finishingOverlap) => put({ finishingOverlap }))}
-                            {depths(p, put)}
+                            {depths2d(p, put, !!p.finishingPasses)}
+                            <p className="tb-note">The finish feedrate is for the finishing passes, or the last pass when there are none. Every pass has its own leads.</p>
                         </Section>
                         {stockToLeave(p, put)}
+                        {feedOptimization(p.feedOptimization, (feedOptimization) => put({ feedOptimization }), true)}
                     </>
                 );
             })()}
@@ -923,12 +1013,16 @@ function OperationForm({ editing }: { editing: Editing }) {
                             {mm('Tolerance', p.tolerance, (tolerance) => put({ tolerance }))}
                             <SelectField label="Sideways compensation" value={p.direction} options={directions} onChange={(v) => put({ direction: v as typeof p.direction })} />
                             {mm('Maximum stepover', p.stepover, (stepover) => put({ stepover }))}
-                            <CheckField label="Finishing pass" value={p.finishingPass} onChange={(finishingPass) => put({ finishingPass })} />
+                            <CheckField label="Finishing passes" value={p.finishingPass} onChange={(finishingPass) => put({ finishingPass })} />
+                            {p.finishingPass && <NumberField label="Number of finishing passes" unit="" decimals={0} value={p.finishingCount ?? 1} onChange={(v) => put({ finishingCount: Math.min(100, Math.max(1, Math.round(v))) })} />}
                             {p.finishingPass && mm('Finishing stepover', p.finishingStepover, (finishingStepover) => put({ finishingStepover }))}
                             {p.finishingPass && mm('Finishing overlap', p.finishingOverlap ?? 0, (finishingOverlap) => put({ finishingOverlap }))}
-                            {depths(p, put)}
+                            {p.finishingPass && <CheckField label="Repeat finishing pass" value={!!p.repeatFinishingPass} onChange={(repeatFinishingPass) => put({ repeatFinishingPass })} />}
+                            {p.finishingPass && rate('Finish feedrate', p.finishFeed ?? f.cutting, (finishFeed) => put({ finishFeed }))}
+                            {depths2d(p, put, p.finishingPass)}
                         </Section>
                         {stockToLeave(p, put)}
+                        {feedOptimization(p.feedOptimization, (feedOptimization) => put({ feedOptimization }), true)}
                     </>
                 );
             })()}

@@ -3,7 +3,7 @@
 import { millRadius } from './bore';
 import type { OperationGeometry, P2 } from './geometry';
 import { newFaceOperation, resolveHeights, unitScale, type JobGeometry, type SlotOperation } from './job';
-import { pathWriter, where } from './moves';
+import { newFeedOptimization, pathWriter, reduceCornerFeeds, where } from './moves';
 import { loopArea, loopLength, loopMiddle, offsetRegions, oriented, type Region2 } from './offset';
 import { depthLevels, type Toolpath } from './toolpath';
 import { num, type CamTool } from './tools';
@@ -38,6 +38,7 @@ export function newSlotOperation(id: string, name: string, tool: CamTool): SlotO
             repeatFinishingPass: false,
             stockToLeave: false,
             axialStock: 0,
+            feedOptimization: newFeedOptimization(face.feeds.cutting),
         },
     };
 }
@@ -335,5 +336,6 @@ export function slotToolpath(op: SlotOperation, g: JobGeometry, picked: Operatio
     }
     const last = w.at()!;
     w.rapid([last[0], last[1], Math.max(clearance, last[2])]);
-    return w.done();
+    // Material on both sides of a slot: every corner counts.
+    return reduceCornerFeeds(w.done(), p.feedOptimization, null);
 }

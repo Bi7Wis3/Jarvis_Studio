@@ -3,7 +3,7 @@
 import { millRadius } from './bore';
 import type { OperationGeometry } from './geometry';
 import { newFaceOperation, resolveHeights, type JobGeometry, type TraceOperation, type Vec3 } from './job';
-import { pathWriter, where } from './moves';
+import { newFeedOptimization, pathWriter, reduceCornerFeeds, where } from './moves';
 import type { Toolpath } from './toolpath';
 import type { CamTool } from './tools';
 
@@ -34,6 +34,7 @@ export function newTraceOperation(id: string, name: string, tool: CamTool): Trac
             passExtension: 0,
             bothWays: false,
             repeatFinishingPass: false,
+            feedOptimization: newFeedOptimization(face.feeds.cutting),
         },
     };
 }
@@ -131,5 +132,6 @@ export function traceToolpath(op: TraceOperation, g: JobGeometry, picked: Operat
     }
     const last = w.at()!;
     w.rapid([last[0], last[1], Math.max(clearance, last[2])]);
-    return w.done();
+    // The tool's centre is on the line: which side the material is on is not known, so every corner counts.
+    return reduceCornerFeeds(w.done(), p.feedOptimization, null);
 }

@@ -3,9 +3,10 @@
 
 import type { OperationGeometry, P2 } from './geometry';
 import { newFaceOperation, resolveHeights, unitScale, type ContourLead, type ContourOperation, type JobGeometry } from './job';
-import { arcPieces, pathWriter, where } from './moves';
-import { insideLoop, levelOutlines, lineOffset, loopLength, loopMiddle, oriented, safeOffset, startAt, toLine, toLoops } from './offset';
-import { depthLevels, type Toolpath } from './toolpath';
+import { arcPieces, newFeedOptimization, pathWriter, reduceCornerFeeds, where } from './moves';
+import { insideLoop, levelOutlines, lineOffset, loopLength, loopMiddle, offsetRegions, oriented, safeOffset, startAt, toLine, toLoops, toSegment, type Region2 } from './offset';
+import { checkRest, piecesInside, restBesideLoop, restReach } from './rest2d';
+import { stepLevels, type Toolpath } from './toolpath';
 import { isTurning, num, type CamTool } from './tools';
 
 export function newContourOperation(id: string, name: string, tool: CamTool): ContourOperation {
@@ -58,6 +59,18 @@ export function newContourOperation(id: string, name: string, tool: CamTool): Co
             rampAngle: 2,
             rampMaxStepdown: round(Math.max(0.1, diameter / 2)),
             rampClearance: 2.5,
+            tabPositioning: 'distance',
+            tabPoints: [],
+            finishingPasses: false,
+            finishingCount: 1,
+            finishingStepover: round(Math.max(0.05, diameter / 20)),
+            repeatFinishingPass: false,
+            finishFeed: face.feeds.cutting,
+            finishAtFinalDepth: false,
+            finishingStepdowns: 0,
+            finishingStepdown: 0.2,
+            evenStepdowns: false,
+            feedOptimization: newFeedOptimization(face.feeds.cutting),
         },
     };
 }
@@ -266,8 +279,38 @@ export function contourToolpath(op: ContourOperation, g: JobGeometry, picked: Op
     const tabWidth = p.tabWidth ?? 0;
     const tabHeight = p.tabHeight ?? 0;
     const tabDistance = p.tabDistance ?? 0;
-    if (tabs && (!(tabWidth > 0) || !(tabHeight > 0) || !(tabDistance > 0))) {
+    const atPoints = p.tabPositioning === 'points';
+    if (tabs && (!(tabWidth > 0) || !(tabHeight > 0) || (!atPoints && !(tabDistance > 0)))) {
         throw new Error('The tab width, height and distance must be more than 0');
+    }
+    // Picked points in the part's own frame, seen along the tool.
+    const fr = g.frame;
+    const machineXY = (q: number[]): P2 => [0, 1].map((i) => {
+        const axis = i === 0 ? fr.x : fr.y;
+        return axis.reduce((sum, c, k) => sum + c * (q[k] - fr.origin[k]), 0);
+    }) as P2;
+    const tabPoints = tabs && atPoints ? (p.tabPoints ?? []).map((t) => machineXY(t.at)) : [];
+    if (tabs && atPoints && !tabPoints.length) {
+        throw new Error('Pick the points on the part where the tabs go');
+    }
+    const finishCount = p.finishingPasses ? Math.round(p.finishingCount ?? 1) : 0;
+    const finishStep = p.finishingStepover ?? 0;
+    if (p.finishingPasses && (!(finishCount >= 1) || finishCount > 100 || !(finishStep > 0))) {
+        throw new Error('Finishing needs 1 to 100 passes and a finishing stepover of more than 0');
+    }
+    const finishFeed = p.finishFeed ?? f.cutting;
+    if (!(finishFeed > 0)) {
+        throw new Error('The finish feedrate must be more than 0');
+    }
+    // The finishing passes only at the last level: the levels above stop a finishing stepover beyond them.
+    const finalOnly = !!p.finishAtFinalDepth && finishCount > 0 && p.multipleDepths;
+    const repeat = !!p.repeatFinishingPass;
+    const rest = op.rest ?? null;
+    if (rest) {
+        checkRest(rest);
+        if (tabs) {
+            throw new Error('Tabs and rest machining together are not built: untick one of them');
+        }
     }
     const overlap = p.finishingOverlap ?? 0;
     const startExtension = p.tangentialExtension ?? 0;
@@ -291,9 +334,62 @@ export function contourToolpath(op: ContourOperation, g: JobGeometry, picked: Op
     const w = pathWriter(op.linking);
     let clearance = -Infinity;
     const sketched = chains.length ? levelOutlines(chains, tolerance) : { regions: [], open: [] };
+    if (rest && sketched.open.length) {
+        throw new Error('Rest machining takes closed outlines only: an open sketch line has no corners to clean up');
+    }
     const base = radius + radialStock;
-    const distances = [...Array.from({ length: roughing }, (_, i) => base + (roughing - i) * p.roughingStepover), base];
-    const reach = roughing * p.roughingStepover + 10 * tolerance;
+    // Finishing passes nearest the wall (the last pass alone when they are off), roughing passes beyond them.
+    const finishing = Array.from({ length: Math.max(1, finishCount) }, (_, j) => base + (Math.max(1, finishCount) - 1 - j) * finishStep);
+    const standOff = finalOnly ? [base + finishCount * finishStep] : [];
+    const outermost = finalOnly ? standOff[0] : finishing[0];
+    const roughs = Array.from({ length: roughing }, (_, i) => outermost + (roughing - i) * p.roughingStepover);
+    type PassKind = { d: number; finish: boolean; upper: boolean };
+    const kinds: PassKind[] = [
+        ...roughs.map((d) => ({ d, finish: false, upper: true })),
+        ...standOff.map((d) => ({ d, finish: false, upper: true })),
+        ...finishing.map((d) => ({ d, finish: true, upper: !finalOnly })),
+        ...(repeat ? [{ d: base, finish: true, upper: !finalOnly }] : []),
+    ];
+    const distances = kinds.map((k) => k.d);
+    const reach = Math.max(...distances) - base + 10 * tolerance;
+    let cutFeed = f.cutting;
+    // Which picked tab point goes to which outline: the nearest one.
+    const sources: { loop: P2[]; closed: boolean }[] = [
+        ...picked.regions.flatMap((r) => [r.outer, ...r.holes]),
+        ...sketched.regions.flatMap((r) => [r.outer, ...r.holes]),
+    ].filter((l) => l.length >= 3).map((loop) => ({ loop, closed: true }));
+    for (const { line } of sketched.open) {
+        sources.push({ loop: line, closed: false });
+    }
+    const owner = tabPoints.map((q) => {
+        let best = -1;
+        let d = Infinity;
+        sources.forEach((src, i) => {
+            const e = src.closed ? toLoops(q, [src.loop]).d : toLine(q, src.loop);
+            if (e < d) {
+                [d, best] = [e, i];
+            }
+        });
+        return best;
+    });
+    /** The picked tab points that belong to this outline, moved onto the nearest of its passes. */
+    const pickedTabs = (source: P2[], pass: P2[][], closed: boolean): P2[] => {
+        const index = sources.findIndex((src) => src.loop === source);
+        return tabPoints.filter((_, i) => owner[i] === index).map((q) => {
+            let best: P2 = q;
+            let d = Infinity;
+            for (const pts of pass) {
+                const segs = closed ? pts.length : pts.length - 1;
+                for (let i = 0; i < segs; i++) {
+                    const near = toSegment(q, pts[i], pts[(i + 1) % pts.length]);
+                    if (near.d < d) {
+                        [d, best] = [near.d, near.q];
+                    }
+                }
+            }
+            return best;
+        });
+    };
     type Heights = Record<'clearance' | 'retract' | 'feed' | 'top' | 'bottom', number>;
 
     /** Tab centres spread along a pass, about the tab distance apart. */
@@ -325,7 +421,7 @@ export function contourToolpath(op: ContourOperation, g: JobGeometry, picked: Op
     for (const { region, flip } of outlines) {
         const h = resolveHeights(op.heights, g, { top: region.z, bottom: region.z });
         clearance = Math.max(clearance, h.clearance);
-        const levels = depthLevels(h.top, h.bottom + axialStock, p.multipleDepths, p.maxStepdown, 0);
+        const levels = stepLevels(h.top, h.bottom + axialStock, p.multipleDepths, p.maxStepdown, p);
         if (levels[levels.length - 1] > h.retract + 1e-9) {
             throw new Error('The stock to leave puts the cut above the retract height');
         }
@@ -346,14 +442,41 @@ export function contourToolpath(op: ContourOperation, g: JobGeometry, picked: Op
             }).filter((l) => l.length);
             // Tabs are laid out along the last pass and carried across to the passes before it.
             const bottom = levels[levels.length - 1];
-            const centres = tabs ? passes[passes.length - 1].flatMap((pts) => layTabs(pts, true)) : [];
+            const last = passes[passes.length - 1];
+            const centres = !tabs ? [] : atPoints ? pickedTabs(loop, last, true) : last.flatMap((pts) => layTabs(pts, true));
+            // Rest machining: only the stretches of each pass where the tool meets what the earlier tool left.
+            const restAt = new Map<string, Region2[] | null>();
+            const restZone = (z: number): Region2[] | null => {
+                const reachNow = restReach(rest!, z - h.bottom);
+                const key = reachNow ? `${reachNow.radius} ${reachNow.stock}` : 'all';
+                if (!restAt.has(key)) {
+                    const far = Math.max(...distances) + 2 * radius + rest!.diameter + rest!.stockToLeave + 10;
+                    restAt.set(key, reachNow ? offsetRegions(restBesideLoop(loop, outside, reachNow, tolerance, far), radius + 2 * tolerance, tolerance) : null);
+                }
+                return restAt.get(key)!;
+            };
             levels.forEach((z, k) => {
-                for (const pass of passes) {
+                const final = k === levels.length - 1;
+                passes.forEach((pass, i) => {
+                    const kind = kinds[i];
+                    if (!final && !kind.upper) {
+                        return;
+                    }
+                    cutFeed = kind.finish ? finishFeed : f.cutting;
+                    const zone = rest ? restZone(z) : null;
                     for (const pts of pass) {
                         const near = tabs && z < bottom + tabHeight - 1e-9 ? centres.filter((c) => toLoops(c, [pts]).d <= reach) : [];
-                        cutPass(pts, outside, z, h, near, bottom, k === 0 ? h.top : levels[k - 1]);
+                        const pieces = zone ? piecesInside(pts, zone) : 'all';
+                        if (pieces === 'all') {
+                            cutPass(pts, outside, z, h, near, bottom, k === 0 ? h.top : levels[k - 1]);
+                        } else {
+                            const ccwTravel = outside ? !rightMaterial : rightMaterial;
+                            for (const piece of pieces) {
+                                cutPiece(ccwTravel ? piece : [...piece].reverse(), z, h);
+                            }
+                        }
                     }
-                }
+                });
             });
         }
     }
@@ -361,7 +484,7 @@ export function contourToolpath(op: ContourOperation, g: JobGeometry, picked: Op
     for (const { z: lineZ, line } of sketched.open) {
         const h = resolveHeights(op.heights, g, { top: lineZ, bottom: lineZ });
         clearance = Math.max(clearance, h.clearance);
-        const levels = depthLevels(h.top, h.bottom + axialStock, p.multipleDepths, p.maxStepdown, 0);
+        const levels = stepLevels(h.top, h.bottom + axialStock, p.multipleDepths, p.maxStepdown, p);
         if (levels[levels.length - 1] > h.retract + 1e-9) {
             throw new Error('The stock to leave puts the cut above the retract height');
         }
@@ -388,16 +511,21 @@ export function contourToolpath(op: ContourOperation, g: JobGeometry, picked: Op
             }
             // The tool runs on the left of the line as drawn (on its right when reversed), the material on the other side.
             const materialRight = !p.reverse;
-            return { pts: materialRight === rightMaterial ? made : [...made].reverse(), d };
-        }).filter((q): q is { pts: P2[]; d: number } => !!q);
+            return { pts: materialRight === rightMaterial ? made : [...made].reverse(), d, kind: kinds[i] };
+        }).filter((q): q is { pts: P2[]; d: number; kind: PassKind } => !!q);
         const far = 10 * (base + roughing * p.roughingStepover + Math.max(leadIn.radius + leadIn.length, leadOut.radius + leadOut.length) + 1);
         const e0 = unit(ext[0], ext[1]);
         const en = unit(ext[ext.length - 2], ext[ext.length - 1]);
         const extended: P2[] = [[ext[0][0] - far * e0[0], ext[0][1] - far * e0[1]], ...ext, [ext[ext.length - 1][0] + far * en[0], ext[ext.length - 1][1] + far * en[1]]];
         const bottom = levels[levels.length - 1];
-        const centres = tabs ? layTabs(passes[passes.length - 1].pts, false) : [];
+        const lastOpen = passes[passes.length - 1].pts;
+        const centres = !tabs ? [] : atPoints ? pickedTabs(line, [lastOpen], false) : layTabs(lastOpen, false);
         levels.forEach((z, k) => {
-            for (const { pts, d } of passes) {
+            for (const { pts, d, kind } of passes) {
+                if (k < levels.length - 1 && !kind.upper) {
+                    continue;
+                }
+                cutFeed = kind.finish ? finishFeed : f.cutting;
                 const near = tabs && z < bottom + tabHeight - 1e-9 ? centres.filter((c) => toLine(c, pts) <= reach) : [];
                 cutOpen(pts, z, h, near, bottom, k === 0 ? h.top : levels[k - 1], extended, d);
             }
@@ -454,7 +582,7 @@ export function contourToolpath(op: ContourOperation, g: JobGeometry, picked: Op
         const go = (q: [number, number, number]) => {
             const at = w.at()!;
             const down = q[2] < at[2] - 1e-9;
-            w.feed(down ? 'plunge' : 'cut', q, down ? f.plunge : f.cutting);
+            w.feed(down ? 'plunge' : 'cut', q, down ? f.plunge : cutFeed);
         };
         for (let i = 1; i < pts.length; i++) {
             const [a, b] = [pts[i - 1], pts[i]];
@@ -482,7 +610,7 @@ export function contourToolpath(op: ContourOperation, g: JobGeometry, picked: Op
                 const lifted = over([(q0[0] + q1[0]) / 2, (q0[1] + q1[1]) / 2]);
                 const at = w.at()!;
                 if (lifted && at[2] < top - 1e-9) {
-                    w.feed('cut', [at[0], at[1], top], f.cutting);
+                    w.feed('cut', [at[0], at[1], top], cutFeed);
                 }
                 if (lifted) {
                     go([q1[0], q1[1], Math.max(top, q1[2])]);
@@ -558,8 +686,8 @@ export function contourToolpath(op: ContourOperation, g: JobGeometry, picked: Op
         }
         const line = [...loop, M];
         if (!centres.length) {
-            line.slice(1).forEach((q) => w.feed('cut', [q[0], q[1], z], f.cutting));
-            extra.forEach((q) => w.feed('cut', [q[0], q[1], z], f.cutting));
+            line.slice(1).forEach((q) => w.feed('cut', [q[0], q[1], z], cutFeed));
+            extra.forEach((q) => w.feed('cut', [q[0], q[1], z], cutFeed));
         } else {
             overTabs(line, z, centres, bottom);
             if (extra.length) {
@@ -568,7 +696,7 @@ export function contourToolpath(op: ContourOperation, g: JobGeometry, picked: Op
                 if (nearby.length) {
                     overTabs(piece, z, nearby, bottom);
                 } else {
-                    extra.forEach((q) => w.feed('cut', [q[0], q[1], z], f.cutting));
+                    extra.forEach((q) => w.feed('cut', [q[0], q[1], z], cutFeed));
                 }
             }
         }
@@ -617,13 +745,21 @@ export function contourToolpath(op: ContourOperation, g: JobGeometry, picked: Op
             rampOver(rampPts, centres, bottom);
         }
         if (!centres.length) {
-            path.slice(1).forEach((q) => w.feed('cut', [q[0], q[1], z], f.cutting));
+            path.slice(1).forEach((q) => w.feed('cut', [q[0], q[1], z], cutFeed));
         } else {
             overTabs(path, z, centres, bottom);
         }
         out.forEach((q) => w.feed('lead', [q[0], q[1], z], f.leadOut));
         const end = w.at()!;
         w.retract([end[0], end[1], Math.max(h.retract, end[2])], f.leadOut);
+    }
+
+    /** A stretch of a pass where rest material is: straight down where the earlier tool has cleared, along it, up. */
+    function cutPiece(piece: P2[], z: number, h: Heights) {
+        enter(piece[0], [], piece[0], z, z, h);
+        piece.slice(1).forEach((q) => w.feed('cut', [q[0], q[1], z], cutFeed));
+        const end = w.at()!;
+        w.retract([end[0], end[1], Math.max(h.retract, end[2])], f.cutting);
     }
 
     /** Once round the pass at z, lifting over each tab. `line` starts and ends at the same point, clear of the tabs. */
@@ -683,24 +819,27 @@ export function contourToolpath(op: ContourOperation, g: JobGeometry, picked: Op
             const x = line[seg - 1][0] + t * (line[seg][0] - line[seg - 1][0]);
             const y = line[seg - 1][1] + t * (line[seg][1] - line[seg - 1][1]);
             if (stop.step === 'up') {
-                w.feed('cut', [x, y, z], f.cutting);
-                w.feed('cut', [x, y, top], f.cutting);
+                w.feed('cut', [x, y, z], cutFeed);
+                w.feed('cut', [x, y, top], cutFeed);
             } else if (stop.step === 'down') {
-                w.feed('cut', [x, y, top], f.cutting);
+                w.feed('cut', [x, y, top], cutFeed);
                 w.feed('plunge', [x, y, z], f.plunge);
             } else {
                 const zz = height(stop.s);
                 // Coming down a slope into the material is at the plunge feedrate.
                 const down = zz < (w.at()?.[2] ?? zz) - 1e-9;
-                w.feed(down ? 'plunge' : 'cut', [x, y, zz], down ? f.plunge : f.cutting);
+                w.feed(down ? 'plunge' : 'cut', [x, y, zz], down ? f.plunge : cutFeed);
             }
             last = stop.s;
         }
     }
 
     const last = w.at();
+    if (!last && rest) {
+        throw new Error('No pass is left: the rest material tool reaches everywhere this tool does');
+    }
     if (last) {
         w.rapid([last[0], last[1], Math.max(clearance, last[2])]);
     }
-    return w.done();
+    return reduceCornerFeeds(w.done(), p.feedOptimization, rightMaterial);
 }

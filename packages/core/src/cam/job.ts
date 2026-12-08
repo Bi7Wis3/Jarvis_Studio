@@ -389,7 +389,7 @@ export interface ContourLead {
     length: number;
 }
 
-export interface ContourParams {
+export interface ContourParams extends StepdownOptions {
     /** How far straight pieces may stray from the true curves. */
     tolerance: number;
     direction: 'climb' | 'conventional';
@@ -433,9 +433,50 @@ export interface ContourParams {
     rampMaxStepdown?: number;
     /** Height above the level being cut where the ramp begins. */
     rampClearance?: number;
+    /** Tabs spread by the tab distance, or one at the pass's nearest point to each of `tabPoints`. Absent: by distance. */
+    tabPositioning?: typeof TAB_POSITIONS[number];
+    /** What was clicked on the part for each tab (a vertex, the middle of an edge, a spot on a face), in its own frame. */
+    tabPoints?: { kind: 'vertex' | 'edge' | 'face'; at: Vec3 }[];
+    /** Passes nearest the wall, each the finishing stepover further in than the one before. */
+    finishingPasses?: boolean;
+    finishingCount?: number;
+    finishingStepover?: number;
+    /** Leads onto and off every finishing pass; otherwise only the last pass has them. */
+    leadsOnAllFinishing?: boolean;
+    /** The last pass once more at the same place. */
+    repeatFinishingPass?: boolean;
+    /** Feedrate of the finishing passes (the pass along the wall); the cutting feedrate when absent. */
+    finishFeed?: number;
+    /** Finishing passes only at the last level; the levels above stop the finishing passes' width short of the wall. */
+    finishAtFinalDepth?: boolean;
+    feedOptimization?: FeedOptimization;
 }
 
 export const TAB_SHAPES = ['rectangular', 'triangular'] as const;
+export const TAB_POSITIONS = ['distance', 'points'] as const;
+
+/** The last stepdowns of multiple depths and how the roughing ones are spread (toolpath.ts stepLevels). */
+export interface StepdownOptions {
+    /** How many of the lowest levels are the finishing stepdown apart. */
+    finishingStepdowns?: number;
+    finishingStepdown?: number;
+    /** All roughing levels the same height apart, in place of full steps and a smaller last one. */
+    evenStepdowns?: boolean;
+}
+
+/** Slower cutting where the path turns sharply (moves.ts reduceCornerFeeds). */
+export interface FeedOptimization {
+    on: boolean;
+    /** Degrees the direction may turn before it counts as a corner. */
+    maxChange: number;
+    /** A curve tighter than this radius that turns by more than maxChange counts as a corner too. */
+    radius: number;
+    /** How far before and after a corner the feed is reduced. */
+    distance: number;
+    feed: number;
+    /** Only corners where the material lies round the outside of the turn. */
+    innerOnly: boolean;
+}
 
 export interface ContourOperation extends OperationBase {
     type: 'contour2d';
@@ -445,7 +486,7 @@ export interface ContourOperation extends OperationBase {
 
 export const RAMP_TYPES = ['helix', 'plunge', 'profile', 'zigzag'] as const;
 
-export interface PocketParams {
+export interface PocketParams extends StepdownOptions {
     tolerance: number;
     /** Distance between passes, at most the tool's flat width. */
     stepover: number;
@@ -473,6 +514,15 @@ export interface PocketParams {
     leadIn?: ContourLead;
     leadOut?: ContourLead;
     sameAsLeadIn?: boolean;
+    /** How many passes along the walls, each the finishing stepover further in; 1 when absent. */
+    finishingCount?: number;
+    /** The last pass along the walls once more. */
+    repeatFinishingPass?: boolean;
+    /** Feedrate of the passes along the walls; the cutting feedrate when absent. */
+    finishFeed?: number;
+    /** Passes along the walls only at the last level. */
+    finishAtFinalDepth?: boolean;
+    feedOptimization?: FeedOptimization;
 }
 
 export interface PocketOperation extends OperationBase {
@@ -512,6 +562,7 @@ export interface SlotParams {
     repeatFinishingPass: boolean;
     stockToLeave: boolean;
     axialStock: number;
+    feedOptimization?: FeedOptimization;
 }
 
 export interface SlotOperation extends OperationBase {
@@ -558,6 +609,7 @@ export interface TraceParams {
     /** Open runs back and forth, instead of always from the same end. */
     bothWays: boolean;
     repeatFinishingPass: boolean;
+    feedOptimization?: FeedOptimization;
 }
 
 export interface TraceOperation extends OperationBase {
@@ -639,6 +691,7 @@ export interface AdaptiveParams {
     liftHeight: number;
     /** Feedrate of those moves. */
     noEngagementFeed: number;
+    feedOptimization?: FeedOptimization;
 }
 
 export interface AdaptiveOperation extends OperationBase {

@@ -188,6 +188,62 @@ what follows is our reading of the usual machining meaning unless it says otherw
   not built (for 2D Contour neither).
 - Operations saved before these settings plan exactly as before (checked move for move against the previous code).
 
+**2D operations: finishing, stepdowns, tabs at points, rest machining, feed optimization (2026-12-08).** Sources:
+docs/CAM_FORMS_2D.md and docs/CAM_OPTIONS.md (2D Contour, 2D Pocket, 2D Adaptive Clearing, Slot, Trace). The manual
+names these options without describing the moves; what follows is our reading. Operations saved before these settings
+have none of the new keys and plan exactly as before (the server test strips them from fresh operations and compares
+the moves).
+- Multiple finishing passes (2D Contour; number of finishing passes, finishing stepover): the passes nearest the wall,
+  each the finishing stepover further in than the one before, the last one on the wall; roughing passes stand beyond
+  the outermost finishing pass. Repeat finishing pass: the last pass once more at the same place. Finish feedrate: the
+  finishing passes, or the last pass when they are off (an operation saved before has none and cuts it at the cutting
+  feedrate; new operations start at the cutting feedrate). Every pass keeps its own leads, as with the reference's
+  Leads on all finishing passes ticked (not offered as a tick: leading only onto the last pass would need passes linked
+  without a retract, which our contour does not do).
+- 2D Pocket: Finishing passes now has Number of finishing passes (each the finishing stepover further in, the furthest
+  in first; the clearing stops a finishing stepover beyond the furthest), Repeat finishing pass and Finish feedrate
+  (the passes along the walls, their overlap included; leads stay at the lead feedrates).
+- Multiple depths (2D Contour and 2D Pocket): Finishing stepdowns (how many of the lowest levels) and Finishing
+  stepdown (how far apart they are); the roughing levels above them keep the maximum roughing stepdown, or with Use
+  even stepdowns are all the same height apart. Finish only at final depth (shown when finishing passes are on): the
+  finishing passes are cut only at the last level, in one go over the full height; the levels above stop a finishing
+  stepover beyond the furthest finishing pass (contour: one pass there in place of the finishing passes), so the
+  finishing passes never take more than a finishing stepover.
+- Tab positioning At points (2D Contour, Tabs section): a selection box in the Tabs section takes clicks on vertices,
+  edges (their middle) and spots on faces; each tab goes on the outline nearest the click, at the point of the last
+  pass nearest it, and is carried across to the passes before it as tabs by distance are. A click near a round corner
+  of the pass puts the tab somewhere on that corner (every point of the arc is about as near). Stored in the part's
+  own frame, so the tabs follow the WCS.
+- Rest machining (2D Contour and 2D Pocket, Geometry tab after Tool orientation): rest material tool diameter, corner
+  radius and stock to leave (the rest material source list is not offered: only a rest material tool). Pocket: the
+  earlier tool is taken to have cleared the pocket wherever it fits; what it left (corners, narrow places, and at
+  levels within its corner radius above the floor the rounded foot of the walls, worked out per level from the corner
+  radius) is cleared by this tool with the pocket's own passes cut back to where they meet it, each entered straight
+  down where this tool meets nothing the earlier one left. Contour: the earlier tool is taken to have run one contour
+  pass beside the outline; only the stretches of each pass where this tool meets what it left (inside corners, and
+  beyond the band it cut) are cut, each straight down and up in the cleared space, without leads or ramps. Below the
+  earlier tool's floor (its stock to leave) everything is rest. Leftovers thinner than twice the tolerance are not
+  counted. Closed outlines only (an open sketch line is refused), not with tabs, and rest material from previous
+  operations is refused with a message. Tests check that every point the earlier tool could not reach and this one can
+  lies within this tool's radius of a cut, and that no cut comes nearer the walls than the tool's radius.
+- Feed optimization (2D Contour, 2D Pocket, 2D Adaptive Clearing, Slot, Trace; a ticked section on the Passes tab, off
+  at first): maximum directional change (25 degrees), reduced feed radius (0.25 mm), reduced feed distance (1 mm),
+  reduced feedrate (half the cutting feedrate at first) and Only inner corners (on). A corner is where the path turns by
+  more than the directional change within a stretch no longer than a circle of the reduced feed radius takes to turn
+  that much (a sharp point is such a stretch of no length); cuts within the distance before and after it run at the
+  reduced feedrate (never faster than they were). Inner corners: the material round the outside of the turn, known
+  from climb or conventional and the spindle direction; Slot and Trace have no such side, so every corner counts there.
+  Only level runs of cuts are slowed (ramps, plunges and a trace climbing in Z are not).
+- Not built from these forms: Smoothing (needs a path filter we have not proven gouge-free), Leads on all finishing
+  passes as a choice, Finishing smoothing deviation, Compensation in the control and its radius allowance, Make sharp
+  corners, Outer corner mode, Wall taper angle, Use thin wall, Order by islands, Order by step, Preserve order, Both
+  ways, Keep tool down and Maximum stay-down distance, Lift height (contour and pocket), Vertical lead radii and
+  Perpendicular leads, Predrill and Smooth profile ramps, Ramp radial clearance, Minimum ramp diameter, Entry and
+  Pre-drilled positions, Allow stepover cusps, Use morphed spiral machining, Fragment extension distances, Wrap toolpath;
+  2D Adaptive: fine stepdown, wall taper, slot clearing, order by depth, stay-down level; Slot: backoff distance; Trace:
+  left and right compensation, maximum angle, up/down milling, retraction policy. Face has every option of its Passes
+  tab but Use chip thinning and Both sides (owner's version only; what they do is not known).
+
 **Tabs (2D Contour, Geometry tab).** A ticked section: tab shape (rectangular or triangular), tab width, tab height
 and tab distance. Tabs are bridges left at the bottom of the cut so a part cut free of the stock stays held. They
 are spread evenly along the last pass, about the tab distance apart, and carried across to the roughing passes. At
@@ -220,7 +276,7 @@ a round boss) for Circular.
   helical ramp diameter. The cleared area grows by the load per pass from a helix at the deepest point; each level
   ends with a pass along the walls. The width of cut is near the load, up to about 2.5 times it in tight gaps; a
   slot too narrow for a helix is entered by a full-width zigzag ramp. Not built: machine cavities off (stock
-  contours), fine stepdown, wall taper, slot clearing, order by depth, smoothing, feed optimization, entry and
+  contours), fine stepdown, wall taper, slot clearing, order by depth, smoothing, entry and
   pre-drilled positions.
 - 2D Chamfer: geometry as 2D Contour, a tool with a tapered end. Chamfer width, chamfer tip offset, direction, leads.
   One pass with the cone through both corners of the chamfer. A floor close under the edge is not checked. Not
@@ -473,10 +529,9 @@ an oriented spindle stop and a shift away from the wall, which GRBL and our mach
 deep drilling (gun drilling) needs a gun drill and through-tool coolant that the tool library does not describe, and
 its fields are not in the manual. Probe is a probing cycle, not a cut, and its fields are not known. Circular pocket
 milling, Bore milling and Thread milling are not in the drill list: the Circular, Bore and Thread operations make the
-same motion with their full options. No rigid tapping (GRBL has no spindle-synchronised feed). Contour and pocket: tabs placed at picked points, rest
-machining, feed optimization, smoothing, wall and floor finishing strategies, stock contours, the Predrill and Smooth
+same motion with their full options. No rigid tapping (GRBL has no spindle-synchronised feed). Contour and pocket: smoothing, stock contours, the Predrill and Smooth
 Profile ramp types, ramp radial clearance, vertical lead radii and Perpendicular leads, open contours from picked edges
-(an edge still brings its closed outline), finishing overlap and leads on more than one finishing pass (one is built). A pocket follows the floor's outline, so
+(an edge still brings its closed outline). A pocket follows the floor's outline, so
 walls must be vertical. Contour leads are checked against their own outline only. A straight plunge is not checked
 against the tool's ability to cut at its centre. Feed height for a hole below a pocket floor assumes the pocket is
 cut first. Machines: one kind (3-axis milling), no posts to choose from, no tool-length or fixture checks.

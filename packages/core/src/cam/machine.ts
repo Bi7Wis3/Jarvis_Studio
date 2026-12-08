@@ -1,6 +1,7 @@
 // Machine profiles: what a job is checked against and which output it gets. Kept on this computer, apart from projects.
 
 import { isManualOperation, isTurnOperation, type CamOperation, type JobGeometry } from './job';
+import { OPERATION_KINDS } from './operations';
 import type { Toolpath } from './toolpath';
 
 export const MACHINE_POSTS = ['grbl'] as const;
@@ -87,9 +88,20 @@ function fittedOp(op: CamOperation, machine: Machine | null): CamOperation {
     const slower = f.rpm > 0 ? rpm / f.rpm : 1;
     const cap = (feed: number) => Number((machine.maxFeed > 0 ? Math.min(feed * slower, machine.maxFeed) : feed * slower).toFixed(4));
     const fitted = { ...op, feeds: { ...f, rpm, cutting: cap(f.cutting), leadIn: cap(f.leadIn), leadOut: cap(f.leadOut), plunge: cap(f.plunge), ...(f.retract !== undefined ? { retract: cap(f.retract) } : {}) } };
-    // The moves between an adaptive clearing's cuts have a feedrate of their own.
-    if (fitted.type === 'adaptive3d') {
-        return { ...fitted, adaptive3d: { ...fitted.adaptive3d, noEngagementFeed: cap(fitted.adaptive3d.noEngagementFeed) } };
+    // Finish and reduced feedrates of the 2D operations are capped alike (Face keeps its finish feedrate as it was).
+    const key = OPERATION_KINDS[fitted.type].key;
+    const own = (fitted as unknown as Record<string, Record<string, unknown>>)[key];
+    let result: CamOperation = fitted;
+    if (fitted.type !== 'face' && own && (typeof own.finishFeed === 'number' || own.feedOptimization)) {
+        const opt = own.feedOptimization as { feed: number } | undefined;
+        result = {
+            ...fitted,
+            [key]: { ...own, ...(typeof own.finishFeed === 'number' ? { finishFeed: cap(own.finishFeed) } : {}), ...(opt ? { feedOptimization: { ...opt, feed: cap(opt.feed) } } : {}) },
+        } as CamOperation;
     }
-    return fitted.type === 'adaptive2d' ? { ...fitted, adaptive: { ...fitted.adaptive, noEngagementFeed: cap(fitted.adaptive.noEngagementFeed) } } : fitted;
+    // The moves between an adaptive clearing's cuts have a feedrate of their own.
+    if (result.type === 'adaptive3d') {
+        return { ...result, adaptive3d: { ...result.adaptive3d, noEngagementFeed: cap(result.adaptive3d.noEngagementFeed) } };
+    }
+    return result.type === 'adaptive2d' ? { ...result, adaptive: { ...result.adaptive, noEngagementFeed: cap(result.adaptive.noEngagementFeed) } } : result;
 }

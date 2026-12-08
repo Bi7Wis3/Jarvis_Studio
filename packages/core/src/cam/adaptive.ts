@@ -24,7 +24,7 @@
 import ClipperLib from 'clipper-lib';
 import type { OperationGeometry, P2 } from './geometry';
 import { newFaceOperation, resolveHeights, unitScale, type AdaptiveOperation, type JobGeometry } from './job';
-import { arcPieces, pathWriter, where } from './moves';
+import { arcPieces, newFeedOptimization, pathWriter, reduceCornerFeeds, where } from './moves';
 import { insideRegion, loopMiddle, oriented, regionLoops, safeOffset, toLoops, type Region2 } from './offset';
 import { depthLevels, type Toolpath } from './toolpath';
 import { isTurning, num, type CamTool } from './tools';
@@ -72,6 +72,7 @@ export function newAdaptiveOperation(id: string, name: string, tool: CamTool): A
             rampClearance: 1,
             liftHeight: 0.5,
             noEngagementFeed: face.feeds.cutting,
+            feedOptimization: newFeedOptimization(face.feeds.cutting),
         },
     };
 }
@@ -853,5 +854,5 @@ export function adaptiveToolpath(op: AdaptiveOperation, g: JobGeometry, picked: 
     if (last) {
         w.rapid([last[0], last[1], Math.max(clearance, last[2])]);
     }
-    return w.done();
+    return reduceCornerFeeds(w.done(), p.feedOptimization, ccw);
 }

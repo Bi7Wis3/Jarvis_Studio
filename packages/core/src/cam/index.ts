@@ -8,6 +8,7 @@ export * from './post';
 export * from './operations';
 export * from './moves';
 export * from './offset';
+export * from './rest2d';
 export * from './drill';
 export * from './contour';
 export * from './pocket';
