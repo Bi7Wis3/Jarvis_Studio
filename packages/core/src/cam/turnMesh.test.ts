@@ -34,6 +34,43 @@ function revolve(rings: { z: number; r: number }[]): { positions: number[]; indi
     return { positions, indices };
 }
 
+/**
+ * A turned solid along model +Y from its closed half section (z, radius), with `n` points round: each corner a ring,
+ * or one point on the axis. Pieces along the axis are left out (they are inside the solid).
+ */
+export function revolveSection(section: { z: number; r: number }[], n = 256): { positions: number[]; indices: number[] } {
+    const positions: number[] = [];
+    const indices: number[] = [];
+    const starts = section.map((q) => {
+        const start = positions.length / 3;
+        if (q.r <= 0) {
+            positions.push(0, q.z, 0);
+            return start;
+        }
+        for (let i = 0; i < n; i++) {
+            const a = 2 * Math.PI * i / n;
+            positions.push(q.r * Math.cos(a), q.z, q.r * Math.sin(a));
+        }
+        return start;
+    });
+    for (let k = 0; k < section.length; k++) {
+        const p = section[k];
+        const q = section[(k + 1) % section.length];
+        const [a, b] = [starts[k], starts[(k + 1) % section.length]];
+        for (let i = 0; i < n; i++) {
+            const j = (i + 1) % n;
+            if (p.r > 0 && q.r > 0) {
+                indices.push(a + i, b + i, b + j, a + i, b + j, a + j);
+            } else if (p.r > 0) {
+                indices.push(a + i, b, a + j);
+            } else if (q.r > 0) {
+                indices.push(a, b + i, b + j);
+            }
+        }
+    }
+    return { positions, indices };
+}
+
 const axis = { origin: [0, 0, 0] as [number, number, number], dir: [0, 1, 0] as [number, number, number] };
 
 describe('profile from a mesh', () => {
@@ -92,5 +129,61 @@ describe('profile from a mesh', () => {
         expect(() => profileFromMesh(positions, indices, { origin: [0, 0, 0], dir: [0, 0, 0] }, 0.1)).toThrow(/axis/);
         expect(() => profileFromMesh([], null, axis, 0.1)).toThrow(/no triangles/);
         expect(() => profileFromMesh(positions, [0, 1, 99999], axis, 0.1)).toThrow(/does not have/);
+    });
+});
+
+describe('bore from a mesh', () => {
+    const N = 256;
+    const sag = (r: number) => r * (1 - Math.cos(Math.PI / N));
+
+    it('reads a blind stepped bore from the front to its floor, never too big, steps within one slice', () => {
+        // Bore 12 mm to Z -8, then 8 mm to a floor at Z -15.02 (between slices); outside 24 mm, 30 mm long.
+        const section = [{ z: 0, r: 6 }, { z: 0, r: 12 }, { z: -30, r: 12 }, { z: -30, r: 0 }, { z: -15.02, r: 0 }, { z: -15.02, r: 4 }, { z: -8, r: 4 }, { z: -8, r: 6 }];
+        const { positions, indices } = revolveSection(section, N);
+        const step = 0.05;
+        const p = profileFromMesh(positions, indices, axis, step);
+        const bore = p.inner!;
+        expect(bore).toBeDefined();
+        expect(bore[0].z).toBeCloseTo(0, 9);
+        const last = bore[bore.length - 1];
+        expect(last.x).toBe(0);
+        expect(last.z).toBeGreaterThanOrEqual(-15.02 - 1e-9);
+        expect(last.z).toBeLessThanOrEqual(-15.02 + step);
+        for (let z = 0; z >= -15.02; z -= 0.005) {
+            const x = turnPathAt(bore, z, 'max');
+            const truth = z > -8 ? 6 : 4;
+            expect(x).toBeLessThanOrEqual(truth + 1e-9);
+            if (Math.abs(z + 8) > step && z > -15.02 + step) {
+                expect(x).toBeGreaterThanOrEqual(truth - sag(truth) - step / 10 - 1e-6);
+            }
+        }
+        // The outside is read as before.
+        expect(turnPathAt(p.outer, -20, 'max')).toBeCloseTo(12, 6);
+    });
+
+    it('reads a through bore to the back, and none on a solid part', () => {
+        const through = revolveSection([{ z: 0, r: 5 }, { z: 0, r: 10 }, { z: -20, r: 10 }, { z: -20, r: 5 }], N);
+        const bore = profileFromMesh(through.positions, through.indices, axis, 0.1).inner!;
+        expect(bore[bore.length - 1].z).toBeCloseTo(-20, 9);
+        expect(bore.length).toBe(2);
+        for (const q of bore) {
+            expect(q.x).toBeLessThanOrEqual(5 + 1e-9);
+            expect(q.x).toBeGreaterThanOrEqual(5 - sag(5) - 1e-6);
+        }
+        const solid = revolveSection([{ z: 0, r: 0 }, { z: 0, r: 10 }, { z: -20, r: 10 }, { z: -20, r: 0 }], N);
+        expect(profileFromMesh(solid.positions, solid.indices, axis, 0.1).inner).toBeUndefined();
+    });
+
+    it('does not read a hollow the front closes off, and keeps a groove behind a narrower bore', () => {
+        // A closed hollow inside a solid front: nothing reachable.
+        const hollow = revolveSection([{ z: 0, r: 0 }, { z: 0, r: 10 }, { z: -20, r: 10 }, { z: -20, r: 0 }, { z: -15, r: 0 }, { z: -15, r: 4 }, { z: -5, r: 4 }, { z: -5, r: 0 }], N);
+        expect(profileFromMesh(hollow.positions, hollow.indices, axis, 0.1).inner).toBeUndefined();
+        // Bore 10 mm with a 14 mm groove from Z -8 to -12: read as it is; the toolpaths bridge it.
+        const grooved = revolveSection([{ z: 0, r: 5 }, { z: 0, r: 12 }, { z: -20, r: 12 }, { z: -20, r: 5 }, { z: -12, r: 5 }, { z: -12, r: 7 }, { z: -8, r: 7 }, { z: -8, r: 5 }], N);
+        const bore = profileFromMesh(grooved.positions, grooved.indices, axis, 0.05).inner!;
+        expect(turnPathAt(bore, -10, 'max')).toBeGreaterThan(7 - sag(7) - 0.01);
+        expect(turnPathAt(bore, -10, 'max')).toBeLessThanOrEqual(7 + 1e-9);
+        expect(turnPathAt(bore, -4, 'max')).toBeLessThanOrEqual(5 + 1e-9);
+        expect(bore[bore.length - 1].z).toBeCloseTo(-20, 9);
     });
 });

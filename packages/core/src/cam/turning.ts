@@ -31,17 +31,69 @@ export interface TurnStock {
     zBack: number;
     /** A tube or a pre-drilled bar. */
     innerDiameter?: number;
+    /** How deep the hole goes from the stock's front face, taken flat-bottomed; absent: right through. */
+    holeDepth?: number;
 }
 
 /** A bar of a diameter and length whose front sticks out `frontStock` past the part's front face at Z0. */
-export function turnStock(diameter: number, length: number, frontStock = 0, innerDiameter?: number): TurnStock {
+export function turnStock(diameter: number, length: number, frontStock = 0, innerDiameter?: number, holeDepth?: number): TurnStock {
     if (!(diameter > 0) || !(length > 0)) {
         throw new Error('The stock needs a diameter and a length of more than 0');
     }
     if (innerDiameter !== undefined && !(innerDiameter >= 0 && innerDiameter < diameter)) {
         throw new Error('The stock\'s inner diameter must be 0 or more and smaller than its outer diameter');
     }
-    return { length, diameter, zFront: frontStock, zBack: frontStock - length, ...(innerDiameter ? { innerDiameter } : {}) };
+    if (holeDepth !== undefined && !(holeDepth >= 0)) {
+        throw new Error('The hole depth must be 0 or more');
+    }
+    const deep = innerDiameter && holeDepth && holeDepth < length ? { holeDepth } : {};
+    return { length, diameter, zFront: frontStock, zBack: frontStock - length, ...(innerDiameter ? { innerDiameter, ...deep } : {}) };
+}
+
+/** Radius of the stock's hole (0 for a solid bar). */
+export const turnHoleRadius = (stock: TurnStock): number => (stock.innerDiameter ?? 0) / 2;
+
+/** Z of the bottom of the stock's hole: -Infinity when it goes right through (or there is none). */
+export const turnHoleBottom = (stock: TurnStock): number =>
+    stock.innerDiameter && stock.holeDepth ? stock.zFront - stock.holeDepth : -Infinity;
+
+/** Radius of the stock's hole at a Z: 0 behind its bottom. */
+export const turnHoleAt = (stock: TurnStock, z: number): number => z >= turnHoleBottom(stock) - 1e-9 ? turnHoleRadius(stock) : 0;
+
+/** The bar's half section (z, radius), a closed outline: the hole cut out of it. */
+export function turnStockSection(stock: TurnStock): TurnPoint[] {
+    const r = stock.diameter / 2;
+    const h = turnHoleRadius(stock);
+    const bottom = Math.max(turnHoleBottom(stock), stock.zBack);
+    if (!(h > 0)) {
+        return [{ z: stock.zFront, x: 0 }, { z: stock.zFront, x: r }, { z: stock.zBack, x: r }, { z: stock.zBack, x: 0 }];
+    }
+    const out = [{ z: stock.zFront, x: h }, { z: stock.zFront, x: r }, { z: stock.zBack, x: r }];
+    if (bottom > stock.zBack) {
+        out.push({ z: stock.zBack, x: 0 }, { z: bottom, x: 0 });
+    }
+    out.push({ z: bottom, x: h });
+    return out;
+}
+
+/**
+ * Why a bar for inside work (a boring bar, an inside grooving or threading bar) cannot go into a hole of `hole`
+ * radius, or null. The holder's cutting width is taken as the bar's size across from the insert's tip: with the tip
+ * held `clearance` off the wall as it comes in and goes out, its far side must stay clear of the other side.
+ * A tool with no cutting width given is not checked.
+ */
+export function turnBarProblem(tool: CamTool, hole: number, clearance: number): string | null {
+    const across = num(tool.turningHolder, 'cutting-width') * unitScale(tool);
+    if (!(across > 0)) {
+        return null;
+    }
+    const need = across + clearance;
+    if (need >= 2 * hole - 1e-9) {
+        const f = (v: number) => Number(v.toFixed(4));
+        return `The bar does not fit the hole: it is ${f(across)} mm across from the insert's tip (cutting width), so with the ${f(clearance)} mm `
+            + `safe distance it comes in by it needs a hole of more than ${f(need)} mm, and the hole is ${f(2 * hole)} mm`;
+    }
+    return null;
 }
 
 /** The finished part's silhouette: x = radius, points from the front (highest Z) to the back. */
@@ -451,7 +503,7 @@ export function turnToolpath(path: TurnPath): Toolpath {
         } else if (m.kind === 'rapid') {
             moves.push({ kind: 'rapid', to });
         } else {
-            moves.push({ kind: m.kind === 'thread' ? 'cut' : m.kind, to, feed: m.feed });
+            moves.push({ kind: m.kind === 'thread' ? 'cut' : m.kind, to, feed: m.feed, ...(m.kind === 'thread' ? { threading: true } : {}) });
         }
     }
     return { moves, cuttingMinutes: path.cuttingMinutes, lowestZ: path.minZ };

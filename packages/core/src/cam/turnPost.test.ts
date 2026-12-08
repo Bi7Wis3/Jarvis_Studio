@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { newTurnFaceSettings, turnFaceToolpath } from './turnFace';
-import { generalTool, LATHE, threadingTool } from './turnFixtures';
+import { boringTool, generalTool, LATHE, STEPPED, threadingTool } from './turnFixtures';
 import { postLatheGrbl } from './turnPost';
+import { newTurnProfileSettings, turnProfileToolpath } from './turnProfile';
 import { newTurnThreadSettings, turnThreadToolpath } from './turnThread';
 import { turnStock, turnWriter } from './turning';
 
@@ -115,5 +116,25 @@ describe('lathe post (GRBL L-Mega)', () => {
         const [a, b] = program();
         b.tool.nc = { ...b.tool.nc, number: 1 };
         expect(() => postLatheGrbl({ program: 'P', workOffset: 1 }, [a, b])).toThrow(/both T1/);
+    });
+
+    it('posts boring as radius X inside the hole: in along Z, out in X, back along Z', () => {
+        const b = boringTool(0.2);
+        const stock = turnStock(20, 40, 0.5, 6, 20.5);
+        const bore = [{ z: 0, x: 6 }, { z: -10, x: 6 }, { z: -10, x: 4 }, { z: -20, x: 4 }, { z: -20, x: 0 }];
+        const s = { ...newTurnProfileSettings(b, LATHE), machineInside: true };
+        const path = turnProfileToolpath(b, stock, { outer: STEPPED, inner: bore }, { ...s, speed: { ...s.speed, coolant: 'disabled' } });
+        const out = postLatheGrbl({ program: 'BORE', workOffset: 1, machine: LATHE }, [{ name: 'Bore', tool: b, path }]);
+        const lines = out.code.split('\n');
+        const moves = lines.filter((l) => /^G[01] /.test(l) || /^[XZ]-?\d/.test(l));
+        // In: X to inside the hole first (2 = hole 3 less the 1 mm safe distance), then Z in front of the part.
+        expect(moves[0]).toBe('G0 X2');
+        expect(moves[1]).toBe('Z1.5');
+        const xs = lines.flatMap((l) => [...l.matchAll(/X(-?[\d.]+)/g)].map((m) => Number(m[1])));
+        expect(Math.min(...xs)).toBeGreaterThanOrEqual(0);
+        expect(Math.max(...xs)).toBeLessThanOrEqual(6.2 + 1e-9);
+        // Out: back along Z at the safe radius.
+        expect(moves.slice(-2)).toEqual(['G0 X2', 'Z1.5']);
+        expect(lines.some((l) => l.includes('turning boring'))).toBe(true);
     });
 });

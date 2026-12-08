@@ -263,10 +263,6 @@ export function simulate(): void {
         failed('There is no job with toolpaths to simulate');
         return;
     }
-    if (job.type === 'turning') {
-        failed('Turning is not simulated yet');
-        return;
-    }
     if (!preview.operations.some((o) => o.path)) {
         failed('No operation of the job has a toolpath yet');
         return;

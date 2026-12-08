@@ -6,10 +6,10 @@ vi.mock('@jarvis/core/cam', async (original) => ({
     ...await import('../../../../packages/core/src/cam/simulate'),
 }));
 
-import { newTool, type CamJob, type Move } from '@jarvis/core/cam';
+import { newTool, TurnSimulation, turnStock, type CamJob, type Move } from '@jarvis/core/cam';
 import type { Preview } from './camJobs';
 import {
-    closeSimulation, openSimulation, operationTarget, play, seek, step, stepOperation, stepTarget, tick, toEnd, toStart, useSim, type SimLike,
+    canCompare, closeSimulation, comparison, openSimulation, operationTarget, play, seek, step, stepOperation, stepTarget, tick, toEnd, toStart, useSim, type SimLike,
 } from './simState';
 
 const fake = (index: number, fraction: number): SimLike => ({
@@ -105,5 +105,40 @@ describe('simulation player', () => {
         expect(sim.operations[0].error).toBe('Turning tools are not simulated yet');
         expect(sim.moves).toHaveLength(0);
         closeSimulation();
+    });
+
+    it('opens a turning job as a turned bar, compared with the part\'s outline', () => {
+        const tool = newTool('turning general', 'g', 1);
+        // One pass along a 20 mm bar at radius 8, from in front of it to Z -10.
+        const moves: Move[] = [{ kind: 'rapid', to: [12, 0, 2] }, { kind: 'rapid', to: [8, 0, 2] }, { kind: 'cut', to: [8, 0, -10], feed: 100 },
+            { kind: 'rapid', to: [12, 0, -10] }];
+        const preview: Preview = {
+            part: 'p', warnings: [],
+            geometry: {
+                frame: { x: [1, 0, 0], y: [0, 1, 0], z: [0, 0, 1], origin: [0, 0, 0] },
+                model: { min: [-8, -8, -20], max: [8, 8, 0] }, stock: { min: [-10, -10, -20], max: [10, 10, 0] },
+            },
+            operations: [{ id: 'a', path: { moves, cuttingMinutes: 0.12, lowestZ: -10 }, error: null }],
+            turning: { stock: turnStock(20, 20, 0), profile: { outer: [{ z: 0, x: 8 }, { z: -20, x: 8 }] } },
+        };
+        const job = {
+            name: 'Lathe', type: 'turning',
+            operations: [{ id: 'a', name: 'Profile', type: 'turnProfile', suppressed: false, tool, turn: { speed: { spindleSpeed: 900 }, machineInside: false } }],
+        } as unknown as CamJob;
+        openSimulation(preview, job);
+        const state = useSim.getState();
+        expect(state.error).toBeNull();
+        expect(state.sim).toBeInstanceOf(TurnSimulation);
+        expect(canCompare(state)).toBe(true);
+        expect(state.sim!.operations[0].rpm).toBe(900);
+        toEnd();
+        const sim = state.sim as TurnSimulation;
+        expect(sim.outer[sim.columnAt(-5)]).toBeCloseTo(8, 6);
+        const c = comparison()!;
+        expect(c.gougeCells).toBe(0);
+        // Behind Z -10 the bar is still whole: material left.
+        expect(c.restCells).toBeGreaterThan(0);
+        closeSimulation();
+        expect(useSim.getState().turnProfile).toBeNull();
     });
 });

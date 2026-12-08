@@ -1,10 +1,12 @@
 // Turning Single Groove and Turning Profile Groove: plunges side by side with a grooving insert, then a finishing
-// pass down one wall, along the floor and up the other. Outside grooves only.
+// pass down one wall, along the floor and up the other. Outside, or inside the bore (Machine inside): inside work is
+// done mirrored (X negated), so one algorithm serves both, the material always below the path.
 
 import type { CamTool } from './tools';
 import { reachableProfile, turnPathAt, turnShape, turnTipPath } from './turnEnvelope';
+import { turnBoreProfile } from './turnProfile';
 import {
-    requireFinite, requireTurnTool, turnRates, turnSpeed, turnSpeedProblem, turnWriter,
+    requireFinite, requireTurnTool, turnBarProblem, turnHoleBottom, turnHoleRadius, turnRates, turnSpeed, turnSpeedProblem, turnWriter,
     type TurnMachine, type TurnPath, type TurnPoint, type TurnProfile, type TurnRates, type TurnSpeed, type TurnStock, type TurnToolModel,
     type TurnWriter,
 } from './turning';
@@ -35,8 +37,13 @@ export interface TurnGrooveSettings {
     axialStockToLeave: number;
     /** Clearance over the start radius for rapids. Default 1 mm. */
     safeDistance: number;
-    /** No material above this radius: plunges feed from here (plus the safe distance). Default the stock radius. */
+    /**
+     * No material above this radius (inside: below it): plunges feed from here, rapids stay the safe distance off it.
+     * Default the stock radius outside, the bore in front of the groove inside.
+     */
     startRadius: number;
+    /** Groove inside the bore with an inside grooving bar. Absent (operations saved before it): false. */
+    machineInside?: boolean;
 }
 
 export interface TurnSingleGrooveSettings extends TurnGrooveSettings {
@@ -44,7 +51,7 @@ export interface TurnSingleGrooveSettings extends TurnGrooveSettings {
     grooveFront: number;
     /** Z of its back wall (towards the chuck). */
     grooveBack: number;
-    /** Radius of its floor. */
+    /** Radius of its floor (inside: the groove's largest radius). */
     grooveBottomRadius: number;
 }
 
@@ -62,7 +69,7 @@ export function newTurnGrooveSettings(tool: CamTool, stock: TurnStock, machine: 
         usePecking: false, peckingDepth: 0.5, peckingRetract: 0.2,
         roughingPasses: true, finishingPasses: true, maximumStepover: 0.1,
         finishingFeedratePerRevolution: 0.03, finishingFeedrate: 0.03 * speed.spindleSpeed,
-        radialStockToLeave: 0, axialStockToLeave: 0, safeDistance: 1, startRadius: stock.diameter / 2,
+        radialStockToLeave: 0, axialStockToLeave: 0, safeDistance: 1, startRadius: stock.diameter / 2, machineInside: false,
     };
 }
 
@@ -80,10 +87,15 @@ interface Groover {
     w: TurnWriter;
     rough: TurnRates;
     finish: TurnRates;
+    /** In the working frame (X negated inside): the start radius and the radius rapids run at. */
+    start: number;
     safeX: number;
+    sign: number;
+    rapid(p: TurnPoint): void;
+    feed(kind: 'plunge' | 'cut', p: TurnPoint, f: number): void;
 }
 
-function start(tool: CamTool, s: TurnGrooveSettings): Groover {
+function start(tool: CamTool, stock: TurnStock, s: TurnGrooveSettings): Groover {
     const model = requireTurnTool(tool, ['grooving'], 'Grooving');
     const problem = turnSpeedProblem(s.speed);
     if (problem) {
@@ -116,11 +128,39 @@ function start(tool: CamTool, s: TurnGrooveSettings): Groover {
     if (s.finishingPasses && !(finishFeed > 0)) {
         throw new Error('The finishing feedrate must be more than 0');
     }
+    const inside = !!s.machineInside;
+    if (inside) {
+        if (!(turnHoleRadius(stock) > 0)) {
+            throw new Error('Grooving inside needs a hole in the stock: give the job\'s stock an inner diameter (a tube, or a bar drilled first)');
+        }
+        if (!(s.startRadius > 0) || s.startRadius >= stock.diameter / 2) {
+            throw new Error('Inside, the start radius must be more than 0 and inside the stock: the bore\'s radius where the bar goes in');
+        }
+        const bar = turnBarProblem(tool, s.startRadius, s.safeDistance);
+        if (bar) {
+            throw new Error(bar);
+        }
+    }
+    const sign = inside ? -1 : 1;
     const w = turnWriter(s.speed.clockwise, s.speed.coolant);
+    // Inside, the speed suits the bore; the floor is wider, so the surface speed is a little higher there.
     const rough = turnRates(s.speed, 2 * s.startRadius);
     const finish = turnRates(s.speed, 2 * s.startRadius, finishFeed);
     w.speed(rough.rpm);
-    return { model, w, rough, finish, safeX: s.startRadius + s.safeDistance };
+    const startX = sign * s.startRadius;
+    // Inside, rapids stay on the hole's side of the centre line.
+    const safeX = inside ? Math.min(startX + s.safeDistance, 0) : startX + s.safeDistance;
+    const real = (p: TurnPoint): TurnPoint => ({ z: p.z, x: sign * p.x });
+    return {
+        model, w, rough, finish, start: startX, safeX, sign,
+        rapid: (p) => w.rapid(real(p)),
+        feed: (kind, p, f) => w.feed(kind, real(p), f),
+    };
+}
+
+/** Inside: in along Z at the safe radius from in front of the stock, and out the same way. */
+function frontOf(stock: TurnStock, s: TurnGrooveSettings, front: number): number {
+    return Math.max(stock.zFront, front) + s.safeDistance;
 }
 
 /** Tip Z of plunges from front to back covering [back, front] (front - back may be less than 0: one plunge). */
@@ -137,41 +177,42 @@ export function turnPlungePositions(front: number, back: number, stepover: numbe
 }
 
 function plunge(g: Groover, s: TurnGrooveSettings, z: number, bottom: number) {
-    const { w, rough, safeX } = g;
-    w.rapid({ z, x: safeX });
-    if (bottom >= s.startRadius - 1e-9) {
+    const { rough, safeX } = g;
+    g.rapid({ z, x: safeX });
+    if (bottom >= g.start - 1e-9) {
         return;
     }
     if (s.usePecking) {
-        let x = s.startRadius;
+        let x = g.start;
         while (x - s.peckingDepth > bottom + 1e-9) {
             x -= s.peckingDepth;
-            w.feed('plunge', { z, x }, rough.cutting);
-            w.rapid({ z, x: x + s.peckingRetract });
+            g.feed('plunge', { z, x }, rough.cutting);
+            g.rapid({ z, x: x + s.peckingRetract });
         }
     }
-    w.feed('plunge', { z, x: bottom }, rough.cutting);
-    w.rapid({ z, x: safeX });
+    g.feed('plunge', { z, x: bottom }, rough.cutting);
+    g.rapid({ z, x: safeX });
 }
 
-/** Down at z0, along `floor` (front to back), up at z1. */
-function finishPass(g: Groover, s: TurnGrooveSettings, floor: TurnPoint[]) {
-    const { w, finish, safeX } = g;
+/** Down at z0, along `floor` (front to back), up at z1 (working frame). */
+function finishPass(g: Groover, floor: TurnPoint[]) {
+    const { finish, safeX } = g;
     const first = floor[0];
     const last = floor[floor.length - 1];
-    w.rapid({ z: first.z, x: safeX });
-    w.feed('plunge', first, finish.cutting);
+    g.rapid({ z: first.z, x: safeX });
+    g.feed('plunge', first, finish.cutting);
     for (let i = 1; i < floor.length; i++) {
-        w.feed('cut', floor[i], finish.cutting);
+        g.feed('cut', floor[i], finish.cutting);
     }
-    w.feed('cut', { z: last.z, x: Math.max(last.x, s.startRadius) }, finish.cutting);
-    w.rapid({ z: last.z, x: safeX });
+    g.feed('cut', { z: last.z, x: Math.max(last.x, g.start) }, finish.cutting);
+    g.rapid({ z: last.z, x: safeX });
 }
 
 export function turnSingleGrooveToolpath(tool: CamTool, stock: TurnStock, s: TurnSingleGrooveSettings): TurnPath {
-    const g = start(tool, s);
+    const g = start(tool, stock, s);
     requireFinite({ 'groove front': s.grooveFront, 'groove back': s.grooveBack, 'groove bottom radius': s.grooveBottomRadius });
     const width = g.model.width;
+    const inside = !!s.machineInside;
     if (!(s.grooveFront > s.grooveBack)) {
         throw new Error('The groove\'s front wall must be in front of its back wall');
     }
@@ -181,30 +222,44 @@ export function turnSingleGrooveToolpath(tool: CamTool, stock: TurnStock, s: Tur
     if (s.grooveBottomRadius < 0) {
         throw new Error('The groove\'s floor cannot be below the centre line');
     }
-    if (!(s.grooveBottomRadius < s.startRadius)) {
-        throw new Error('The groove\'s floor must be below the start radius');
+    if (inside ? !(s.grooveBottomRadius > s.startRadius) : !(s.grooveBottomRadius < s.startRadius)) {
+        throw new Error(inside ? 'Inside, the groove\'s floor must be further out than the start radius' : 'The groove\'s floor must be below the start radius');
+    }
+    if (inside && s.grooveBottomRadius >= stock.diameter / 2) {
+        throw new Error('The groove\'s floor is outside the stock');
     }
     if (s.grooveFront > stock.zFront + 1e-9 || s.grooveBack < stock.zBack - 1e-9) {
         throw new Error('The groove lies outside the stock');
     }
+    if (inside && s.grooveBack < turnHoleBottom(stock) - 1e-6) {
+        throw new Error('The groove lies behind the bottom of the hole in the stock');
+    }
+    if (inside) {
+        g.rapid({ z: frontOf(stock, s, s.grooveFront), x: g.safeX });
+    }
+    // The floor in the working frame.
+    const bottom = g.sign * s.grooveBottomRadius;
     const f = s.finishingPasses ? s.maximumStepover : 0;
     if (s.roughingPasses) {
         const a = s.axialStockToLeave + f;
-        const floor = s.grooveBottomRadius + s.radialStockToLeave + f;
+        const floor = bottom + s.radialStockToLeave + f;
         for (const z of turnPlungePositions(s.grooveFront - a - width, s.grooveBack + a, s.maximumGroovingStepover)) {
             plunge(g, s, z, floor);
         }
     }
     if (s.finishingPasses) {
         const a = s.axialStockToLeave;
-        const floor = s.grooveBottomRadius + s.radialStockToLeave;
+        const floor = bottom + s.radialStockToLeave;
         const z0 = s.grooveFront - a - width;
         const z1 = s.grooveBack + a;
         if (z0 <= z1 + 1e-9) {
             plunge(g, s, (z0 + z1) / 2, floor);
         } else {
-            finishPass(g, s, [{ z: z0, x: floor }, { z: z1, x: floor }]);
+            finishPass(g, [{ z: z0, x: floor }, { z: z1, x: floor }]);
         }
+    }
+    if (inside) {
+        g.rapid({ z: frontOf(stock, s, s.grooveFront), x: g.safeX });
     }
     return g.w.done();
 }
@@ -243,24 +298,31 @@ export function turnUndercuts(profile: TurnPoint[], profilingTool: TurnToolModel
 
 export function turnProfileGrooveToolpath(tool: CamTool, stock: TurnStock, profile: TurnProfile, profilingTool: CamTool,
     s: TurnProfileGrooveSettings): TurnPath {
-    const g = start(tool, s);
-    const prof = requireTurnTool(profilingTool, ['general'], 'Profile grooving: the profiling tool', s.toolClearanceAngleBack);
-    const outer = profile.outer;
+    const g = start(tool, stock, s);
+    const inside = !!s.machineInside;
+    const prof = requireTurnTool(profilingTool, inside ? ['boring'] : ['general'], 'Profile grooving: the profiling tool', s.toolClearanceAngleBack);
+    // The working frame: the bore mirrored inside.
+    const outer = inside ? turnBoreProfile(profile, stock).points.map((p) => ({ z: p.z, x: -p.x })) : profile.outer;
+    const floor = inside ? -stock.diameter / 2 : 0;
     if (outer.some((p) => p.z > stock.zFront + 1e-9 || p.z < stock.zBack - 1e-9)) {
         throw new Error('The profile reaches outside the stock');
     }
-    if (outer.some((p) => p.x > s.startRadius + 1e-9)) {
-        throw new Error('The part reaches above the start radius');
+    if (outer.some((p) => p.x > g.start + 1e-9)) {
+        throw new Error(inside ? 'The bore reaches inside the start radius' : 'The part reaches above the start radius');
     }
     const regions = turnUndercuts(outer, prof, Math.max(5 * s.tolerance, 0.005));
     if (!regions.length) {
-        throw new Error('The profile has no undercut the profiling tool leaves: there is nothing to groove');
+        throw new Error(inside ? 'The bore has no undercut the boring tool leaves: there is nothing to groove'
+            : 'The profile has no undercut the profiling tool leaves: there is nothing to groove');
     }
     const shape = turnShape(g.model);
     const width = g.model.width;
     const f = s.finishingPasses ? s.maximumStepover : 0;
-    const rough = turnTipPath(outer, shape, { radial: s.radialStockToLeave + f, axial: s.axialStockToLeave + f }, { tolerance: s.tolerance });
-    const fine = turnTipPath(outer, shape, { radial: s.radialStockToLeave, axial: s.axialStockToLeave }, { tolerance: s.tolerance });
+    const rough = turnTipPath(outer, shape, { radial: s.radialStockToLeave + f, axial: s.axialStockToLeave + f }, { tolerance: s.tolerance, floor });
+    const fine = turnTipPath(outer, shape, { radial: s.radialStockToLeave, axial: s.axialStockToLeave }, { tolerance: s.tolerance, floor });
+    if (inside) {
+        g.rapid({ z: frontOf(stock, s, outer[0].z), x: g.safeX });
+    }
     for (const [back, front] of regions) {
         // The tool's front side at the region's front, its back side at the region's back.
         const z0 = front - width;
@@ -275,15 +337,18 @@ export function turnProfileGrooveToolpath(tool: CamTool, stock: TurnStock, profi
                 plunge(g, s, (z0 + z1) / 2, turnPathAt(fine, (z0 + z1) / 2, 'max'));
                 continue;
             }
-            const floor: TurnPoint[] = [{ z: z0, x: turnPathAt(fine, z0, 'back') }];
+            const floorPath: TurnPoint[] = [{ z: z0, x: turnPathAt(fine, z0, 'back') }];
             for (const p of fine) {
                 if (p.z < z0 - 1e-12 && p.z > z1 + 1e-12) {
-                    floor.push(p);
+                    floorPath.push(p);
                 }
             }
-            floor.push({ z: z1, x: turnPathAt(fine, z1, 'front') });
-            finishPass(g, s, floor);
+            floorPath.push({ z: z1, x: turnPathAt(fine, z1, 'front') });
+            finishPass(g, floorPath);
         }
+    }
+    if (inside) {
+        g.rapid({ z: frontOf(stock, s, outer[0].z), x: g.safeX });
     }
     return g.w.done();
 }

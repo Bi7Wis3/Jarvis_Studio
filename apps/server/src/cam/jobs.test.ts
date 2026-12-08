@@ -3,7 +3,9 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
-import { newTool, num, unitScale, type CamOperation, type MillOperation } from '@jarvis/core/cam';
+import {
+    newTool, num, TurnSimulation, turnCompare, turnToolpath, unitScale, type CamOperation, type MillOperation, type TurnOperation,
+} from '@jarvis/core/cam';
 import type { Part, Project } from '@jarvis/core';
 import type { CadKernel } from '../cad/kernel.js';
 import type { MeshService } from '../meshes.js';
@@ -455,7 +457,44 @@ function shaftMesh(segments = 48) {
     return { positions: new Float32Array(positions), indices: new Uint32Array(indices) };
 }
 
-function turnSetup() {
+/**
+ * The stepped shaft of shaftMesh with a blind stepped bore from its front: radius 4 to x = 22, then 3 to a flat
+ * floor at x = 15. Built from its closed half section (x, radius); points on the axis are single vertices.
+ */
+function boredShaftMesh(segments = 96) {
+    const section: [number, number][] = [[30, 4], [30, 5], [20, 5], [20, 8], [10, 8], [10, 9.5], [0, 9.5], [0, 0], [15, 0], [15, 3], [22, 3], [22, 4]];
+    const positions: number[] = [];
+    const indices: number[] = [];
+    const starts = section.map(([x, r]) => {
+        const start = positions.length / 3;
+        if (r <= 0) {
+            positions.push(x, 0, 0);
+            return start;
+        }
+        for (let i = 0; i < segments; i++) {
+            const a = 2 * Math.PI * i / segments;
+            positions.push(x, r * Math.cos(a), r * Math.sin(a));
+        }
+        return start;
+    });
+    for (let k = 0; k < section.length; k++) {
+        const q = (k + 1) % section.length;
+        const [ra, rb] = [section[k][1], section[q][1]];
+        for (let i = 0; i < segments; i++) {
+            const j = (i + 1) % segments;
+            if (ra > 0 && rb > 0) {
+                indices.push(starts[k] + i, starts[q] + i, starts[q] + j, starts[k] + i, starts[q] + j, starts[k] + j);
+            } else if (ra > 0) {
+                indices.push(starts[k] + i, starts[q], starts[k] + j);
+            } else if (rb > 0) {
+                indices.push(starts[k], starts[q] + i, starts[q] + j);
+            }
+        }
+    }
+    return { positions: new Float32Array(positions), indices: new Uint32Array(indices) };
+}
+
+function turnSetup(mesh: { positions: Float32Array; indices: Uint32Array } = shaftMesh()) {
     const part = { id: 'p', name: 'Shaft', position: [0, 0, 0], rotation: [0, 0, 0], features: [] } as unknown as Part;
     let project = { name: 'Shaft', parts: [part], view: {} } as unknown as Project;
     const store = {
@@ -466,11 +505,15 @@ function turnSetup() {
             project = draft;
         },
     } as unknown as ProjectStore;
-    const mesh = shaftMesh();
     const meshes = { ready: async () => { }, meshFor: () => mesh } as unknown as MeshService;
     const tools = new ToolStore(join(dir, `${Math.random()}.json`));
     const library = tools.addLibrary('Lathe');
     tools.saveTool(library.id, newTool('turning general', 'g', 1));
+    // A small boring bar: a 2 mm inscribed-circle insert on a bar 2.5 mm across from its tip.
+    const bar = newTool('turning boring', 'b', 5);
+    bar.insert = { ...bar.insert, shape: 'D', diameter: 2, 'corner-radius': 0.2 };
+    bar.turningHolder = { ...bar.turningHolder, 'cutting-width': 2.5, 'shank-width': 2 };
+    tools.saveTool(library.id, bar);
     tools.saveTool(library.id, newTool('turning grooving', 'r', 2));
     tools.saveTool(library.id, newTool('turning threading', 'th', 3));
     tools.saveTool(library.id, newTool('flat end mill', 'm', 4));
@@ -539,6 +582,73 @@ describe('CAM turning jobs', () => {
         expect(threaded.code).not.toMatch(/G95|G96|M6\b/);
         expect(threaded.code.split('\n').filter((l) => l.startsWith('G33')).every((l) => !/F/.test(l))).toBe(true);
         expect(threaded.warnings.some((w) => w.includes('G33'))).toBe(true);
+    });
+});
+
+describe('CAM turning jobs inside', () => {
+    it('reads the bore, gives the bar its hole, bores it, simulates and posts the job', async () => {
+        const jobs = turnSetup(boredShaftMesh());
+        // A bar drilled 4 mm to 16 mm deep from its front (Z 1): the hole's bottom at Z -15, the bore's floor.
+        const job = jobs.save({ type: 'turning', turning: { axis: '+x', backStock: 5, innerDiameter: 4, holeDepth: 16 } });
+        jobs.saveOperation(job.id, { type: 'turnFace', toolId: 'g' });
+        jobs.saveOperation(job.id, { type: 'turnProfile', toolId: 'g' });
+        const { operation: boring } = jobs.saveOperation(job.id, { type: 'turnProfile', toolId: 'b' });
+        expect(boring.type === 'turnProfile' && boring.turn.machineInside).toBe(true);
+        const saved = jobs.job(job.id);
+        const preview = await jobs.preview(saved);
+        const { profile, stock } = preview.turning!;
+        expect(stock).toMatchObject({ innerDiameter: 4, holeDepth: 16 });
+        const bore = profile.inner!;
+        expect(bore[0].z).toBeCloseTo(0, 6);
+        expect(bore[bore.length - 1].z).toBeGreaterThanOrEqual(-15 - 1e-6);
+        expect(bore[bore.length - 1].z).toBeLessThanOrEqual(-15 + 0.05 + 1e-6);
+        expect(preview.operations.map((o) => o.error)).toEqual([null, null, null]);
+        const inside = preview.operations[2].path!;
+        expect(Math.min(...inside.moves.map((m) => m.to[0]))).toBeGreaterThanOrEqual(0);
+        expect(Math.max(...inside.moves.map((m) => m.to[0]))).toBeLessThanOrEqual(4 + 0.2 + 1e-6);
+
+        // Simulated from the preview: no rapid into the stock, the bar turned and bored to the part.
+        const ops = saved.operations as TurnOperation[];
+        const sim = new TurnSimulation({
+            stock, operations: preview.operations.map((o, i) => ({
+                id: o.id, name: ops[i].name, tool: ops[i].tool, path: o.path, inside: !!(ops[i].turn as { machineInside?: boolean }).machineInside,
+            })),
+        });
+        sim.seek(sim.totalTime);
+        expect(sim.collisions.filter((c) => c.kind === 'rapid into stock')).toEqual([]);
+        expect(sim.totalTime).toBeGreaterThan(0);
+        const compare = turnCompare(sim, profile, 0.01);
+        expect(compare.gougeCells).toBe(0);
+        const at = (z: number) => sim.columnAt(z);
+        expect(sim.inner[at(-4)]).toBeCloseTo(4, 2);
+        expect(sim.inner[at(-12)]).toBeCloseTo(3, 2);
+        expect(sim.inner[at(-16)]).toBe(0);
+        expect(sim.outer[at(-5)]).toBeCloseTo(5, 2);
+
+        const post = await jobs.post(job.id);
+        expect(post.code).toContain('turning boring');
+        const xs = post.code.split('\n').flatMap((l) => [...l.matchAll(/X(-?[\d.]+)/g)].map((m) => Number(m[1])));
+        expect(Math.min(...xs)).toBeGreaterThanOrEqual(-0.5);
+    });
+
+    it('refuses boring a solid bar in plain words, and plans saved jobs without the new fields as before', async () => {
+        const jobs = turnSetup(boredShaftMesh());
+        const job = jobs.save({ type: 'turning', turning: { axis: '+x', backStock: 5 } });
+        jobs.saveOperation(job.id, { type: 'turnProfile', toolId: 'g' });
+        jobs.saveOperation(job.id, { type: 'turnProfile', toolId: 'b' });
+        jobs.saveOperation(job.id, { type: 'turnGroove', toolId: 'r' });
+        const saved = jobs.job(job.id);
+        const preview = await jobs.preview(saved);
+        expect(preview.operations[0].error).toBeNull();
+        expect(preview.operations[1].error).toMatch(/needs a hole in the stock/);
+        expect(preview.turning!.stock.innerDiameter).toBeUndefined();
+        // As saved before inside grooves and tubes: no machineInside on the groove, no hole fields on the job.
+        const old = structuredClone(saved);
+        delete (old.operations[2] as { turn: { machineInside?: boolean } }).turn.machineInside;
+        expect(old.turning).not.toHaveProperty('innerDiameter');
+        const again = await jobs.preview(old);
+        expect(again.operations).toEqual(preview.operations);
+        expect(again.turning).toEqual(preview.turning);
     });
 });
 

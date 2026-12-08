@@ -196,6 +196,83 @@ describe('boring', () => {
         // The deepest roughing pass reaches the bore less the roughing allowance (tip X = bore radius - 0.2).
         expect(Math.max(...rough.moves.filter((m) => m.kind === 'cut').map((m) => m.to.x))).toBeCloseTo(5.8, 3);
     });
+
+    // A blind stepped bore: 12 mm to Z -10, 8 mm to a flat floor at Z -20, in a tube drilled 6 mm to Z -20.
+    const blind: TurnPoint[] = [...bore, { z: -20, x: 0 }];
+    const drilled = turnStock(20, 40, 0.5, 6, 20.5);
+
+    it('bores a blind stepped bore: in along Z inside the hole, out in X, back in, and out along Z', () => {
+        const b = boringTool(0.2);
+        const s = { ...newTurnProfileSettings(b, LATHE), machineInside: true };
+        const path = turnProfileToolpath(b, drilled, { outer: STEPPED, inner: blind }, s);
+        const moves = path.moves.filter((m) => m.kind !== 'speed');
+        const hole = 3;
+        // The nose stays out of the bore (checked mirrored against the bore down to its floor).
+        const mirrored = [...bore.map((p) => ({ z: p.z, x: -p.x })), { z: -20, x: -hole }];
+        expect(gouge(mirrorPath(path), mirrored, 0.2, { radial: 0, axial: 0 }, -10)).toBeLessThanOrEqual(1e-7);
+        // Never behind the floor; the programmed tip never further out than the bore plus the nose radius.
+        expect(Math.min(...moves.map((m) => m.to.z))).toBeGreaterThanOrEqual(-20 - 1e-9);
+        for (const m of moves) {
+            expect(m.to.x).toBeLessThanOrEqual(turnPathAt(bore, Math.min(0, m.to.z), 'max') + 0.2 + 1e-6);
+        }
+        // Comes in and leaves along Z at a radius inside the hole, in front of the stock.
+        const first = moves[0];
+        const last = moves[moves.length - 1];
+        expect(first.kind).toBe('rapid');
+        expect(first.to.z).toBeGreaterThan(drilled.zFront);
+        expect(first.to.x).toBeLessThan(hole);
+        expect(last.kind).toBe('rapid');
+        expect(last.to.z).toBeGreaterThan(drilled.zFront);
+        expect(last.to.x).toBeLessThan(hole);
+        // Every rapid inside the stock runs where material is gone: inside the hole, or inward from a pass just cut.
+        let at = first.to;
+        for (const m of moves.slice(1)) {
+            if (m.kind === 'rapid' && Math.min(at.z, m.to.z) < drilled.zFront) {
+                const dz = Math.abs(m.to.z - at.z);
+                if (dz > 1e-9) {
+                    // Along Z: at a radius no larger than where the last cut left off.
+                    expect(m.to.x).toBeLessThanOrEqual(Math.max(hole, at.x) + 1e-9);
+                } else {
+                    // Retracts go inward (towards the centre), or out to the start of the next pass.
+                    expect(m.to.x <= at.x + 1e-9 || m.to.x <= hole + 1e-9).toBe(true);
+                }
+            }
+            at = m.to;
+        }
+        // Retracts after each roughing pass go inward.
+        const cuts = path.moves.findIndex((m) => m.kind === 'cut');
+        const afterCut = path.moves.slice(cuts).find((m, i, all) => i > 0 && all[i - 1].kind === 'cut' && m.kind === 'rapid')!;
+        expect(afterCut).toBeDefined();
+        // The floor is finished up to the hole.
+        const floor = path.moves.filter((m) => m.kind === 'cut' && Math.abs(m.to.z - (-20 + 0)) < 1e-6);
+        expect(floor.length).toBeGreaterThan(0);
+    });
+
+    it('refuses in plain words what it cannot bore', () => {
+        const b = boringTool(0.2);
+        const s = { ...newTurnProfileSettings(b, LATHE), machineInside: true };
+        const profile = { outer: STEPPED, inner: blind };
+        expect(() => turnProfileToolpath(b, turnStock(20, 40, 0.5), profile, s)).toThrow(/needs a hole in the stock/);
+        expect(() => turnProfileToolpath(b, drilled, { outer: STEPPED }, s)).toThrow(/no bore/);
+        // A bar 6 mm across with 1 mm to spare does not go into a 6 mm hole.
+        expect(() => turnProfileToolpath(boringTool(0.2, 6), drilled, profile, s)).toThrow(/does not fit the hole.*6 mm across.*more than 7 mm.*hole is 6 mm/);
+        // The bore goes deeper than the hole.
+        expect(() => turnProfileToolpath(b, turnStock(20, 40, 0.5, 6, 15.5), profile, s)).toThrow(/deeper \(to Z-20\) than the hole in the stock \(to Z-15\)/);
+        // The part needs material inside the hole: bore 8 mm, hole 10 mm.
+        expect(() => turnProfileToolpath(b, turnStock(20, 40, 0.5, 10), profile, s)).toThrow(/narrower than the hole/);
+        expect(() => turnProfileToolpath(b, turnStock(20, 40, 0.5, 13), profile, s)).toThrow(/narrower than the hole/);
+        // A general tool does not bore.
+        expect(() => turnProfileToolpath(tool, drilled, profile, { ...settings(), machineInside: true })).toThrow(/boring/);
+    });
+
+    it('takes a blind hole the floor of the bore sits in (read within a slice in front of it)', () => {
+        const b = boringTool(0.2);
+        const s = { ...newTurnProfileSettings(b, LATHE), machineInside: true, roughingPasses: false };
+        // Floor read 0.05 mm in front of the hole's bottom: accepted.
+        const read = [...bore.slice(0, 3), { z: -19.95, x: 4 }, { z: -19.95, x: 0 }];
+        const path = turnProfileToolpath(b, drilled, { outer: STEPPED, inner: read }, s);
+        expect(Math.min(...path.moves.map((m) => m.to.z))).toBeGreaterThanOrEqual(-19.95 - 1e-9);
+    });
 });
 
 describe('profile errors', () => {

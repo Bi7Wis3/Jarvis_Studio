@@ -1,11 +1,11 @@
 // The left panel in simulation mode: the player, what is shown, the readouts, the operations and the checks.
 
 import { useMemo, useState, type ReactNode } from 'react';
-import type { Collision, Simulation } from '@jarvis/core/cam';
+import { TurnSimulation, type Collision } from '@jarvis/core/cam';
 import { NumberField, SelectField } from './fields';
 import {
-    comparison, jumpToMove, pause, play, seek, setColour, setSpeed, setTolerance, setToolpathShown, setToolShown, simActions, SPEEDS, step,
-    stepOperation, toEnd, toStart, useSim, type StockColour, type ToolpathShown, type ToolShown,
+    canCompare, comparison, jumpToMove, pause, play, seek, setColour, setSpeed, setTolerance, setToolpathShown, setToolShown, simActions, SPEEDS, step,
+    stepOperation, toEnd, toStart, useSim, type AnySimulation, type StockColour, type ToolpathShown, type ToolShown,
 } from './simState';
 import { COMPARE_COLOURS, OPERATION_COLOURS } from './SimView';
 import './cam.css';
@@ -59,7 +59,7 @@ function PlayerButton({ icon, title, onClick, disabled }: { icon: string; title:
 }
 
 /** Cutting and rapid distance done before each timeline move. */
-function useDistances(sim: Simulation | null) {
+function useDistances(sim: AnySimulation | null) {
     return useMemo(() => {
         if (!sim) {
             return null;
@@ -83,7 +83,8 @@ const CLASH: Record<Collision['kind'], string> = {
 };
 
 export function SimPanel() {
-    const { sim, error, jobName, position, playing, speed, colour, tool, toolpath, model, tolerance } = useSim();
+    const { sim, error, jobName, position, playing, speed, colour, tool, toolpath, model, turnProfile, tolerance } = useSim();
+    const comparable = canCompare({ model, turnProfile });
     const done = useDistances(sim);
 
     const head = (
@@ -112,9 +113,12 @@ export function SimPanel() {
     const at = sim.toolPosition();
     const part = (arr: Float64Array) => index >= n ? arr[n] : arr[index] + (arr[index + 1] - arr[index]) * fraction;
     const feed = !move ? '-' : move.kind === 'dwell' ? 'Dwell' : move.rapid ? `Rapid (taken as ${mm(sim.rapidRate, 0)} mm/min)` : `${mm(move.feed ?? 0, 1)} mm/min`;
-    const compared = model ? comparison() : null;
+    const compared = comparable ? comparison() : null;
     const collisions = sim.collisions;
     const atEnd = index >= n;
+    // Turning: X is a radius, Z along the spindle; there is no Y.
+    const lathe = sim instanceof TurnSimulation;
+    const where = (x: number, y: number) => lathe ? `X ${mm(x, 3)} Z ${mm(y, 3)}` : `X ${mm(x, 3)} Y ${mm(y, 3)}`;
 
     return (
         <div className="cam-form sim-panel">
@@ -139,7 +143,7 @@ export function SimPanel() {
 
                 <Section title="Display">
                     <SelectField label="Stock colour" value={colour} onChange={(v) => setColour(v as StockColour)}
-                        options={[['plain', 'One colour'], ['operation', 'By operation'], ...(model ? [['compare', 'Compared with the part']] as [string, string][] : [])]} />
+                        options={[['plain', 'One colour'], ['operation', 'By operation'], ...(comparable ? [['compare', 'Compared with the part']] as [string, string][] : [])]} />
                     {colour === 'compare' && (
                         <div className="sim-legend">
                             <span><i style={{ background: COMPARE_COLOURS.toSize }} />To size</span>
@@ -155,8 +159,8 @@ export function SimPanel() {
 
                 <Section title="Readouts">
                     <dl className="sim-readouts">
-                        <dt>X</dt><dd>{at ? mm(at[0]) : '-'} mm</dd>
-                        <dt>Y</dt><dd>{at ? mm(at[1]) : '-'} mm</dd>
+                        <dt>{lathe ? 'X (radius)' : 'X'}</dt><dd>{at ? mm(at[0]) : '-'} mm</dd>
+                        {!lathe && <><dt>Y</dt><dd>{at ? mm(at[1]) : '-'} mm</dd></>}
                         <dt>Z</dt><dd>{at ? mm(at[2]) : '-'} mm</dd>
                         <dt>Feedrate</dt><dd>{feed}</dd>
                         <dt>Spindle speed</dt><dd>{op?.rpm ? `${mm(op.rpm, 0)} rpm` : '-'}</dd>
@@ -166,7 +170,7 @@ export function SimPanel() {
                         <dt>Cutting distance</dt><dd>{distance(part(done.cut))} of {distance(sim.totals.cuttingDistance)}</dd>
                         <dt>Rapid distance</dt><dd>{distance(part(done.rapid))} of {distance(sim.totals.rapidDistance)}</dd>
                     </dl>
-                    <p className="cam-note">Machining coordinates. Rapid time is taken at {mm(sim.rapidRate, 0)} mm/min; the machine's own rapid rate may differ.</p>
+                    <p className="cam-note">{lathe ? 'Lathe coordinates: Z from the part\'s front face, X a radius from the spindle centre line.' : 'Machining coordinates.'} Rapid time is taken at {mm(sim.rapidRate, 0)} mm/min; the machine's own rapid rate may differ.</p>
                 </Section>
 
                 <Section title="Operations">
@@ -184,22 +188,24 @@ export function SimPanel() {
 
                 <Section title="Checks">
                     {collisions.length === 0
-                        ? <p className="cam-note">No rapid into the stock, no cut deeper than the flutes and no shaft or holder in the stock {atEnd ? 'in the program' : 'so far'}.</p>
+                        ? <p className="cam-note">{lathe ? 'No rapid into the stock and no holder in the stock' : 'No rapid into the stock, no cut deeper than the flutes and no shaft or holder in the stock'} {atEnd ? 'in the program' : 'so far'}.</p>
                         : collisions.slice(0, 300).map((c) => (
                             <button key={`${c.kind}:${c.move}`} type="button" className="sim-row sim-clash" title="Go to this move" onClick={() => jumpToMove(c.move)}>
                                 <span>{CLASH[c.kind]}</span>
-                                <em>{sim.operations[c.operation]?.name}, move {c.move + 1}: {mm(c.depth, 3)} mm at X {mm(c.at[0], 3)} Y {mm(c.at[1], 3)}</em>
+                                <em>{sim.operations[c.operation]?.name}, move {c.move + 1}: {mm(c.depth, 3)} mm at {lathe ? where(c.at[0], c.at[2]) : where(c.at[0], c.at[1])}</em>
                             </button>
                         ))}
                     {collisions.length > 300 && <p className="cam-note">And {collisions.length - 300} more.</p>}
                     {sim.collisionsCapped && <p className="cam-note">Only the first {collisions.length} are kept.</p>}
                     {!atEnd && <p className="cam-note">Checks cover the program up to the furthest point played; go to the end to check all of it.</p>}
-                    <p className="cam-note">The shaft is checked where it is thicker than the cutter, and the holder when the tool has one in the library, against the stock every few cells of travel. The part's fixture and clamps are not known.</p>
+                    {lathe
+                        ? <p className="cam-note">The insert cuts with its nose radius and its two edges; the holder (or boring bar, or grooving blade) is checked against the bar from the library's holder sizes and does not cut. Thread passes are not cut into the bar: a thread is a helix, which the turned bar cannot show. The chuck and the tailstock are not known.</p>
+                        : <p className="cam-note">The shaft is checked where it is thicker than the cutter, and the holder when the tool has one in the library, against the stock every few cells of travel. The part's fixture and clamps are not known.</p>}
                     {compared ? (
                         <>
                             <dl className="sim-readouts">
-                                <dt>Gouges</dt><dd>{compared.gougeCells ? `${compared.gougeCells} cells` : 'None'}</dd>
-                                {compared.deepest && <><dt>Deepest gouge</dt><dd>{mm(compared.deepest.depth, 4)} mm at X {mm(compared.deepest.x, 3)} Y {mm(compared.deepest.y, 3)}</dd></>}
+                                <dt>Gouges</dt><dd>{compared.gougeCells ? `${compared.gougeCells} ${lathe ? 'slices' : 'cells'}` : 'None'}</dd>
+                                {compared.deepest && <><dt>Deepest gouge</dt><dd>{mm(compared.deepest.depth, 4)} mm at {where(compared.deepest.x, compared.deepest.y)}</dd></>}
                                 <dt>Material left</dt><dd>{mm(compared.restVolume, 3)} mm³</dd>
                             </dl>
                             <NumberField label="Tolerance" unit="mm" value={tolerance} onChange={setTolerance} />
@@ -207,7 +213,9 @@ export function SimPanel() {
                     ) : (
                         <p className="cam-note">Comparing the stock with the part needs the part's mesh, which is not loaded.</p>
                     )}
-                    <p className="cam-note">The stock is modelled on a grid of {mm(sim.cellSize, 4)} mm cells, so shapes and checks are accurate to about that size.</p>
+                    {lathe
+                        ? <p className="cam-note">The bar is modelled as rings in slices {mm(sim.cellSize, 4)} mm long, each cut exactly at its middle, so shapes along Z are accurate to about a slice and radii to far less. Only the part's length is compared; the facing stock in front and the bar in the chuck are not.</p>
+                        : <p className="cam-note">The stock is modelled on a grid of {mm(sim.cellSize, 4)} mm cells, so shapes and checks are accurate to about that size.</p>}
                 </Section>
             </div>
         </div>

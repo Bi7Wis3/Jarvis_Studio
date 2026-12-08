@@ -11,3 +11,4 @@ export * from './turnThread';
 export * from './turnChamfer';
 export * from './turnPost';
 export * from './turnJob';
+export * from './turnSimulate';

@@ -3,11 +3,13 @@
 
 import { useEffect, useMemo, useRef } from 'react';
 import {
-    BufferAttribute, BufferGeometry, Color, DoubleSide, Float32BufferAttribute, type Group, LatheGeometry, Matrix4,
+    BufferAttribute, BufferGeometry, Color, DoubleSide, Float32BufferAttribute, type Group, LatheGeometry, Matrix4, type Mesh,
     Vector2, Vector3,
 } from 'three';
-import { CELL_GOUGE, CELL_REST, CELL_TO_SIZE, toolSolid, type MoveKind, type Simulation } from '@jarvis/core/cam';
-import { comparison, useSim } from './simState';
+import {
+    CELL_GOUGE, CELL_REST, CELL_TO_SIZE, toolSolid, turnStockOutlines, TurnSimulation, type MoveKind, type Simulation, type TurnCutter,
+} from '@jarvis/core/cam';
+import { comparison, useSim, type AnySimulation } from './simState';
 
 // The same colours as CamOverlay's toolpaths (copied: CamOverlay does not export its table).
 type Shown = MoveKind | 'ramp';
@@ -38,9 +40,199 @@ export function SimView({ placed }: { placed: Matrix4 }) {
         .setPosition(...frame.origin));
     return (
         <group matrixAutoUpdate={false} matrix={matrix}>
-            <Stock sim={sim} />
-            <Tool sim={sim} />
+            {sim instanceof TurnSimulation ? <TurnStock sim={sim} /> : <Stock sim={sim} />}
+            {sim instanceof TurnSimulation ? <TurnTool sim={sim} /> : <Tool sim={sim} />}
             <Path sim={sim} />
+        </group>
+    );
+}
+
+const STATES = () => ({ [CELL_TO_SIZE]: rgb(COMPARE_COLOURS.toSize), [CELL_REST]: rgb(COMPARE_COLOURS.rest), [CELL_GOUGE]: rgb(COMPARE_COLOURS.gouge) } as Record<number, [number, number, number]>);
+
+/**
+ * The turned bar: its half section now, revolved about the spindle line (machining Z), coloured per slice. Built
+ * again whenever material goes; the section leaves out points along straight runs, so a turned bar stays light.
+ */
+function TurnStock({ sim }: { sim: TurnSimulation }) {
+    const segments = 72;
+    const mesh = useRef<Mesh>(null);
+    useEffect(() => {
+        const stock = rgb(STOCK);
+        const ops = OPERATION_COLOURS.map(rgb);
+        const states = STATES();
+        let geometry: BufferGeometry | null = null;
+        const build = () => {
+            const { colour: mode } = useSim.getState();
+            const state = mode === 'compare' ? comparison()?.state ?? null : null;
+            const key = (k: number) => mode === 'operation' ? sim.owner[k] : mode === 'compare' && state ? state[k] : 0;
+            const colourOf = (k: number): [number, number, number] => {
+                if (mode === 'operation') {
+                    const o = sim.owner[k];
+                    return o ? ops[(o - 1) % ops.length] : stock;
+                }
+                return mode === 'compare' && state ? states[state[k]] ?? stock : stock;
+            };
+            const parts: BufferGeometry[] = [];
+            for (const outline of turnStockOutlines(sim, key)) {
+                const closed = [...outline, outline[0]];
+                const g = new LatheGeometry(closed.map((p) => new Vector2(Math.max(p.r, 1e-6), p.z)), segments);
+                // Lathe shapes turn about Y; the bar's axis is the machining Z.
+                g.rotateX(Math.PI / 2);
+                const count = g.getAttribute('position').count;
+                const colours = new Float32Array(count * 3);
+                // LatheGeometry lays its vertices out round by round, each round the outline's points in order.
+                for (let v = 0; v < count; v++) {
+                    colours.set(colourOf(closed[v % closed.length].column), v * 3);
+                }
+                g.setAttribute('color', new BufferAttribute(colours, 3));
+                parts.push(g);
+            }
+            const next = merge(parts);
+            parts.forEach((g) => g.dispose());
+            geometry?.dispose();
+            geometry = next;
+            if (mesh.current) {
+                mesh.current.geometry = next;
+            }
+        };
+        build();
+        sim.takeDirty();
+        const unsubscribe = useSim.subscribe((s, prev) => {
+            if (s.colour !== prev.colour || (s.version !== prev.version && (sim.takeDirty() || s.colour === 'compare'))) {
+                build();
+            }
+        });
+        return () => {
+            unsubscribe();
+            geometry?.dispose();
+        };
+    }, [sim]);
+    return (
+        <mesh ref={mesh} raycast={none} renderOrder={1}>
+            <meshStandardMaterial vertexColors flatShading side={DoubleSide} metalness={0.15} roughness={0.6} />
+        </mesh>
+    );
+}
+
+/** Joins non-indexed or indexed geometries with position and colour into one indexed geometry. */
+function merge(parts: BufferGeometry[]): BufferGeometry {
+    let vertices = 0;
+    let indices = 0;
+    for (const g of parts) {
+        vertices += g.getAttribute('position').count;
+        indices += g.index ? g.index.count : g.getAttribute('position').count;
+    }
+    const positions = new Float32Array(vertices * 3);
+    const colours = new Float32Array(vertices * 3);
+    const index = new Uint32Array(indices);
+    let v = 0;
+    let i = 0;
+    for (const g of parts) {
+        const p = g.getAttribute('position');
+        positions.set(p.array as Float32Array, v * 3);
+        colours.set(g.getAttribute('color').array as Float32Array, v * 3);
+        if (g.index) {
+            for (let k = 0; k < g.index.count; k++) {
+                index[i++] = g.index.getX(k) + v;
+            }
+        } else {
+            for (let k = 0; k < p.count; k++) {
+                index[i++] = k + v;
+            }
+        }
+        v += p.count;
+    }
+    const out = new BufferGeometry();
+    out.setAttribute('position', new BufferAttribute(positions, 3));
+    out.setAttribute('color', new BufferAttribute(colours, 3));
+    out.setIndex(new BufferAttribute(index, 1));
+    out.computeVertexNormals();
+    return out;
+}
+
+/** A convex outline in the lathe plane (z, x) as a flat fan of triangles at Y = 0, in machining coordinates [x, 0, z]. */
+function flat(points: { z: number; x: number }[]): BufferGeometry {
+    const positions: number[] = [];
+    for (let k = 1; k + 1 < points.length; k++) {
+        for (const p of [points[0], points[k], points[k + 1]]) {
+            positions.push(p.x, 0, p.z);
+        }
+    }
+    const g = new BufferGeometry();
+    g.setAttribute('position', new Float32BufferAttribute(positions, 3));
+    g.computeVertexNormals();
+    return g;
+}
+
+/** The insert's outline: its flat body and nose circles together, as one convex outline. */
+function insertOutline(c: TurnCutter): { z: number; x: number }[] {
+    const pts = [...c.body];
+    for (const circle of c.circles) {
+        for (let k = 0; k < 24; k++) {
+            const a = 2 * Math.PI * k / 24;
+            pts.push({ z: circle.z + circle.r * Math.cos(a), x: circle.x + circle.r * Math.sin(a) });
+        }
+    }
+    // Convex hull (the insert and its nose are convex together).
+    const sorted = pts.sort((a, b) => a.z - b.z || a.x - b.x);
+    const cross = (o: { z: number; x: number }, a: { z: number; x: number }, b: { z: number; x: number }) => (a.z - o.z) * (b.x - o.x) - (a.x - o.x) * (b.z - o.z);
+    const half = (list: { z: number; x: number }[]) => {
+        const out: { z: number; x: number }[] = [];
+        for (const p of list) {
+            while (out.length >= 2 && cross(out[out.length - 2], out[out.length - 1], p) <= 0) {
+                out.pop();
+            }
+            out.push(p);
+        }
+        return out.slice(0, -1);
+    };
+    return [...half(sorted), ...half([...sorted].reverse())];
+}
+
+/** The turning tool as flat shapes in the lathe plane: the insert and its holder, at the programmed point. */
+function TurnTool({ sim }: { sim: TurnSimulation }) {
+    const shown = useSim((s) => s.tool);
+    const group = useRef<Group>(null);
+    const operation = useSim(() => sim.operationAt(sim.position.index));
+    const shapes = useMemo(() => {
+        const cutter = operation >= 0 ? sim.cutters[operation] : null;
+        if (!cutter) {
+            return null;
+        }
+        return { insert: flat(insertOutline(cutter)), holder: cutter.holder ? flat(cutter.holder) : null };
+    }, [sim, operation]);
+    useEffect(() => () => {
+        shapes?.insert.dispose();
+        shapes?.holder?.dispose();
+    }, [shapes]);
+    useEffect(() => {
+        const place = () => {
+            const at = sim.toolPosition();
+            if (group.current && at) {
+                group.current.position.set(at[0], at[1], at[2]);
+            }
+        };
+        place();
+        return useSim.subscribe((s, prev) => {
+            if (s.version !== prev.version) {
+                place();
+            }
+        });
+    }, [sim, shapes, shown]);
+    if (!shapes || shown === 'hidden') {
+        return null;
+    }
+    const see = shown === 'see-through';
+    return (
+        <group ref={group}>
+            <mesh geometry={shapes.insert} raycast={none} renderOrder={3}>
+                <meshStandardMaterial color={CUTTER} side={DoubleSide} transparent={see} opacity={see ? 0.6 : 1} depthWrite={!see} metalness={0.4} roughness={0.4} />
+            </mesh>
+            {shapes.holder && (
+                <mesh geometry={shapes.holder} raycast={none} renderOrder={3}>
+                    <meshStandardMaterial color={SHAFT} side={DoubleSide} transparent={see} opacity={see ? 0.45 : 1} depthWrite={!see} metalness={0.5} roughness={0.35} />
+                </mesh>
+            )}
         </group>
     );
 }
@@ -126,7 +318,7 @@ function Stock({ sim }: { sim: Simulation }) {
         const C = colour.array as Float32Array;
         const stock = rgb(STOCK);
         const ops = OPERATION_COLOURS.map(rgb);
-        const states = { [CELL_TO_SIZE]: rgb(COMPARE_COLOURS.toSize), [CELL_REST]: rgb(COMPARE_COLOURS.rest), [CELL_GOUGE]: rgb(COMPARE_COLOURS.gouge) } as Record<number, [number, number, number]>;
+        const states = STATES();
         let shownColour = '';
 
         const cellColour = (k: number, mode: string, state: Uint8Array | null): [number, number, number] => {
@@ -256,7 +448,7 @@ function Tool({ sim }: { sim: Simulation }) {
 }
 
 /** The toolpath as two line sets in timeline order (rapids dashed), drawn whole or up to the tool. */
-function Path({ sim }: { sim: Simulation }) {
+function Path({ sim }: { sim: AnySimulation }) {
     const shown = useSim((s) => s.toolpath);
     const built = useMemo(() => {
         const lines: number[] = [];

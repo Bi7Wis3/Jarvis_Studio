@@ -3,7 +3,7 @@ import {
     newTurnProfileGrooveSettings, newTurnSingleGrooveSettings, turnPlungePositions, turnProfileGrooveToolpath,
     turnSingleGrooveToolpath, turnUndercuts, type TurnSingleGrooveSettings,
 } from './turnGroove';
-import { feedSegments, generalTool, gouge, groovingTool, LATHE, millTool, UNDERCUT } from './turnFixtures';
+import { boringTool, feedSegments, generalTool, gouge, groovingTool, LATHE, millTool, mirrorPath, UNDERCUT } from './turnFixtures';
 import { turnStock, turnToolModel, type TurnPath, type TurnPoint } from './turning';
 
 const tool = groovingTool(2, 0.1);
@@ -15,12 +15,12 @@ const settings = (patch: Partial<TurnSingleGrooveSettings> = {}): TurnSingleGroo
 const grooveProfile: TurnPoint[] = [{ z: 0, x: 10 }, { z: -5, x: 10 }, { z: -5, x: 7 }, { z: -11, x: 7 }, { z: -11, x: 10 }, { z: -20, x: 10 }];
 
 /** Checks both corners and the flat between: the path shifted so each point of the insert's bottom leads. */
-function insertGouge(path: TurnPath, profile: TurnPoint[], width: number, r: number, allow = { radial: 0, axial: 0 }): number {
+function insertGouge(path: TurnPath, profile: TurnPoint[], width: number, r: number, allow = { radial: 0, axial: 0 }, floor = 0): number {
     let worst = -Infinity;
     for (let k = 0; k <= 8; k++) {
         const d = (width - 2 * r) * k / 8;
         const shifted = { ...path, moves: path.moves.map((m) => ({ ...m, to: { z: m.to.z + d, x: m.to.x } })) };
-        worst = Math.max(worst, gouge(shifted, profile, r, allow));
+        worst = Math.max(worst, gouge(shifted, profile, r, allow, floor));
     }
     return worst;
 }
@@ -105,5 +105,74 @@ describe('profile groove', () => {
         const s = newTurnProfileGrooveSettings(tool, stock, LATHE);
         const plain: TurnPoint[] = [{ z: 0, x: 5 }, { z: -10, x: 5 }, { z: -10, x: 8 }, { z: -20, x: 8 }];
         expect(() => turnProfileGrooveToolpath(tool, stock, { outer: plain }, profiling, s)).toThrow(/nothing to groove/);
+    });
+});
+
+describe('inside grooves', () => {
+    // A grooving bar 4 mm across from the insert's tip.
+    const bar = groovingTool(2, 0.1);
+    bar.turningHolder = { ...bar.turningHolder, 'cutting-width': 4 };
+    const tube = turnStock(20, 40, 0.5, 10);
+    const inside = { grooveFront: -5, grooveBack: -11, grooveBottomRadius: 8, startRadius: 5, machineInside: true };
+    const s = (patch: Partial<TurnSingleGrooveSettings> = {}): TurnSingleGrooveSettings =>
+        ({ ...newTurnSingleGrooveSettings(bar, tube, LATHE, inside), ...patch });
+    // The bore with its groove, mirrored (X negated), material below.
+    const mirrored: TurnPoint[] = [{ z: 0, x: -5 }, { z: -5, x: -5 }, { z: -5, x: -8 }, { z: -11, x: -8 }, { z: -11, x: -5 }, { z: -20, x: -5 }];
+
+    it('grooves outward from the bore without gouging, in and out along Z inside the hole', () => {
+        const path = turnSingleGrooveToolpath(bar, tube, s());
+        expect(insertGouge(mirrorPath(path), mirrored, 2, 0.1, { radial: 0, axial: 0 }, -10)).toBeLessThanOrEqual(1e-7);
+        const moves = path.moves.filter((m) => m.kind !== 'speed');
+        expect(path.minX).toBeGreaterThanOrEqual(0);
+        // Reaches the floor at radius 8, plunging outward.
+        const feeds = feedSegments(path);
+        expect(Math.max(...feeds.map((f) => f.to.x))).toBeCloseTo(8, 9);
+        expect(feeds.filter((f) => f.move.kind === 'plunge').every((f) => f.to.x >= f.from.x - 1e-9)).toBe(true);
+        // Rapids at the start radius less the safe distance; in and out along Z from in front of the stock.
+        const first = moves[0];
+        const last = moves[moves.length - 1];
+        for (const m of [first, last]) {
+            expect(m.kind).toBe('rapid');
+            expect(m.to.z).toBeGreaterThan(tube.zFront);
+            expect(m.to.x).toBeCloseTo(4, 9);
+        }
+        for (const m of moves.filter((q) => q.kind === 'rapid')) {
+            expect(m.to.x).toBeLessThanOrEqual(5 + 1e-9);
+        }
+    });
+
+    it('pecks inside too', () => {
+        const path = turnSingleGrooveToolpath(bar, tube, s({ usePecking: true, peckingDepth: 1, peckingRetract: 0.3 }));
+        expect(insertGouge(mirrorPath(path), mirrored, 2, 0.1, { radial: 0, axial: 0 }, -10)).toBeLessThanOrEqual(1e-7);
+        // Peck retracts go back inward.
+        const pecks = path.moves.filter((m, i) => m.kind === 'rapid' && path.moves[i - 1]?.kind === 'plunge' && m.to.x > 4 + 1e-9);
+        expect(pecks.length).toBeGreaterThan(0);
+    });
+
+    it('leaves operations saved without the setting as outside grooves', () => {
+        const { machineInside: _drop, ...old } = settings();
+        expect(turnSingleGrooveToolpath(tool, stock, old as TurnSingleGrooveSettings)).toEqual(turnSingleGrooveToolpath(tool, stock, settings({ machineInside: false })));
+    });
+
+    it('says plainly what is wrong inside', () => {
+        expect(() => turnSingleGrooveToolpath(bar, turnStock(20, 40, 0.5), s())).toThrow(/needs a hole in the stock/);
+        expect(() => turnSingleGrooveToolpath(bar, tube, s({ grooveBottomRadius: 4 }))).toThrow(/further out than the start radius/);
+        expect(() => turnSingleGrooveToolpath(bar, tube, s({ grooveBottomRadius: 10 }))).toThrow(/outside the stock/);
+        const fat = groovingTool(2, 0.1);
+        fat.turningHolder = { ...fat.turningHolder, 'cutting-width': 9.5 };
+        expect(() => turnSingleGrooveToolpath(fat, tube, s())).toThrow(/does not fit the hole/);
+        expect(() => turnSingleGrooveToolpath(bar, turnStock(20, 40, 0.5, 10, 8.5), s())).toThrow(/behind the bottom of the hole/);
+    });
+
+    it('grooves the undercut in a bore the boring bar cannot reach', () => {
+        // Bore 8 mm, a groove out to 12 mm from Z -8 to -12, then 7 mm on; a tube drilled 6 mm through.
+        const bore: TurnPoint[] = [{ z: 0, x: 4 }, { z: -8, x: 4 }, { z: -8, x: 6 }, { z: -12, x: 6 }, { z: -12, x: 3.5 }, { z: -25, x: 3.5 }];
+        const drilled = turnStock(20, 40, 0.5, 6);
+        const ps = { ...newTurnProfileGrooveSettings(bar, drilled, LATHE), machineInside: true, startRadius: 3 };
+        const path = turnProfileGrooveToolpath(bar, drilled, { outer: [{ z: 0, x: 10 }, { z: -25, x: 10 }], inner: bore }, boringTool(0.2), ps);
+        const flipped = bore.map((p) => ({ z: p.z, x: -p.x }));
+        expect(insertGouge(mirrorPath(path), flipped, 2, 0.1, { radial: 0, axial: 0 }, -10)).toBeLessThanOrEqual(1e-7);
+        expect(Math.max(...feedSegments(path).map((f) => f.to.x))).toBeCloseTo(6, 3);
+        expect(() => turnProfileGrooveToolpath(bar, drilled, { outer: [{ z: 0, x: 10 }, { z: -25, x: 10 }], inner: bore }, generalTool(0.4), ps)).toThrow(/boring/);
     });
 });

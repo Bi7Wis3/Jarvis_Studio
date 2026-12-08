@@ -2,7 +2,7 @@
 
 import { useMemo, useState, type ReactNode } from 'react';
 import {
-    num, OPERATION_KINDS, ownSettings, turnCorners, TURN_INFEED_MODES,
+    num, OPERATION_KINDS, ownSettings, turnCorners, turnGrooveDefaults, turnHoleRadius, turnToolModel, TURN_INFEED_MODES,
     type TurnOperation, type TurnOperationType, type TurnSpeed,
 } from '@jarvis/core/cam';
 import { PickList, usePickBoxes } from '../PickList';
@@ -88,12 +88,12 @@ const FORMS: Record<TurnOperationType, TurnForm> = {
         linking: [{ title: 'Linking', rows: [['safeDistance', 'Safe distance', 'mm'], ['retractDistance', 'Retract distance', 'mm']] }],
     },
     turnProfile: {
-        tool: 'Choose a general turning tool (right hand or neutral).',
-        toolRows: [['toolClearanceAngleBack', 'Tool clearance angle back', 'deg']],
+        tool: 'Choose a general turning tool for the outside, or a boring tool for the bore (Machine inside).',
+        toolRows: [['machineInside', 'Machine inside (boring)', 'check'], ['toolClearanceAngleBack', 'Tool clearance angle back', 'deg']],
         leadIn: true,
         leadOut: true,
         geometry: [],
-        geometryNote: 'Turning Profile works on the whole outside outline of the part, read from the model about the spindle line. Boring (machine inside) is not built yet: the bore is not read from the model and the stock has no hole.',
+        geometryNote: 'Turning Profile works on the whole outline of the part, read from the model about the spindle line: the outside, or with Machine inside the bore, as far in from the front as it can be reached. Boring needs a hole in the stock (the job\'s inner diameter); the bar must fit it, and what the part needs inside that hole is refused.',
         passes: [
             {
                 title: 'Turning profile', rows: [
@@ -110,7 +110,10 @@ const FORMS: Record<TurnOperationType, TurnForm> = {
             STOCK,
         ],
         linking: [
-            { title: 'Linking', rows: [['safeDistance', 'Safe distance', 'mm'], ['retractDistance', 'Retract distance', 'mm']], note: 'Roughing passes pull out at 45 degrees by the retract distance.' },
+            {
+                title: 'Linking', rows: [['safeDistance', 'Safe distance', 'mm'], ['retractDistance', 'Retract distance', 'mm']],
+                note: 'Roughing passes pull out at 45 degrees by the retract distance. Inside, the tool comes in and goes out along Z at the safe distance inside the stock\'s hole, and pulls inward, towards the centre, after each pass.',
+            },
             {
                 title: 'Leads & transitions', rows: [
                     ['leadIn', 'Lead-in (entry)', 'check'],
@@ -126,21 +129,22 @@ const FORMS: Record<TurnOperationType, TurnForm> = {
     },
     turnProfileGroove: {
         tool: 'Choose a grooving tool.',
-        toolRows: [['toolClearanceAngleBack', 'Tool clearance angle back', 'deg']],
+        toolRows: [['machineInside', 'Machine inside (boring)', 'check'], ['toolClearanceAngleBack', 'Tool clearance angle back', 'deg']],
         geometry: [{ title: 'Model', rows: [['startRadius', 'Start radius', 'mm']] }],
-        geometryNote: 'Turning Profile Groove works on the whole outline: it cuts what the tool of the last outside Turning Profile before it cannot reach, at that tool\'s clearance angle back. Without such a Turning Profile there is nothing to compare with, and it says so. Plunges feed from the start radius.',
+        geometryNote: 'Turning Profile Groove works on the whole outline: it cuts what the tool of the last Turning Profile before it on the same side (outside, or inside with Machine inside) cannot reach, at that tool\'s clearance angle back. Without such a Turning Profile there is nothing to compare with, and it says so. Plunges feed from the start radius: outward from it inside, where it is the bore\'s smallest radius in front of the grooves.',
         passes: [{ title: 'Turning profile groove', rows: GROOVING }, STOCK],
         linking: [{ title: 'Linking', rows: [['safeDistance', 'Safe distance', 'mm']] }],
     },
     turnGroove: {
         tool: 'Choose a grooving tool no wider than the groove.',
+        toolRows: [['machineInside', 'Machine inside (boring)', 'check']],
         geometry: [{
             title: 'Grooves', rows: [
                 ['grooveFront', 'Groove front Z', 'mm'], ['grooveBack', 'Groove back Z', 'mm'], ['grooveBottomRadius', 'Groove bottom radius', 'mm'],
                 ['startRadius', 'Start radius', 'mm'],
             ],
         }],
-        geometryNote: 'An outside groove between its front and back walls, down to the bottom radius. It starts at the first dip of the part\'s outline; plunges feed from the start radius.',
+        geometryNote: 'A groove between its front and back walls, down to the bottom radius outside, or out to it inside the bore (Machine inside). It starts at the first dip of the part\'s outline, or the first groove of the bore; plunges feed from the start radius. Inside, the bar must fit the bore at the start radius.',
         passes: [{ title: 'Turning single groove', rows: GROOVING }, STOCK],
         linking: [{ title: 'Linking', rows: [['safeDistance', 'Safe distance', 'mm']] }],
     },
@@ -360,7 +364,29 @@ export function TurnOperationForm({ editing }: { editing: Editing }) {
     const op = raw;
     const s = ownSettings(op);
     const speed = op.turn.speed;
-    const put = (change: Values) => useJobs.setState({ editing: { ...editing, operation: Object.assign({}, op, { turn: { ...s, ...change } }) } });
+    const set = (change: Values) => useJobs.setState({ editing: { ...editing, operation: Object.assign({}, op, { turn: { ...s, ...change } }) } });
+    // Turning a groove inside or back out starts its place again from the bore or the outline.
+    const put = (change: Values) => {
+        const turning = preview?.turning;
+        if (!('machineInside' in change) || !turning || (op.type !== 'turnGroove' && op.type !== 'turnProfileGroove')) {
+            set(change);
+            return;
+        }
+        const inside = !!change.machineInside;
+        if (op.type === 'turnProfileGroove') {
+            const bore = turning.profile.inner?.filter((p) => p.x > 0).map((p) => p.x) ?? [];
+            const hole = turnHoleRadius(turning.stock);
+            // Inside: the bore's smallest radius (no less than the hole), so no part of the bore lies inside it.
+            set({ ...change, startRadius: fixed(inside ? Math.max(hole, bore.length ? Math.min(...bore) : hole) : turning.stock.diameter / 2) });
+            return;
+        }
+        try {
+            const d = turnGrooveDefaults(turning.profile, turning.stock, turnToolModel(op.tool).width, inside);
+            set({ ...change, ...Object.fromEntries(Object.entries(d).map(([k, v]) => [k, fixed(v)])) });
+        } catch {
+            set(change);
+        }
+    };
     const putSpeed = (change: Partial<TurnSpeed>) => put({ speed: { ...speed, ...change } });
     const error = preview?.operations.find((o) => o.id === op.id)?.error;
     const shown = TABS.filter(([id]) => id !== 'heights');

@@ -14,10 +14,14 @@ export function generalTool(nose = 0.4, number = 1): CamTool {
     return t;
 }
 
-export function boringTool(nose = 0.2): CamTool {
+/**
+ * A small 55 degree boring insert (2.5 mm inscribed circle) on a bar 4 mm across from its tip: fits a hole of more
+ * than 4 mm plus the safe distance.
+ */
+export function boringTool(nose = 0.2, across = 4): CamTool {
     const t = newTool('turning boring', 'b', 2);
-    t.insert = { ...t.insert, shape: 'D', 'corner-radius': nose };
-    t.turningHolder = { ...t.turningHolder, style: 'J', hand: 'R' };
+    t.insert = { ...t.insert, shape: 'D', 'corner-radius': nose, diameter: 2.5 };
+    t.turningHolder = { ...t.turningHolder, style: 'J', hand: 'R', 'cutting-width': across, 'shank-width': across * 0.8 };
     return t;
 }
 

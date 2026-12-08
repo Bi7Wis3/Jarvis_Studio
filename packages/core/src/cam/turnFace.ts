@@ -2,7 +2,7 @@
 
 import type { CamTool } from './tools';
 import {
-    requireFinite, requireTurnTool, turnRates, turnSpeed, turnSpeedProblem, turnWriter, TURN_FINISH_FEED,
+    requireFinite, requireTurnTool, turnHoleRadius, turnRates, turnSpeed, turnSpeedProblem, turnWriter, TURN_FINISH_FEED,
     type TurnMachine, type TurnPath, type TurnSpeed, type TurnStock,
 } from './turning';
 
@@ -50,7 +50,8 @@ export function newTurnFaceSettings(tool: CamTool, stock: TurnStock, machine: Tu
         multiplePasses: true, stepover: 0.25, numberOfStepovers: 0,
         finishingPasses: false, finishingStepover: 0.1, multipleFinishingPasses: false, numberOfFinishingPasses: 1,
         finishingFeedratePerRevolution: TURN_FINISH_FEED, finishingFeedrate: TURN_FINISH_FEED * speed.spindleSpeed,
-        innerRadius: -model.noseRadius, outerRadius: stock.diameter / 2, safeDistance: 1, retractDistance: 0.5,
+        // A tube is faced down to just inside its hole.
+        innerRadius: turnHoleRadius(stock) > 0 ? Math.max(turnHoleRadius(stock) - 0.5, -model.noseRadius) : -model.noseRadius, outerRadius: stock.diameter / 2, safeDistance: 1, retractDistance: 0.5,
     };
 }
 

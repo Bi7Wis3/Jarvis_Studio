@@ -245,8 +245,9 @@ plain, by operation, or compared with the part: gouge, rest, to size; tool solid
 whole, up to the tool or none), readouts (position, feed, spindle speed, operation and move, time and distance),
 the operations with their times, and checks (rapids through stock, cuts deeper than the flutes, gouges and rest
 against the part). The stock is a grid of heights seen from the tool's side (3-axis milling only), accurate to its
-cell size. Not built: holder, shaft and toolhead collisions, the holder drawn, turning, stock handed from job to
-job, the machine's own rapid rate (1500 mm/min is assumed).
+cell size. Not built: holder, shaft and toolhead collisions, the holder drawn, stock handed from job to
+job, the machine's own rapid rate (1500 mm/min is assumed). Turning jobs are simulated too (2026-12-08): see
+"Turning simulation" under Turning.
 
 **3D milling (first version, 2026-12-05).** Pocket Clearing (roughing), Parallel, Contour, Horizontal, Radial and
 Spiral work on the whole part with nothing picked. The server reads the part's mesh onto a grid of heights seen
@@ -488,7 +489,7 @@ radial stock; its ends take their own stock (top and bottom for Z, an amount at 
 list does not apply to a cylinder. Heights, origins and machine travel use the box around the cylinder. The
 simulation starts from the cylinder seen from the tool's side, so rapids into stock follow its round surface. Pocket
 Clearing still enters "from outside the stock" by the box, so with round stock it may cut some air beside the
-cylinder. Not built: a tube (inner diameter), stock from a solid.
+cylinder. Not built: a tube (inner diameter) for milling (turning jobs have one, see Turning), stock from a solid.
 
 ## Turning (first version, 2026-12-05)
 
@@ -498,14 +499,23 @@ order, and docs/CAM_PLAN.md "Lathe" and "Posts" for the owner's lathe and firmwa
 **Job.** A job's type is Milling or Turning, chosen while the job is new. A turning job has its own Stock section
 (stock diameter, 0 meaning the part's largest diameter plus twice the side stock; side, front and back stock) and
 Spindle section (spindle axis as a model axis pointing from the chuck to the part's free front end; highest and
-lowest spindle speed; highest speed for threading). The spindle line runs through the middle of the part's box. X0
+lowest spindle speed; highest speed for threading). Since 2026-12-08 the Stock section also has Inner diameter (0:
+solid) and Hole depth (0: through, measured from the bar's front end): a tube, or a bar drilled before turning.
+Boring and inside grooves start from that hole; facing a tube stops just inside it by default, and parting uses the
+hole when the cut lies within it. Turning only: a milling job's cylinder stock has no hole. The spindle line runs through the middle of the part's box. X0
 is the spindle centre line and X a radius; Z0 is the part's front face. The machine profiles are milling ones and
 are not used by turning jobs: the lathe's limits are job settings. A milling job takes only milling operations and a
 turning job only turning ones; the other kind is greyed in the menus and toolbar and refused by the server.
 
 **Outline.** The part's outside outline is read from its mesh about the spindle line, in slices 0.05 mm apart (fewer
 on parts over 500 mm), and simplified without dipping into the part. A step shows within one slice of its place, on
-the side of more material. Bores are not read.
+the side of more material. The bore (2026-12-08) is read the same way from the front: in each slice the smallest
+distance from the spindle line to the part, from the front face in as long as the line stays open, ending at the
+first slice where the part closes over the line (the floor of a blind bore, or the back of a through bore). Each
+reading is the nearest the mesh comes to the line, so the bore is never read too big (a faceted bore reads at its
+flats, at most the facets' sag small); a step shows within one slice of its place on the side of more material. A
+hollow the front closes off is not read (it cannot be reached); a groove in the bore behind a narrower part is
+read as it is, and the boring paths bridge it as they bridge outside undercuts.
 
 **Programmed point.** Every turning path is that of the tool's theoretical tip: X at the nose's lowest point, Z at
 its chuck-side tangent point; for a grooving or parting insert, its chuck-side corner. Tools are touched off that way
@@ -520,14 +530,28 @@ number is taken at the click and does not follow the model afterwards), Passes a
 - Turning Face: face Z, frontside stock offset, outer and inner radius; multiple passes (number of stepovers,
   stepover), finishing passes (stepover, multiple finishing passes, finishing feed), axial stock to leave; safe and
   retract distance. Passes from outside in, one stepover deeper each time.
-- Turning Profile: outside only. Tool clearance angle back; tolerance, roughing passes (maximum roughing stepdown),
+- Turning Profile: Machine inside (boring) on the Tool tab, default off (on for a boring tool); tool clearance angle
+  back; tolerance, roughing passes (maximum roughing stepdown),
   finishing passes (number of stepovers, maximum stepover, repeat finishing pass, finishing feed), radial and axial
   stock to leave; safe and retract distance, straight lead-in and lead-out (angle, length). Roughing along Z, then
-  finishing along the outline; undercuts the tool cannot reach are bridged at its flank limits.
+  finishing along the outline; undercuts the tool cannot reach are bridged at its flank limits. Inside (2026-12-08),
+  with a boring tool: the same passes in the bore, worked out mirrored. The tool comes in along Z at the hole's
+  radius less the safe distance, cuts outward in X pass by pass, pulls inward (towards the centre) after each pass and
+  leaves along Z the way it came; the finish runs along the bore and up the floor of a blind bore to the hole. It
+  needs a hole in the stock (refused with the reason otherwise); the bar must fit: its cutting width (the holder's
+  size from the insert tip across the bar) plus the safe distance must be less than the hole's diameter. Refused in
+  plain words too: no bore in the part, the part needing material inside the hole, a bore deeper than a blind hole.
+  The reference's Radii tab note (inside work needs the clearance and retract radii below the bore) is met by the
+  rapids staying inside the hole; there are no radius boxes of their own.
 - Turning Single Groove: groove front and back Z, bottom radius, start radius (starting at the outline's first dip);
-  plunges side by side, pecking, then a finishing pass down one wall, along the floor and up the other.
-- Turning Profile Groove: cuts what the tool of the last outside Turning Profile before it in the job cannot reach.
-  Without such an operation it says so (our choice: there is nothing to compare with).
+  plunges side by side, pecking, then a finishing pass down one wall, along the floor and up the other. Machine
+  inside (2026-12-08, default off; absent in saved operations means off): a groove in the bore, plunging outward from
+  the start radius to the bottom radius (its largest radius), in and out along Z inside the hole; ticking it starts
+  the groove at the bore's first groove and the start radius at the bore in front of it. The bar must fit the bore at
+  the start radius; the stock needs a hole, and the groove must lie in front of a blind hole's bottom.
+- Turning Profile Groove: cuts what the tool of the last Turning Profile before it in the job on the same side
+  (outside, or inside with Machine inside) cannot reach. Without such an operation it says so (our choice: there is
+  nothing to compare with).
 - Turning Part: part Z (starting at the back of the outline), pecking, pass over the centre, reduced feed radius,
   reduced feed and reduced spindle speed (the tool backs out to change speed, never inside a cut).
 - Turning Thread: thread diameter (crest), start and end Z (starting on the first cylinder from the front), depth,
@@ -544,8 +568,23 @@ tool's X and Z are set before resuming. Each threading pass is one line "G33 Z..
 revolution and no F word; G33 needs $40 set and hard limits on, and the output warns to check the flashed build reads
 G33 the same way. After the spindle starts or changes speed the program dwells (G4) 2 seconds. File name ".nc".
 
-**Not built.** Geometry that follows the model after it changes (the clicked values are numbers); simulation of turning (Simulate says so); boring and inside
-profiling (no bore is read from the mesh and the stock has no hole), inside grooves; left-hand tools (refused for
+**Turning simulation (2026-12-08).** Simulate plays a turning job in the same player as milling (time line, steps,
+speed, readouts with X as a radius and Z, operations with times, stock colours plain, by operation or compared with
+the part). The bar is a body of revolution: along Z it is cut into slices (0.01 mm, longer only on bars over 2 m),
+each holding one ring of material from an inner to an outer radius, so the hole of a tube is in it from the start.
+Each move takes away what the insert sweeps, worked out exactly at each slice's middle: the nose circle (both corner
+circles of a grooving insert) and the flat-sided insert behind it, its two edges at the holder's lead angle and the
+insert's end angle, as long as the insert's sides. It is drawn as its half section revolved. Checks: a rapid that
+takes material away (by more than 0.01 mm), and the holder (outside tools: a block the holder's cutting width wide and
+head length high above the insert; boring bars: the bar along Z, the cutting width across; grooving: the blade as
+wide as the insert) running into the bar; the holder does not cut. Compared with the part's outline and bore within
+the part's length, to the tolerance: to size, material left, gouge. Not built: threads (a helix cannot be shown on
+a body of revolution: thread passes take no material and are not checked), the chuck, jaws and tailstock, tools
+drawn other than as flat shapes in the lathe plane, the machine's own rapid rates (1500 mm/min is assumed).
+
+**Not built.** Geometry that follows the model after it changes (the clicked values are numbers); inside facing,
+inside chamfers and Machine inside on Turning Chamfer (the reference has it); drilling on the lathe (the hole is
+given as stock); a stepped or tapered hole in the stock; left-hand tools (refused for
 face, profile and chamfer) and left-hand threads; tailstock, go to home, compensation types other than in the
 toolpath, retraction policies, confinement, rest machining, smoothing, pass direction, roughing overlap, allow
 grooving, backoff distance, up/down direction, horizontal lead radii and lead extensions, fade thread end, threading

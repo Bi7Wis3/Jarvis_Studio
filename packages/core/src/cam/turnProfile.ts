@@ -4,7 +4,7 @@
 import type { CamTool } from './tools';
 import { turnMoveClear, turnPathAt, turnShape, turnTipPath, type TurnAllowance } from './turnEnvelope';
 import {
-    requireTurnTool, turnRates, turnSpeed, turnSpeedProblem, turnWriter, TURN_FINISH_FEED,
+    requireTurnTool, turnBarProblem, turnHoleBottom, turnHoleRadius, turnRates, turnSpeed, turnSpeedProblem, turnWriter, TURN_FINISH_FEED,
     type TurnMachine, type TurnPath, type TurnPoint, type TurnProfile, type TurnSpeed, type TurnStock,
 } from './turning';
 
@@ -112,6 +112,57 @@ export function turnLevelIntervals(g: TurnPoint[], x: number): [number, number][
     return out.filter(([f, b]) => f === Infinity || f - b > 1e-6);
 }
 
+/**
+ * The part's bore as inside work sees it: real radii front to back, from the front to where the bore first gets
+ * narrower than the stock's hole (the floor of a blind bore, crossed at the hole's radius), with the hole's radius.
+ * Refused in plain words when there is no bore or no hole, when the part needs material inside the hole, or when the
+ * bore goes deeper than a blind hole.
+ */
+export function turnBoreProfile(profile: TurnProfile, stock: TurnStock): { points: TurnPoint[]; hole: number } {
+    const inner = profile.inner;
+    if (!inner || inner.length < 2) {
+        throw new Error('The part has no bore open to its front: there is nothing to machine inside');
+    }
+    const hole = turnHoleRadius(stock);
+    if (!(hole > 0)) {
+        throw new Error('Machining inside needs a hole in the stock: give the job\'s stock an inner diameter (a tube, or a bar drilled first)');
+    }
+    const f = (v: number) => Number(v.toFixed(4));
+    const points: TurnPoint[] = [];
+    let cut = false;
+    for (let i = 0; i < inner.length; i++) {
+        const p = inner[i];
+        if (p.x < hole - 1e-6) {
+            if (i === 0) {
+                throw new Error(`The bore at the part's front (${f(2 * p.x)} mm) is narrower than the hole in the stock (${f(2 * hole)} mm)`);
+            }
+            const q = inner[i - 1];
+            const z = Math.abs(q.x - p.x) < 1e-12 ? p.z : q.z + (hole - q.x) * (p.z - q.z) / (p.x - q.x);
+            points.push({ z, x: hole });
+            cut = true;
+            break;
+        }
+        points.push({ z: p.z, x: Math.max(p.x, hole) });
+    }
+    if (points.length < 2 || points.every((p) => p.x <= hole + 1e-6)) {
+        throw new Error('The bore is nowhere wider than the hole in the stock: there is nothing to bore');
+    }
+    if (points.some((p) => p.x >= stock.diameter / 2 - 1e-9)) {
+        throw new Error('The bore is as big as the stock or bigger');
+    }
+    const end = points[points.length - 1].z;
+    const bottom = turnHoleBottom(stock);
+    // The floor of a blind bore is read within one slice of its place, in front of it: some leeway.
+    const leeway = 0.1;
+    if (cut && end > bottom + leeway) {
+        throw new Error(`The part's bore gets narrower than the hole in the stock at Z${f(end)}: the part needs material the stock does not have there`);
+    }
+    if (end < bottom - 1e-6) {
+        throw new Error(`The bore goes deeper (to Z${f(end)}) than the hole in the stock (to Z${f(bottom)}): give the stock a deeper hole`);
+    }
+    return { points, hole };
+}
+
 export function turnProfileToolpath(tool: CamTool, stock: TurnStock, profile: TurnProfile, s: TurnProfileSettings): TurnPath {
     const inside = s.machineInside;
     const model = requireTurnTool(tool, inside ? ['boring'] : ['general'], inside ? 'Boring' : 'Profile turning', s.toolClearanceAngleBack);
@@ -158,18 +209,13 @@ export function turnProfileToolpath(tool: CamTool, stock: TurnStock, profile: Tu
     let top: number;
     let floor: number;
     if (inside) {
-        if (!profile.inner || profile.inner.length < 2) {
-            throw new Error('The part has no bore to machine');
+        const bore = turnBoreProfile(profile, stock);
+        const problem = turnBarProblem(tool, bore.hole, s.safeDistance);
+        if (problem) {
+            throw new Error(problem);
         }
-        const hole = (stock.innerDiameter ?? 0) / 2;
-        if (!(hole > 0)) {
-            throw new Error('Boring needs a hole in the stock first: give the stock an inner diameter, or drill it');
-        }
-        if (profile.inner.some((p) => p.x >= stock.diameter / 2)) {
-            throw new Error('The bore is bigger than the stock');
-        }
-        points = profile.inner.map((p) => ({ z: p.z, x: -p.x }));
-        top = -hole;
+        points = bore.points.map((p) => ({ z: p.z, x: -p.x }));
+        top = -bore.hole;
         floor = -stock.diameter / 2;
     } else {
         points = profile.outer;

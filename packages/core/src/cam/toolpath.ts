@@ -14,6 +14,8 @@ export interface Move {
     seconds?: number;
     /** On a 'dwell' move: the spindle is first set turning clockwise, counter-clockwise or stopped. */
     spindle?: 'cw' | 'ccw' | 'off';
+    /** A lathe threading pass (G33), kept as 'cut'. */
+    threading?: boolean;
 }
 
 export interface Toolpath {

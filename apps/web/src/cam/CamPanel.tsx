@@ -192,7 +192,11 @@ function TurnJobSections({ job, set }: { job: CamJob; set: (change: Partial<CamJ
                 {mm('Side stock', t.sideStock, (sideStock) => put({ sideStock }))}
                 {mm('Front stock', t.frontStock, (frontStock) => put({ frontStock }))}
                 {mm('Back stock', t.backStock, (backStock) => put({ backStock }))}
-                {bar && <p className="tb-note">Bar {Number(bar.diameter.toFixed(4))} mm across, {Number(bar.length.toFixed(4))} mm long</p>}
+                {mm('Inner diameter (0: solid)', t.innerDiameter ?? 0, (innerDiameter) => put({ innerDiameter: Math.max(0, innerDiameter) }))}
+                {(t.innerDiameter ?? 0) > 0 && mm('Hole depth (0: through)', t.holeDepth ?? 0, (holeDepth) => put({ holeDepth: Math.max(0, holeDepth) }))}
+                {bar && <p className="tb-note">Bar {Number(bar.diameter.toFixed(4))} mm across, {Number(bar.length.toFixed(4))} mm long
+                    {bar.innerDiameter ? `, a ${Number(bar.innerDiameter.toFixed(4))} mm hole ${bar.holeDepth ? `${Number(bar.holeDepth.toFixed(4))} mm deep from its front` : 'right through'}` : ''}</p>}
+                <p className="tb-note">A tube, or a bar drilled before turning, has an inner diameter: boring and inside grooves start from that hole. The hole depth is measured from the bar's front end. Used by turning only.</p>
             </Section>
             <Section title="Spindle">
                 <SelectField label="Spindle axis" value={t.axis} options={AXIS_NAMES} onChange={(axis) => put({ axis: axis as typeof t.axis })} />

@@ -2,7 +2,8 @@
 
 import { create } from 'zustand';
 import {
-    compare, isTurnOperation, modelHeights, Simulation, type CamJob, type Comparison, type Frame, type MillOperation, type Position,
+    compare, isTurnOperation, modelHeights, Simulation, turnCompare, TurnSimulation, type CamJob, type Comparison, type Frame, type MillOperation,
+    type Position, type TurnOperation, type TurnProfile,
 } from '@jarvis/core/cam';
 import type { Preview } from './camJobs';
 
@@ -18,9 +19,12 @@ export interface ModelMesh {
     indices?: ArrayLike<number> | null;
 }
 
+/** A milling simulation (a grid of heights) or a turning one (the bar as a body of revolution). */
+export type AnySimulation = Simulation | TurnSimulation;
+
 interface SimState {
     open: boolean;
-    sim: Simulation | null;
+    sim: AnySimulation | null;
     /** The part the simulation belongs to, and its job's frame (machining to model coordinates). */
     part: string | null;
     frame: Frame | null;
@@ -36,6 +40,8 @@ interface SimState {
     toolpath: ToolpathShown;
     /** The part's top surface on the stock grid, or null without a mesh. */
     model: Float32Array | null;
+    /** Turning: the part's outline (and bore) about the spindle line, what the bar is compared with. */
+    turnProfile: TurnProfile | null;
     /** mm: how far the stock may be from the model and still count as to size. */
     tolerance: number;
     error: string | null;
@@ -43,7 +49,7 @@ interface SimState {
 
 export const useSim = create<SimState>(() => ({
     open: false, sim: null, part: null, frame: null, jobName: '', version: 0, position: 0, playing: false, speed: 1,
-    colour: 'operation', tool: 'see-through', toolpath: 'done', model: null, tolerance: 0.01, error: null,
+    colour: 'operation', tool: 'see-through', toolpath: 'done', model: null, turnProfile: null, tolerance: 0.01, error: null,
 }));
 
 /** What the player needs of a simulation; the real one, or a small fake in tests. */
@@ -83,7 +89,7 @@ const bump = (sim: SimLike, extra: Partial<SimState> = {}) => {
     useSim.setState((s) => ({ version: s.version + 1, position: sim.timeAt(p.index, p.fraction), ...extra }));
 };
 
-const current = (): Simulation | null => useSim.getState().sim;
+const current = (): AnySimulation | null => useSim.getState().sim;
 
 /**
  * Opens the simulation of a job's toolpaths (the preview's, in the job's operation order, suppressed ones left out).
@@ -93,6 +99,23 @@ export function openSimulation(preview: Preview, job: CamJob, mesh?: ModelMesh |
     stopLoop();
     try {
         const paths = new Map(preview.operations.map((o) => [o.id, o]));
+        if (job.type === 'turning') {
+            if (!preview.turning) {
+                throw new Error('The bar and the part\'s outline are not known yet: wait for the toolpaths');
+            }
+            const sim = new TurnSimulation({
+                stock: preview.turning.stock,
+                operations: job.operations.filter((op): op is TurnOperation => !op.suppressed && isTurnOperation(op) && paths.has(op.id)).map((op) => ({
+                    id: op.id, name: op.name, tool: op.tool, path: paths.get(op.id)!.path, rpm: op.turn.speed.spindleSpeed,
+                    inside: !!(op.turn as { machineInside?: boolean }).machineInside,
+                })),
+            });
+            useSim.setState((s) => ({
+                open: true, sim, part: preview.part, frame: preview.geometry.frame, jobName: job.name, position: 0, playing: false, error: null,
+                version: s.version + 1, model: null, turnProfile: preview.turning!.profile,
+            }));
+            return;
+        }
         const sim = new Simulation({
             geometry: preview.geometry,
             resolution,
@@ -102,24 +125,31 @@ export function openSimulation(preview: Preview, job: CamJob, mesh?: ModelMesh |
         });
         useSim.setState((s) => ({
             open: true, sim, part: preview.part, frame: preview.geometry.frame, jobName: job.name, position: 0, playing: false, error: null, version: s.version + 1,
-            model: mesh ? modelHeights(mesh.positions, mesh.indices, preview.geometry.frame, sim.grid) : null,
+            model: mesh ? modelHeights(mesh.positions, mesh.indices, preview.geometry.frame, sim.grid) : null, turnProfile: null,
             colour: !mesh && s.colour === 'compare' ? 'operation' : s.colour,
         }));
     } catch (error) {
-        useSim.setState({ open: true, sim: null, part: preview.part, frame: preview.geometry.frame, jobName: job.name, error: error instanceof Error ? error.message : String(error) });
+        useSim.setState({
+            open: true, sim: null, part: preview.part, frame: preview.geometry.frame, jobName: job.name, turnProfile: null,
+            error: error instanceof Error ? error.message : String(error),
+        });
     }
 }
 
 /** Gives the comparison the part's mesh (in its own model coordinates) once it has loaded, or takes it away. */
 export function setSimulationModel(mesh: ModelMesh | null): void {
     const { sim, frame } = useSim.getState();
+    if (sim instanceof TurnSimulation) {
+        // A turning job is compared with the part's outline, which it has from the start.
+        return;
+    }
     const model = sim && frame && mesh ? modelHeights(mesh.positions, mesh.indices, frame, sim.grid) : null;
     useSim.setState((s) => ({ model, colour: !model && s.colour === 'compare' ? 'operation' : s.colour, version: s.version + 1 }));
 }
 
 export function closeSimulation(): void {
     stopLoop();
-    useSim.setState({ open: false, sim: null, part: null, frame: null, model: null, playing: false, position: 0, error: null });
+    useSim.setState({ open: false, sim: null, part: null, frame: null, model: null, turnProfile: null, playing: false, position: 0, error: null });
 }
 
 /** Goes to a timeline position (pauses nothing). */
@@ -241,11 +271,23 @@ export const setTolerance = (tolerance: number): void => useSim.setState((s) => 
 
 let cached: { version: number; result: Comparison | null } = { version: -1, result: null };
 
-/** The stock against the model at the current position, or null without a model. Worked out once per version. */
+/** Whether the stock can be compared with the part: the mesh is loaded (milling), or the outline is known (turning). */
+export const canCompare = (s: { model: Float32Array | null; turnProfile: TurnProfile | null }): boolean => !!(s.model || s.turnProfile);
+
+/**
+ * The stock against the part at the current position, or null without the part. Worked out once per version.
+ * Milling: per grid cell; turning: per slice along Z.
+ */
 export function comparison(): Comparison | null {
-    const { sim, model, tolerance, version } = useSim.getState();
+    const { sim, model, turnProfile, tolerance, version } = useSim.getState();
     if (cached.version !== version) {
-        cached = { version, result: sim && model ? compare(sim.heights, model, tolerance, sim.grid) : null };
+        let result: Comparison | null = null;
+        if (sim instanceof TurnSimulation) {
+            result = turnProfile ? turnCompare(sim, turnProfile, tolerance) : null;
+        } else if (sim && model) {
+            result = compare(sim.heights, model, tolerance, sim.grid);
+        }
+        cached = { version, result };
     }
     return cached.result;
 }

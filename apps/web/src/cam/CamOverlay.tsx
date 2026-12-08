@@ -5,7 +5,7 @@ import { useMemo } from 'react';
 import { Line } from '@react-three/drei';
 import { BoxGeometry, DoubleSide, EdgesGeometry, Matrix4, Vector3 } from 'three';
 import type { Project } from '@jarvis/core';
-import type { MoveKind, Vec3 } from '@jarvis/core/cam';
+import { turnStockSection, type MoveKind, type Vec3 } from '@jarvis/core/cam';
 import { partMatrix } from '../toolHandles';
 import { useStudio } from '../state';
 import { useJobs, type Preview } from './camJobs';
@@ -143,9 +143,11 @@ function RoundStock({ round, length }: { round: NonNullable<Preview['geometry'][
  */
 function TurnShapes({ turning, reach }: { turning: NonNullable<Preview['turning']>; reach: number }) {
     const { stock, profile } = turning;
-    const r = stock.diameter / 2;
-    const section = (sign: number): Vec3[] => [[0, 0, stock.zFront], [sign * r, 0, stock.zFront], [sign * r, 0, stock.zBack], [0, 0, stock.zBack]];
+    // The bar's half section, its hole included, closed; drawn on both sides of the spindle line.
+    const half = turnStockSection(stock);
+    const section = (sign: number): Vec3[] => [...half, half[0]].map((p): Vec3 => [sign * p.x, 0, p.z]);
     const outline = profile.outer.map((p): Vec3 => [p.x, 0, p.z]);
+    const bore = (profile.inner ?? []).map((p): Vec3 => [p.x, 0, p.z]);
     const spindle = useMemo(() => {
         // Long dash, gap, dot, gap: drawn as segments, since the line material has one dash length only.
         const from = stock.zFront + Math.max(2, 0.1 * stock.length);
@@ -166,6 +168,7 @@ function TurnShapes({ turning, reach }: { turning: NonNullable<Preview['turning'
             <Line points={section(1)} color="#6ee7b7" lineWidth={1} transparent opacity={0.7} raycast={none} />
             <Line points={section(-1)} color="#6ee7b7" lineWidth={1} transparent opacity={0.25} raycast={none} />
             {outline.length > 1 && <Line points={outline} color="#f8fafc" lineWidth={1.6} raycast={none} renderOrder={4} />}
+            {bore.length > 1 && <Line points={bore} color="#f8fafc" lineWidth={1.6} raycast={none} renderOrder={4} />}
             <Line points={spindle} segments color="#94a3b8" lineWidth={1} raycast={none} />
             <Line points={[[0, 0, 0], [reach, 0, 0]]} color="#ef4444" lineWidth={3} depthTest={false} renderOrder={6} raycast={none} />
             <Line points={[[0, 0, 0], [0, 0, reach]]} color="#3b82f6" lineWidth={3} depthTest={false} renderOrder={6} raycast={none} />

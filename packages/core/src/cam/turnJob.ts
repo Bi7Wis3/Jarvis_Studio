@@ -10,14 +10,14 @@ import { newTurnPartSettings, turnPartToolpath } from './turnPart';
 import { newTurnProfileSettings, turnProfileToolpath } from './turnProfile';
 import { newTurnThreadSettings, turnThreadToolpath } from './turnThread';
 import {
-    requireTurnTool, turnStock, type TurnMachine, type TurnPath, type TurnPoint, type TurnProfile, type TurnStock, type TurnToolKind,
+    requireTurnTool, turnHoleRadius, turnStock, type TurnMachine, type TurnPath, type TurnPoint, type TurnProfile, type TurnStock, type TurnToolKind,
 } from './turning';
 
 /** The tool kinds each turning operation takes, and its name in messages. */
 export const TURN_TOOL_KINDS: Record<TurnOperationType, { kinds: TurnToolKind[]; what: string }> = {
     turnFace: { kinds: ['general'], what: 'Facing' },
-    // Boring needs the bore read from the model and a hole in the stock, neither of which a job has yet.
-    turnProfile: { kinds: ['general'], what: 'Profile turning' },
+    // A boring tool bores (Machine inside); a general one turns the outside.
+    turnProfile: { kinds: ['general', 'boring'], what: 'Profile turning' },
     turnGroove: { kinds: ['grooving'], what: 'Grooving' },
     turnProfileGroove: { kinds: ['grooving'], what: 'Grooving' },
     turnPart: { kinds: ['grooving'], what: 'Parting' },
@@ -39,9 +39,10 @@ export function turnJobMachine(job: Pick<CamJob, 'turning'>): TurnMachine {
     return { maxRpm: t.maxRpm, minRpm: t.minRpm, maxThreadingRpm: t.maxThreadingRpm };
 }
 
-/** The bar of a turning job, from its geometry (see turnJobGeometry). */
-export function turnJobStock(g: JobGeometry): TurnStock {
-    return turnStock(2 * g.stock.max[0], g.stock.max[2] - g.stock.min[2], g.stock.max[2]);
+/** The bar of a turning job, from its geometry (see turnJobGeometry) and its hole, if the job gives one. */
+export function turnJobStock(g: JobGeometry, job?: Pick<CamJob, 'turning'>): TurnStock {
+    const t = job?.turning;
+    return turnStock(2 * g.stock.max[0], g.stock.max[2] - g.stock.min[2], g.stock.max[2], t?.innerDiameter || undefined, t?.holeDepth || undefined);
 }
 
 /** The part's turned outline about the job's spindle line: slices 0.05 mm apart, fewer on a long part. */
@@ -91,6 +92,42 @@ export function firstGroove(profile: TurnProfile): { grooveFront: number; groove
     return null;
 }
 
+/** The first groove of the bore from the front (widening towards the chuck, then narrowing): front, back, floor radius. */
+export function firstInnerGroove(profile: TurnProfile): { grooveFront: number; grooveBack: number; grooveBottomRadius: number } | null {
+    if (!profile.inner || profile.inner.length < 2) {
+        return null;
+    }
+    const found = firstGroove({ outer: profile.inner.map((p) => ({ z: p.z, x: -p.x })) });
+    return found ? { ...found, grooveBottomRadius: -found.grooveBottomRadius } : null;
+}
+
+/**
+ * Where a new single groove goes: outside, the first dip of the outline (else a groove just behind the front);
+ * inside, the first groove of the bore (else one just inside it). The start radius is clear of material: the bar's
+ * radius outside, the bore in front of the groove (or the stock's hole) inside.
+ */
+export function turnGrooveDefaults(profile: TurnProfile, stock: TurnStock, width: number, inside: boolean)
+    : { grooveFront: number; grooveBack: number; grooveBottomRadius: number; startRadius: number } {
+    const outer = profile.outer;
+    if (!inside) {
+        const front = Math.max(outer[outer.length - 1].z + width, outer[0].z - 1);
+        const groove = firstGroove(profile)
+            ?? { grooveFront: front, grooveBack: front - width, grooveBottomRadius: Math.max(0, Math.min(...outer.map((p) => p.x)) - 0.5) };
+        return { ...groove, startRadius: stock.diameter / 2 };
+    }
+    const hole = turnHoleRadius(stock);
+    const inner = profile.inner ?? [];
+    const groove = firstInnerGroove(profile);
+    if (groove) {
+        const before = inner.filter((p) => p.z >= groove.grooveFront - 1e-9).map((p) => p.x);
+        return { ...groove, startRadius: Math.max(hole, Math.min(...before)) };
+    }
+    const bore = inner.length ? Math.min(...inner.filter((p) => p.x > 0).map((p) => p.x)) : hole;
+    const front = (inner[0]?.z ?? outer[0].z) - 1;
+    const start = Math.max(hole, Number.isFinite(bore) ? bore : hole);
+    return { grooveFront: front, grooveBack: front - width, grooveBottomRadius: Math.min(start + 0.5, stock.diameter / 2 - 0.1), startRadius: start };
+}
+
 /** Diameter and Z range of the first cylinder of the profile from the front: where a thread goes by default. */
 export function firstCylinder(profile: TurnProfile): { threadDiameter: number; threadStart: number; threadEnd: number } {
     const p = profile.outer;
@@ -123,9 +160,7 @@ export function newTurnOperation(type: TurnOperationType, id: string, name: stri
         case 'turnProfile': return { ...base, type, turn: newTurnProfileSettings(tool, c.machine) };
         case 'turnGroove': {
             const width = requireTurnTool(tool, ['grooving'], 'Grooving').width;
-            const front = Math.max(outer[outer.length - 1].z + width, outer[0].z - 1);
-            const groove = firstGroove(c.profile)
-                ?? { grooveFront: front, grooveBack: front - width, grooveBottomRadius: Math.max(0, Math.min(...outer.map((p) => p.x)) - 0.5) };
+            const { startRadius: _start, ...groove } = turnGrooveDefaults(c.profile, c.stock, width, false);
             return { ...base, type, turn: newTurnSingleGrooveSettings(tool, c.stock, c.machine, groove) };
         }
         case 'turnProfileGroove': return { ...base, type, turn: newTurnProfileGrooveSettings(tool, c.stock, c.machine) };
@@ -138,17 +173,23 @@ export function newTurnOperation(type: TurnOperationType, id: string, name: stri
     }
 }
 
+const insideOf = (op: { turn?: unknown }): boolean => !!(op.turn as { machineInside?: boolean } | undefined)?.machineInside;
+
+const noProfile = (inside: boolean) => inside
+    ? 'Add an inside Turning Profile (boring) before this operation: what its tool cannot reach in the bore is what is grooved'
+    : 'Add an outside Turning Profile before this operation: what its tool cannot reach is what is grooved';
+
 /**
- * The tool whose undercuts a Turning Profile Groove cuts: the tool of the last outside Turning Profile before it in
- * the job.
+ * The tool whose undercuts a Turning Profile Groove cuts: the tool of the last Turning Profile before it in the job
+ * on the same side (outside, or inside when the groove machines inside).
  */
 export function profilingToolFor(op: TurnOperation, operations: readonly { id: string; type: string; tool: CamTool; turn?: unknown }[]): CamTool {
     const at = operations.findIndex((o) => o.id === op.id);
-    const before = (at < 0 ? operations : operations.slice(0, at))
-        .filter((o) => o.type === 'turnProfile' && !(o.turn as { machineInside?: boolean } | undefined)?.machineInside);
+    const inside = insideOf(op);
+    const before = (at < 0 ? operations : operations.slice(0, at)).filter((o) => o.type === 'turnProfile' && insideOf(o) === inside);
     const found = before[before.length - 1];
     if (!found) {
-        throw new Error('Add an outside Turning Profile before this operation: what its tool cannot reach is what is grooved');
+        throw new Error(noProfile(inside));
     }
     return found.tool;
 }
@@ -161,7 +202,7 @@ export function turnOperationPath(op: TurnOperation, stock: TurnStock, profile: 
         case 'turnGroove': return turnSingleGrooveToolpath(op.tool, stock, op.turn);
         case 'turnProfileGroove':
             if (!profilingTool) {
-                throw new Error('Add an outside Turning Profile before this operation: what its tool cannot reach is what is grooved');
+                throw new Error(noProfile(insideOf(op)));
             }
             return turnProfileGrooveToolpath(op.tool, stock, profile, profilingTool, op.turn);
         case 'turnPart': return turnPartToolpath(op.tool, stock, op.turn);

@@ -155,7 +155,7 @@ const turnGrooving = {
     speed: turnSpeed, tolerance: n.positive(), maximumGroovingStepover: n.positive(), usePecking: z.boolean(), peckingDepth: n.positive(),
     peckingRetract: n.positive(), roughingPasses: z.boolean(), finishingPasses: z.boolean(), maximumStepover: n.min(0),
     finishingFeedratePerRevolution: n.min(0), finishingFeedrate: n.min(0), radialStockToLeave: n.min(0), axialStockToLeave: n.min(0),
-    safeDistance: n.positive(), startRadius: n.positive(),
+    safeDistance: n.positive(), startRadius: n.positive(), machineInside: z.boolean().optional(),
 };
 const turnGroove = z.object({ ...turnGrooving, grooveFront: n, grooveBack: n, grooveBottomRadius: n.min(0) });
 const turnProfileGroove = z.object({ ...turnGrooving, toolClearanceAngleBack: clearanceBack });
@@ -236,7 +236,7 @@ const KINDS = OPERATION_KINDS;
 const own = ownSettings;
 const turning = z.object({
     axis: z.enum(AXES), stockDiameter: n.min(0), sideStock: n.min(0), frontStock: n.min(0), backStock: n.min(0),
-    maxRpm: n.positive(), minRpm: n.min(0), maxThreadingRpm: n.positive(),
+    maxRpm: n.positive(), minRpm: n.min(0), maxThreadingRpm: n.positive(), innerDiameter: n.min(0).optional(), holeDepth: n.min(0).optional(),
 });
 const jobSchema = z.object({
     id: z.string().min(1), name: z.string(), type: z.enum(['milling', 'turning']), comment: z.string(), part: z.string().min(1),
@@ -751,7 +751,7 @@ export class CamJobs {
             throw new Error(`"${part.name}" is not built yet, so its outline cannot be read: try again in a moment`);
         }
         const geometry = jobGeometry(job, mesh.positions);
-        return { stock: turnJobStock(geometry), profile: turnJobProfile(mesh.positions, mesh.indices ?? null, geometry), machine: turnJobMachine(job) };
+        return { stock: turnJobStock(geometry, job), profile: turnJobProfile(mesh.positions, mesh.indices ?? null, geometry), machine: turnJobMachine(job) };
     }
 
     /** Builds the part of a job (or of the first job) so a turning operation can be added to it. */
@@ -909,9 +909,11 @@ export class CamJobs {
 
     /** The lathe moves of a turning job's operations, with errors per operation as for milling. */
     private turnPaths(job: CamJob, mesh: { positions: ArrayLike<number>; indices?: ArrayLike<number> }, geometry: JobGeometry): TurnResult {
-        const stock = turnJobStock(geometry);
+        const stock = turnJobStock(geometry, job);
         const profile = turnJobProfile(mesh.positions, mesh.indices ?? null, geometry);
-        const context = sha1(canonical([stock, profile]));
+        // The bore counts only in jobs that machine inside: kept toolpaths of other jobs stay valid as before it was read.
+        const inside = job.operations.some((o) => !!(o as { turn?: { machineInside?: boolean } }).turn?.machineInside);
+        const context = sha1(canonical([stock, inside ? profile : { outer: profile.outer }]));
         const warnings: string[] = [];
         const paths = job.operations.map((op) => {
             if (op.suppressed) {
@@ -1179,7 +1181,8 @@ export function camJobTools(jobs: CamJobs): AnyTool[] {
                 + 'bottom and top (axis z) or that axis\'s two entries of all (x or y), and the mode does not apply. wcs: z and x as model axes (+x -x +y -y +z -z; '
                 + 'the model is Y-up), from stock|model, point [x,y,z] each min|center|max. machine: id of a machine profile (the user manages them in the job form). '
                 + 'Turning: turning: axis (the model axis from the chuck towards the part\'s free front end), stockDiameter (0: the part\'s largest '
-                + 'diameter plus 2 x sideStock), sideStock (radial), frontStock, backStock, maxRpm, minRpm, maxThreadingRpm. The spindle line runs through '
+                + 'diameter plus 2 x sideStock), sideStock (radial), frontStock, backStock, innerDiameter (a tube or a drilled bar; 0 or absent: solid), holeDepth '
+                + '(from the stock\'s front; 0 or absent: through), maxRpm, minRpm, maxThreadingRpm. The spindle line runs through '
                 + 'the middle of the part\'s box; X0 is that line (X a radius) and Z0 the part\'s front face. notes: free text, written as comments at the top of the program.',
             schema: {
                 id: z.string().optional(), name: z.string().optional(), comment: z.string().optional(), part: z.string().optional(),
@@ -1205,17 +1208,18 @@ export function camJobTools(jobs: CamJobs): AnyTool[] {
                 + 'the operation\'s name in the program; \'\' takes them away), folder (id of a folder of the job; null takes it out), protected (true: its '
                 + 'toolpath is kept as it is now, whatever changes, and its settings cannot be changed until protected is set false). In either kind of job, type manualNc (no tool) puts a step between '
                 + 'operations: manual {command: comment|stop|optional stop|dwell|pass through, text, seconds}. A milling job takes milling types, a turning job '
-                + 'only the turning types turnFace, turnProfile, turnGroove (one groove), turnProfileGroove (undercuts the tool of an earlier turnProfile cannot reach), '
+                + 'only the turning types turnFace, turnProfile, turnGroove (one groove), turnProfileGroove (undercuts the tool of an earlier turnProfile on the same side cannot reach), '
                 + 'turnPart, turnThread, turnChamfer, with settings under turn (lathe Z from the part\'s front face, X a radius): '
                 + 'turn.speed {spindleSpeed, clockwise, useConstantSurfaceSpeed, surfaceSpeed m/min, maximumSpindleSpeed, minimumSpindleSpeed, useFeedPerRevolution, '
                 + 'cuttingFeedrate(PerRevolution), leadInFeedrate(PerRevolution), leadOutFeedrate(PerRevolution), coolant}; '
                 + 'turnFace: faceZ, frontsideStockOffset, axialStockToLeave, multiplePasses, stepover, numberOfStepovers, finishingPasses, finishingStepover, '
                 + 'multipleFinishingPasses, numberOfFinishingPasses, finishingFeedrate(PerRevolution), innerRadius, outerRadius, safeDistance, retractDistance; '
-                + 'turnProfile (outside only so far): tolerance, toolClearanceAngleBack, roughingPasses, maximumRoughingStepdown, finishingPasses, numberOfStepovers, '
+                + 'turnProfile: machineInside (bore the part\'s bore with a boring tool; the job\'s stock needs a hole: turning.innerDiameter), tolerance, toolClearanceAngleBack, roughingPasses, maximumRoughingStepdown, finishingPasses, numberOfStepovers, '
                 + 'maximumStepover, repeatFinishingPass, finishingFeedrate(PerRevolution), radialStockToLeave, axialStockToLeave, safeDistance, retractDistance, '
                 + 'leadIn, linearLeadInAngle, linearLeadInLength, leadOut, sameAsLeadIn, linearLeadOutAngle, linearLeadOutDistance; '
                 + 'turnGroove and turnProfileGroove: tolerance, maximumGroovingStepover, usePecking, peckingDepth, peckingRetract, roughingPasses, finishingPasses, '
-                + 'maximumStepover, finishingFeedrate(PerRevolution), radialStockToLeave, axialStockToLeave, safeDistance, startRadius, plus grooveFront, grooveBack, '
+                + 'maximumStepover, finishingFeedrate(PerRevolution), radialStockToLeave, axialStockToLeave, safeDistance, startRadius (inside: the bore\'s radius the bar goes in at), '
+                + 'machineInside (groove the bore; grooveBottomRadius is then the groove\'s largest radius), plus grooveFront, grooveBack, '
                 + 'grooveBottomRadius (turnGroove) or toolClearanceAngleBack (turnProfileGroove); turnPart: partZ, axialStockToLeave, usePecking, peckingDepth, '
                 + 'peckingRetract, passOver, reducedFeedRadius, reducedFeedrate(PerRevolution), reducedSpindleSpeed, safeDistance; turnThread: machineInside, '
                 + 'threadingHand (right only), threadDiameter, threadStart, threadEnd, threadPitch, threadDepth, numberOfThreads, infeedMode constant area|constant infeed, '

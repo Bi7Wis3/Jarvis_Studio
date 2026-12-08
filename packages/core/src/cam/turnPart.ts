@@ -2,7 +2,7 @@
 
 import type { CamTool } from './tools';
 import {
-    requireFinite, requireTurnTool, turnRates, turnSpeed, turnSpeedProblem, turnWriter,
+    requireFinite, requireTurnTool, turnHoleAt, turnRates, turnSpeed, turnSpeedProblem, turnWriter,
     type TurnMachine, type TurnPath, type TurnSpeed, type TurnStock,
 } from './turning';
 
@@ -79,7 +79,8 @@ export function turnPartToolpath(tool: CamTool, stock: TurnStock, s: TurnPartSet
         throw new Error('The parting cut lies outside the stock');
     }
     const top = stock.diameter / 2;
-    const hole = (stock.innerDiameter ?? 0) / 2;
+    // A blind hole helps only when the whole cut lies within it.
+    const hole = Math.min(turnHoleAt(stock, z), turnHoleAt(stock, s.partZ));
     const inner = hole > 0 ? hole - s.passOver : -s.passOver;
     const reducedAt = s.reducedFeedRadius > 0 ? Math.min(s.reducedFeedRadius, top) : -Infinity;
     const reducedFeed = s.speed.useFeedPerRevolution ? s.reducedFeedratePerRevolution : s.reducedFeedrate;

@@ -87,6 +87,10 @@ export interface TurnJobSettings {
     sideStock: number;
     frontStock: number;
     backStock: number;
+    /** A tube or a drilled bar: its hole's diameter. Absent or 0: a solid bar. */
+    innerDiameter?: number;
+    /** How deep the hole goes from the bar's front face, taken flat-bottomed. Absent or 0: right through. */
+    holeDepth?: number;
     /** The lathe's limits, in rpm. */
     maxRpm: number;
     minRpm: number;
@@ -727,7 +731,8 @@ export function turnJobGeometry(t: TurnJobSettings, points: ArrayLike<number>): 
     if (points.length < 3) {
         throw new Error('There is no model to machine');
     }
-    if (!(t.sideStock >= 0) || !(t.frontStock >= 0) || !(t.backStock >= 0) || !(t.stockDiameter >= 0)) {
+    if (!(t.sideStock >= 0) || !(t.frontStock >= 0) || !(t.backStock >= 0) || !(t.stockDiameter >= 0)
+        || !((t.innerDiameter ?? 0) >= 0) || !((t.holeDepth ?? 0) >= 0)) {
         throw new Error('The stock sizes must be 0 or more');
     }
     const z = VECTORS[t.axis];
@@ -762,6 +767,9 @@ export function turnJobGeometry(t: TurnJobSettings, points: ArrayLike<number>): 
     }
     if (r < radius - 1e-9) {
         throw new Error(`The stock diameter is smaller than the part's ${Number((2 * radius).toFixed(4))} mm`);
+    }
+    if ((t.innerDiameter ?? 0) >= 2 * r) {
+        throw new Error(`The stock's inner diameter must be smaller than its ${Number((2 * r).toFixed(4))} mm outer diameter`);
     }
     return {
         frame: { x, y, z, origin },
