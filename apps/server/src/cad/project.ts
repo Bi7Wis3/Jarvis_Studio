@@ -159,15 +159,67 @@ function vertexPoints(shape: { wrapped: unknown }, f: PlaneFrame3): P2[] {
 }
 
 /** Every edge and vertex of the body, projected (snapping, and the edges Convert Entities can pick). */
-export function projectEdges(shape: Shape3D, f: PlaneFrame3): ModelSketch {
+export function projectEdges(shape: Shape3D, f: PlaneFrame3, joined?: Map<number, TaggedCurve>): ModelSketch {
     const out: ModelSketch = { curves: [], points: vertexPoints(shape, f), skipped: [] };
     const hidden = hiddenEdges(shape);
+    const heights: number[] = [];
     shape.edges.forEach((edge, index) => {
         if (!hidden.some((h) => h.isSame(edge))) {
+            const from = out.curves.length;
             pushEdge(out, edge, index, f, {});
+            if (out.curves.length > from) {
+                const start = edge.startPoint;
+                const h = heightAbove(f, start.toTuple());
+                start.delete();
+                for (let i = from; i < out.curves.length; i++) {
+                    heights[i] = h;
+                }
+            }
         }
     });
+    out.curves = wholeCircles(out.curves, heights, joined);
     return out;
+}
+
+/**
+ * A circle the kernel split into arcs (a cut or a join leaves a round edge in two halves, often with the flat face
+ * beside it divided there too) as one circle, so that converting it gives a closed outline. Only arcs at one height
+ * (`heights`, per curve) that together close the whole circle; an arc with a gap in its circle stays as it is.
+ * `joined` receives the circle for the edge of every arc that went into one.
+ */
+export function wholeCircles(curves: TaggedCurve[], heights: number[], joined?: Map<number, TaggedCurve>): TaggedCurve[] {
+    const cell = (v: number) => Math.round(v * 1e6);
+    const at = (p: P2, h: number) => `${cell(p[0])},${cell(p[1])},${cell(h)}`;
+    const groups = new Map<string, number[]>();
+    curves.forEach((c, i) => {
+        if (c.kind === 'arc') {
+            const radius = Math.hypot(c.start[0] - c.center[0], c.start[1] - c.center[1]);
+            const key = `${at(c.center, heights[i])},${cell(radius)}`;
+            groups.set(key, [...(groups.get(key) ?? []), i]);
+        }
+    });
+    const drop = new Set<number>();
+    const whole = new Map<number, TaggedCurve>();
+    for (const list of groups.values()) {
+        let sweep = 0;
+        let closed = true;
+        for (const i of list) {
+            const c = curves[i] as TaggedCurve & { kind: 'arc' };
+            const turn = Math.atan2(c.end[1] - c.center[1], c.end[0] - c.center[0]) - Math.atan2(c.start[1] - c.center[1], c.start[0] - c.center[0]);
+            sweep += turn > 1e-12 ? turn : turn + 2 * Math.PI;
+            // Every arc starts where exactly one other ends.
+            closed = closed && list.filter((j) => at((curves[j] as typeof c).end, heights[j]) === at(c.start, heights[i])).length === 1;
+        }
+        if (list.length < 2 || !closed || Math.abs(sweep - 2 * Math.PI) > 1e-6) {
+            continue;
+        }
+        const first = curves[list[0]] as TaggedCurve & { kind: 'arc' };
+        const { start, end: _end, kind: _kind, ...rest } = first;
+        whole.set(list[0], { ...rest, kind: 'circle', radius: tidy(Math.hypot(start[0] - first.center[0], start[1] - first.center[1])) } as TaggedCurve);
+        list.slice(1).forEach((i) => drop.add(i));
+        list.forEach((i) => joined?.set(curves[i].edge!, whole.get(list[0])!));
+    }
+    return curves.flatMap((c, i) => (drop.has(i) ? [] : [whole.get(i) ?? c]));
 }
 
 /** The picked edges and the loops of the picked faces (loop 0 the outer one), projected. */
@@ -176,8 +228,22 @@ export function convertPicks(shape: Shape3D, f: PlaneFrame3, edges: Vec3[], face
     const all = shape.edges;
     const indexOf = (e: Edge): number => all.findIndex((x) => x.isSame(e));
     const hidden = hiddenEdges(shape);
-    for (const edge of resolveEdges(shape, edges)) {
-        pushEdge(out, edge, indexOf(edge), f, {});
+    const picked = resolveEdges(shape, edges);
+    // An arc of a round edge the kernel left in pieces converts as the whole circle, once.
+    const circles = new Map<number, TaggedCurve>();
+    if (picked.length) {
+        projectEdges(shape, f, circles);
+    }
+    const done = new Set<TaggedCurve>();
+    for (const edge of picked) {
+        const index = indexOf(edge);
+        const circle = circles.get(index);
+        if (!circle) {
+            pushEdge(out, edge, index, f, {});
+        } else if (!done.has(circle)) {
+            done.add(circle);
+            out.curves.push({ ...circle, edge: index });
+        }
     }
     // Picked edges stay one entity each; a face's loops join where their edges continue one another.
     const from = out.curves.length;

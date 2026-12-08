@@ -2,7 +2,7 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import opencascade from 'replicad-opencascadejs';
 import { makeBox, makeCylinder, setOC, type Shape3D } from 'replicad';
 import type { ModelCurve, PlaneFrame3, TaggedCurve } from '@jarvis/core/projection';
-import { convertPicks, piercePoints, planeFaceLoops, projectEdges, sectionCurves, silhouetteCurves } from './project.js';
+import { convertPicks, piercePoints, planeFaceLoops, projectEdges, sectionCurves, silhouetteCurves, wholeCircles } from './project.js';
 
 const SLOW = 120_000;
 
@@ -169,4 +169,21 @@ describe('piercePoints', () => {
         expect(flat.points).toEqual([]);
         expect(flat.skipped).toHaveLength(1);
     }, SLOW);
+});
+
+describe('wholeCircles', () => {
+    const half = (from: number, to: number, r = 5): TaggedCurve => ({ kind: 'arc', center: [0, 0], start: [from * r, 0], end: [to * r, 0], edge: 0 }) as TaggedCurve;
+
+    it('makes one circle of a round edge the kernel left in two halves', () => {
+        expect(wholeCircles([half(1, -1), half(-1, 1)], [0, 0])).toEqual([{ kind: 'circle', center: [0, 0], radius: 5, edge: 0 }]);
+    });
+
+    it('joins the halves whatever else ends at their joint; keeps them at different heights or when the circle is not closed', () => {
+        const line = { kind: 'line', a: [5, 0], b: [5.2, 0], edge: 2 } as TaggedCurve;
+        expect(wholeCircles([half(1, -1), half(-1, 1), line], [0, 0, 0])).toHaveLength(2);
+        expect(wholeCircles([half(1, -1), half(-1, 1)], [0, 3])).toHaveLength(2);
+        expect(wholeCircles([half(1, -1)], [0])).toHaveLength(1);
+        // The same circle at two heights (a cylinder's two rims): each closes on its own.
+        expect(wholeCircles([half(1, -1), half(-1, 1), half(1, -1), half(-1, 1)], [0, 0, 8, 8])).toHaveLength(2);
+    });
 });
