@@ -295,11 +295,41 @@ function withoutNulls(input: unknown): unknown {
     return job;
 }
 
+/**
+ * A value the schema refuses, in plain words for the forms: the operation's name, the setting's name made from its key
+ * (under the operation's own settings) and what it must be, e.g. "2D Pocket1: Minimum ramp diameter must be more than 0".
+ */
+export function plainIssue(issue: z.core.$ZodIssue, input: unknown): string {
+    let segments = issue.path.filter((p): p is string => typeof p === 'string');
+    let where = '';
+    if (issue.path[0] === 'operations' && typeof issue.path[1] === 'number') {
+        const op = (input as { operations?: { name?: unknown }[] } | null)?.operations?.[issue.path[1]];
+        where = typeof op?.name === 'string' && op.name ? `${op.name}: ` : '';
+        segments = segments.slice(1);
+        if (segments.length > 1) {
+            segments = segments.slice(1);
+        }
+    }
+    const words = segments.map((k) => k.replace(/([a-z0-9])([A-Z])/g, '$1 $2').toLowerCase()).join(' ')
+        .replace(/\bmin\b/g, 'minimum').replace(/\bmax\b/g, 'maximum') || 'a value';
+    const name = words[0].toUpperCase() + words.slice(1);
+    const bound = (v: unknown) => (typeof v === 'bigint' ? v.toString() : String(v));
+    if (issue.code === 'too_small' && (issue.origin === 'number' || issue.origin === 'int')) {
+        return `${where}${name} ${issue.inclusive ? `cannot be less than ${bound(issue.minimum)}` : `must be more than ${bound(issue.minimum)}`}`;
+    }
+    if (issue.code === 'too_big' && (issue.origin === 'number' || issue.origin === 'int')) {
+        return `${where}${name} ${issue.inclusive ? `cannot be more than ${bound(issue.maximum)}` : `must be less than ${bound(issue.maximum)}`}`;
+    }
+    if (issue.code === 'invalid_type' && (issue.expected === 'number' || issue.expected === 'int')) {
+        return `${where}${name} must be a number`;
+    }
+    return `${where}${name}: ${issue.message}`;
+}
+
 function checkedJob(input: unknown): CamJob {
     const parsed = jobSchema.safeParse(withoutNulls(input));
     if (!parsed.success) {
-        const issue = parsed.error.issues[0];
-        throw new Error(`${issue.path.join(' ')}: ${issue.message}`);
+        throw new Error(plainIssue(parsed.error.issues[0], input));
     }
     const job = parsed.data as CamJob;
     const problem = job.type === 'turning' ? null : wcsProblem(job.wcs);

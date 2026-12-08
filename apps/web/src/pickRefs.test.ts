@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { P3 } from './picking';
 import {
     circleOfEdge, edgeEnds, edgeOfPick, edgePick, edgePolyline, faceOfPick, facePick, lineOfEdge, nearestVertex,
-    modelPick, positionFromPick, vertexAtClick,
+    modelPick, positionFromPick, spotFromPick, vertexAtClick,
 } from './pickRefs';
 
 // Hand-built kernel mesh: face 0 = top square y = 1 (0..10 in x and z), face 1 = front wall z = 0 (y 0..1),
@@ -204,6 +204,20 @@ describe('reference geometry from picks (modelPick)', () => {
                 expect(g.point[1]).toBeCloseTo(5, 4);
             }
         }
+    });
+
+    it('takes the spot clicked for a list of points, or the centre of a hole', () => {
+        // Edges: the nearest point, an end when the click is near it, the centre of a circle only for holes.
+        close(spotFromPick(mesh, { kind: 'edge', index: 0 }, [3, 1.05, 0.1], 0.5, false).at, [3, 1, 0]);
+        expect(spotFromPick(mesh, { kind: 'edge', index: 0 }, [9.8, 1, 0], 0.5, false)).toEqual({ kind: 'vertex', at: [10, 1, 0] });
+        const rim = spotFromPick(mesh, { kind: 'edge', index: 1 }, [8.1, 1, 5], 0.5, false).at;
+        expect(Math.hypot(rim[0] - 5, rim[2] - 5)).toBeCloseTo(3, 1);
+        close(spotFromPick(mesh, { kind: 'edge', index: 1 }, [8.1, 1, 5], 0.5, true).at, [5, 1, 5]);
+        // Faces: the clicked spot, the axis level with it for a hole's wall.
+        expect(spotFromPick(mesh, { kind: 'face', index: 0 }, [2, 1, 7], 0.5, true)).toEqual({ kind: 'face', at: [2, 1, 7] });
+        const axis = spotFromPick(revolved(5, 5), { kind: 'face', index: 0 }, [7, 4, 3], 0.5, true).at;
+        close(axis, [2, 4, 3], 3);
+        close(spotFromPick(revolved(5, 5), { kind: 'face', index: 0 }, [7, 4, 3], 0.5, false).at, [7, 4, 3]);
     });
 
     it('finds the axis of a conical face, and calls other curved faces surfaces', () => {

@@ -5,7 +5,7 @@ import { useEffect, useMemo } from 'react';
 import type { KernelMesh } from './meshes';
 import { activeEntities, entityOf, itemFor, pickTolerance, usePickSession, type PickItem, type PickMesh } from './pickField';
 import { facePlane, facesAndEdges, type P3 } from './picking';
-import { modelPick, positionFromPick, vertexAtClick } from './pickRefs';
+import { modelPick, positionFromPick, spotFromPick, vertexAtClick } from './pickRefs';
 import { clearPicked, useStudio } from './state';
 
 type Entity = { kind: 'edge' | 'face'; index: number };
@@ -114,6 +114,12 @@ export function usePartPicks(partId: string, kernel: KernelMesh | null) {
         if (box.flat && entity.kind === 'face'
             && !facePlane(view.mesh.positions, view.mesh.indices, view.mesh.triFace, entity.index).planar) {
             usePickSession.setState({ note: 'Pick a flat face.' });
+            return;
+        }
+        if (box.spot) {
+            const spot = spotFromPick(view.mesh, entity, point, 2 * (near ?? view.tolerance), box.spot === 'centre');
+            const tie = view.tolerance * 1e-3;
+            s.pick(spot, (i) => i.kind !== 'ref' && Math.hypot(i.at[0] - spot.at[0], i.at[1] - spot.at[1], i.at[2] - spot.at[2]) <= tie);
             return;
         }
         if (box.entities.includes('ref')) {

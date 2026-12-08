@@ -583,6 +583,16 @@
     flex: 1 1 auto;
 }
 
+/* Why OK or the toolpath was refused stays in sight while the form is scrolled down to the field at fault. */
+.cam-form-body > .cam-error {
+    position: sticky;
+    top: 0;
+    z-index: 2;
+    flex: none;
+    padding: 4px 0;
+    background: var(--panel);
+}
+
 .cam-op-tool {
     height: 150px;
     margin: 6px 0;

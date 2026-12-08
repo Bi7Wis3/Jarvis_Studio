@@ -209,9 +209,9 @@ the moves).
   finishing passes are cut only at the last level, in one go over the full height; the levels above stop a finishing
   stepover beyond the furthest finishing pass (contour: one pass there in place of the finishing passes), so the
   finishing passes never take more than a finishing stepover.
-- Tab positioning At points (2D Contour, Tabs section): a selection box in the Tabs section takes clicks on vertices,
-  edges (their middle) and spots on faces; each tab goes on the outline nearest the click, at the point of the last
-  pass nearest it, and is carried across to the passes before it as tabs by distance are. A click near a round corner
+- Tab positioning At points (2D Contour, Tabs section): a selection box in the Tabs section takes clicks on edges
+  (the point clicked, or the corner when near an end) and spots on faces; each tab goes on the outline nearest the
+  click, at the point of the last pass nearest it, and is carried across to the passes before it as tabs by distance are. A click near a round corner
   of the pass puts the tab somewhere on that corner (every point of the arc is about as near). Stored in the part's
   own frame, so the tabs follow the WCS.
 - Rest machining (2D Contour and 2D Pocket, Geometry tab after Tool orientation): rest material tool diameter, corner
@@ -249,9 +249,15 @@ contour, pocket, adaptive, slot and trace, and by the server test, which strips 
   never crosses the part or stock nothing has cut: between two bosses, from an outline into its opening, or between
   the ends of lead arcs that bend away from the wall it goes up. New contours start with it off, new pockets on (the
   owner's screen); 50 mm and 0 mm. 2D Adaptive: Maximum stay-down distance now limits its moves across cleared area
-  (new: 25 mm; saved before: no limit).
+  (new: 25 mm; saved before: no limit). Contour and pocket show Lift height only with Keep tool down ticked: our lift
+  height is used only by those moves (the reference shows it always).
 - Entry positions and Pre-drilled positions (2D Contour, 2D Pocket, 2D Adaptive; ticked sections on the Linking tab with
-  a selection box each, taking clicks on vertices, edges and faces, stored in the part's frame). Contour: each pass
+  a selection box each, stored in the part's frame). Each click adds the spot it stands for: the clicked spot of a
+  face, the end of an edge when the click is near it, else the edge's point nearest the click; in Pre-drilled positions
+  a round edge gives its centre and a hole's wall the point of its axis level with the click, so a hole is clicked
+  anywhere on its edge or wall (browser check, 2026-12-08: before this a face gave a point of its own choosing and a
+  hole's edge a point on its rim, where the tool would have plunged beside the hole). Tab positions take clicks the
+  same way, without the hole centres. Contour: each pass
   starts at its point nearest an entry position; a pass that comes within the tool's diameter of a pre-drilled hole,
   with the straight way from the hole to the pass inside the cleared side, goes straight down the hole at each level
   and across, without ramp or lead-in. Pocket: the pocket is cleared from the middle of each area outwards, so a hole

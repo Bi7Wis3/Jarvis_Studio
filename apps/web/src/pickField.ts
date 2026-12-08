@@ -34,6 +34,8 @@ export interface PickBox {
     flat?: boolean;
     /** A position field (vec) filled from a click: a circle's centre, a line's midpoint, a point on a face. */
     position?: boolean;
+    /** A list of points: each click adds the spot it stands for (pickRefs.spotFromPick), `centre` a hole's centre. */
+    spot?: 'point' | 'centre';
     /** Why a picked item is refused (shown under the box), or null to take it. */
     accept?: (item: PickItem) => string | null;
 }

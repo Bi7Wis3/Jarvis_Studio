@@ -308,13 +308,13 @@ function HeightBoxes({ editing, fields, values, put }: { editing: Editing; field
 }
 
 /** The selection box of a contour's tabs placed at picked points (shown in its Tabs section). */
-const TAB_FIELD: Field = { key: 'tabPoints', label: 'Tab positions', kind: 'pick', entities: ['vertex', 'edge', 'face'], multi: true };
+const TAB_FIELD: Field = { key: 'tabPoints', label: 'Tab positions', kind: 'pick', entities: ['vertex', 'edge', 'face'], multi: true, spot: 'point', pickWhat: 'edges or spots on faces' };
 const tabItems = (op: ContourOperation): PickItem[] => (op.contour.tabPoints ?? []).map((t) => ({ kind: t.kind, at: [...t.at] }) as PickItem);
 const tabPicks = (items: PickItem[]) => items.flatMap((i) => i.kind === 'ref' ? [] : [{ kind: i.kind, at: [...i.at] as Vec3 }]);
 
 /** The selection boxes of the Linking tab's Entry positions and Pre-drilled positions sections. */
-const ENTRY_FIELD: Field = { key: 'entryPoints', label: 'Entry positions', kind: 'pick', entities: ['vertex', 'edge', 'face'], multi: true };
-const DRILLED_FIELD: Field = { key: 'predrilledPoints', label: 'Pre-drilled positions', kind: 'pick', entities: ['vertex', 'edge', 'face'], multi: true };
+const ENTRY_FIELD: Field = { key: 'entryPoints', label: 'Entry positions', kind: 'pick', entities: ['vertex', 'edge', 'face'], multi: true, spot: 'point', pickWhat: 'edges or spots on faces' };
+const DRILLED_FIELD: Field = { key: 'predrilledPoints', label: 'Pre-drilled positions', kind: 'pick', entities: ['vertex', 'edge', 'face'], multi: true, spot: 'centre', pickWhat: 'the edges or walls of the holes' };
 const pointItems = (points: PickedPoint[] | undefined): PickItem[] => (points ?? []).map((t) => ({ kind: t.kind, at: [...t.at] }) as PickItem);
 
 /** Entry positions and pre-drilled holes clicked on the part, each in its own ticked section; clicks go into the ticked boxes. */
@@ -618,7 +618,7 @@ function OperationForm({ editing }: { editing: Editing }) {
                     <>
                         <CheckField label="Keep tool down" value={!!p.keepToolDown} onChange={(keepToolDown) => put({ keepToolDown, stayDownDistance: p.stayDownDistance ?? 50, liftHeight: p.liftHeight ?? 0 })} />
                         {p.keepToolDown && mm('Maximum stay-down distance', p.stayDownDistance ?? 50, (stayDownDistance) => put({ stayDownDistance }))}
-                        {mm('Lift height', p.liftHeight ?? 0, (liftHeight) => put({ liftHeight }))}
+                        {p.keepToolDown && mm('Lift height', p.liftHeight ?? 0, (liftHeight) => put({ liftHeight }))}
                         {p.keepToolDown && <p className="tb-note">Between passes the tool stays at the level, or the lift height above it, where the straight way across has already been cut; otherwise it retracts.</p>}
                     </>
                 );
@@ -713,7 +713,7 @@ function OperationForm({ editing }: { editing: Editing }) {
                                     </div>
                                 )}
                                 <p className="tb-note">{p.tabPositioning === 'points'
-                                    ? 'Click a vertex, an edge (its middle) or a spot on a face for each tab: it goes where the last pass comes nearest, on the outline nearest the click.'
+                                    ? 'Click an edge or a spot on a face for each tab (near the end of an edge: that corner): it goes where the last pass comes nearest, on the outline nearest the click.'
                                     : 'Tabs are spread evenly along the outline.'}</p>
                             </Section>
                         );
@@ -980,7 +980,7 @@ function OperationForm({ editing }: { editing: Editing }) {
                             {mm('Minimum cutting radius', p.minCuttingRadius, (minCuttingRadius) => put({ minCuttingRadius }))}
                             {depths(p, put)}
                             {p.multipleDepths && mm('Wall taper angle', p.taperAngle ?? 0, (taperAngle) => put({ taperAngle }), 'deg')}
-                            <CheckField label="Order by depth" value={!!p.orderByDepth} onChange={(orderByDepth) => put({ orderByDepth })} />
+                            {p.multipleDepths && <CheckField label="Order by depth" value={!!p.orderByDepth} onChange={(orderByDepth) => put({ orderByDepth })} />}
                             <SelectField label="Direction" value={p.direction} options={directions} onChange={(v) => put({ direction: v as typeof p.direction })} />
                             <p className="tb-note">The width of cut stays near the optimal load; in tight places between a wall and an island it can reach about two and a half times that.{(p.taperAngle ?? 0) !== 0 && p.multipleDepths ? ' With a wall taper each level above the bottom reaches further into the walls by its height times the tangent of the angle.' : ''}</p>
                         </Section>
@@ -1002,7 +1002,7 @@ function OperationForm({ editing }: { editing: Editing }) {
                         </Section>
                         <EntrySections editing={editing} p={p} put={put} notes={{
                             entry: 'Click where the entry helix should go: it is used in the pocket it lies in when the helix has room there.',
-                            drilled: 'Click holes drilled already, at least as wide as the tool: the tool goes straight down there in place of the helix, in the pocket each lies in.',
+                            drilled: 'Click the edge or wall of each hole drilled already, at least as wide as the tool (its centre is taken): the tool goes straight down there in place of the helix, in the pocket each lies in.',
                         }} />
                     </>
                 );
@@ -1068,13 +1068,13 @@ function OperationForm({ editing }: { editing: Editing }) {
                             {depths2d(p, put, !!p.finishingPasses)}
                             {p.multipleDepths && mm('Wall taper angle', p.taperAngle ?? 0, (taperAngle) => put({ taperAngle }), 'deg')}
                             {p.multipleDepths && <CheckField label="Order by depth" value={!!p.orderByDepth} onChange={(orderByDepth) => put({ orderByDepth })} />}
-                            <CheckField label="Order by step" value={!!p.orderByStep} onChange={(orderByStep) => put({ orderByStep })} />
+                            {p.multipleDepths && !p.orderByDepth && <CheckField label="Order by step" value={!!p.orderByStep} onChange={(orderByStep) => put({ orderByStep })} />}
                             <CheckField label="Preserve order" value={p.preserveOrder ?? true} onChange={(preserveOrder) => put({ preserveOrder })} />
                             <CheckField label="Both ways" value={!!p.bothWays} onChange={(bothWays) => put({ bothWays })} />
-                            <p className="tb-note">The finish feedrate is for the finishing passes, or the last pass when there are none. Every pass has its own leads.
-                                {' '}A sharp corner carries the sides of the pass on until they meet (squared off where that would reach more than twice the distance out).
-                                {' '}With a wall taper each level above the bottom moves towards the material by its height times the tangent of the angle; the outline holds at the bottom.
-                                {' '}Order by step cuts each pass to full depth before the next one in; without Preserve order the nearest outline comes next; Both ways runs every other pass the other way round.</p>
+                            <p className="tb-note">The finish feedrate is for the finishing passes, or the last pass when there are none. Every pass has its own leads.</p>
+                            {p.cornerMode === 'sharp' && <p className="tb-note">A sharp corner carries the sides of the pass on until they meet, squared off where the point would stand out more than two tool radii.</p>}
+                            {p.multipleDepths && (p.taperAngle ?? 0) !== 0 && <p className="tb-note">With a wall taper each level above the bottom moves towards the material by its height times the tangent of the angle; the outline holds at the bottom.</p>}
+                            <p className="tb-note">{p.multipleDepths ? (p.orderByDepth ? 'Order by depth cuts every outline at a level before the next level down. ' : 'Order by step cuts each pass to full depth before the next one in. ') : ''}Without Preserve order the nearest outline comes next. Both ways runs every other pass the other way round.</p>
                         </Section>
                         {stockToLeave(p, put)}
                         {feedOptimization(p.feedOptimization, (feedOptimization) => put({ feedOptimization }), true)}
@@ -1157,7 +1157,7 @@ function OperationForm({ editing }: { editing: Editing }) {
                         {op.type === 'contour2d' && (
                             <EntrySections editing={editing} p={op.contour} put={(change) => set({ contour: { ...op.contour, ...change } })} notes={{
                                 entry: 'Click where the cut should start: each pass starts at its point nearest one of these.',
-                                drilled: 'Click holes drilled already, at least as wide as the tool: a pass that comes within the tool\'s diameter of one goes straight down the hole and across to the pass, without ramp or lead-in.',
+                                drilled: 'Click the edge or wall of each hole drilled already, at least as wide as the tool (its centre is taken): a pass that comes within the tool\'s diameter of one goes straight down the hole and across to the pass, without ramp or lead-in.',
                             }} />
                         )}
                     </>
@@ -1214,7 +1214,7 @@ function OperationForm({ editing }: { editing: Editing }) {
                         </Section>
                         <EntrySections editing={editing} p={p} put={put} notes={{
                             entry: 'Click where the ramp should go: the helix or zig-zag is centred there, the profile ramp arrives at the pass point nearest it, a plunge goes down there, when it lies where the pocket starts (the middle of each area).',
-                            drilled: 'Click holes drilled already, at least as wide as the tool: where one lies where an area starts, the tool goes straight down it in place of the ramp.',
+                            drilled: 'Click the edge or wall of each hole drilled already, at least as wide as the tool (its centre is taken): where one lies where an area starts, the tool goes straight down it in place of the ramp.',
                         }} />
                     </>
                 );

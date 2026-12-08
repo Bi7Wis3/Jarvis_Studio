@@ -16,6 +16,7 @@ const boxesOf = (fields: Field[]): PickBox[] => fields.filter((f) => f.kind === 
     entities: f.entities ?? ['edge', 'face'],
     multi: !!f.multi,
     ...(f.flat ? { flat: true } : {}),
+    ...(f.spot ? { spot: f.spot } : {}),
     ...(f.kind === 'vec' ? { position: true } : {}),
     ...(f.accept ? { accept: f.accept } : {}),
 }));
@@ -26,8 +27,9 @@ const boxesOf = (fields: Field[]): PickBox[] => fields.filter((f) => f.kind === 
  */
 export function usePickBoxes(tool: ToolDef, ctx: Ctx, fields: Field[], values: Values, setValues: (v: Values) => void): void {
     const [owner] = useState(() => Symbol(tool.id));
-    const latest = useRef({ values, ctx });
-    latest.current = { values, ctx };
+    // The session's handlers outlive renders: they read the newest values, context and setter from here.
+    const latest = useRef({ values, ctx, setValues });
+    latest.current = { values, ctx, setValues };
     const boxes = boxesOf(fields);
     const boxesKey = JSON.stringify(boxes);
     const partId = ctx.edit?.partId ?? ctx.part?.id ?? null;
@@ -66,7 +68,7 @@ export function usePickBoxes(tool: ToolDef, ctx: Ctx, fields: Field[], values: V
                 let next: Values = { ...v, [box.key]: result.items };
                 next = { ...next, ...(tool.onChange?.(box.key, next, c) ?? {}) };
                 latest.current = { ...latest.current, values: next };
-                setValues(next);
+                latest.current.setValues(next);
                 usePickSession.setState({ note: null, ...(result.advance ? { active: nextBox(lists, box.key) ?? box.key } : {}) });
             },
             place: (position: P3) => {
@@ -82,7 +84,7 @@ export function usePickBoxes(tool: ToolDef, ctx: Ctx, fields: Field[], values: V
                     next = { ...next, ...(tool.onChange?.(key, next, latest.current.ctx) ?? {}) };
                 });
                 latest.current = { ...latest.current, values: next };
-                setValues(next);
+                latest.current.setValues(next);
                 usePickSession.setState({ active: lists[0]?.key ?? null });
             },
         });

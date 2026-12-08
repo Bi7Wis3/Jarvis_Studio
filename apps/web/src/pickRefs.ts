@@ -706,6 +706,42 @@ export function modelPick(mesh: MeshArrays, entity: { kind: 'edge' | 'face'; ind
     };
 }
 
+/**
+ * The point a click stands for in a box of points on the part (tabs, entry and pre-drilled positions): the clicked
+ * spot of a face, the end of an edge within `near` of the click, else the edge's point nearest the click. `centre`
+ * (holes): a circular edge gives its centre and a cylindrical face the point of its axis level with the click.
+ */
+export function spotFromPick(mesh: MeshArrays, entity: { kind: 'edge' | 'face'; index: number }, click: P3, near: number, centre: boolean):
+    { kind: 'vertex' | 'edge' | 'face'; at: P3 } {
+    const { edges, segEdge } = mesh;
+    if (entity.kind === 'face') {
+        const axis = centre ? revolutionOfFace(mesh.positions, mesh.normals, mesh.indices, mesh.triFace, entity.index, edges, segEdge) : null;
+        if (axis && axis.radius !== null) {
+            return { kind: 'face', at: add(axis.point, scale(axis.direction, dot(sub(click, axis.point), axis.direction))) };
+        }
+        return { kind: 'face', at: click };
+    }
+    const circle = centre ? circleOfEdge(edges, segEdge, entity.index) : null;
+    if (circle) {
+        return { kind: 'edge', at: circle.centre };
+    }
+    const corner = vertexAtClick(edges, segEdge, entity.index, click, near);
+    if (corner) {
+        return { kind: 'vertex', at: corner };
+    }
+    const polyline = edgePolyline(edges, segEdge, entity.index);
+    let best = click;
+    let nearest = Infinity;
+    for (let i = 1; i < polyline.length; i++) {
+        const q = closestOnSegment(click, polyline[i - 1], polyline[i]).point;
+        if (dist(q, click) < nearest) {
+            nearest = dist(q, click);
+            best = q;
+        }
+    }
+    return { kind: 'edge', at: best };
+}
+
 /** The end of an edge within `tolerance` of the click, or null: a click there picks the vertex. */
 export function vertexAtClick(edges: ArrayLike<number>, segEdge: ArrayLike<number>, edge: number, click: P3, tolerance: number): P3 | null {
     const ends = edgeEnds(edges, segEdge, edge);
