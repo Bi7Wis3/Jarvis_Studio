@@ -154,8 +154,8 @@ Hole / hole wizard
 
 Thread
 - [x] External/internal by diameter, pitch, length.
-- [~] Edge of cylinder (several edges in one step, each from its own hole or shaft), offset, start angle and a
-  second direction; not yet the optional start location (vertex, edge, plane or face).
+- [~] Edge of cylinder (several edges in one step, each from its own hole or shaft; also the mouth of a hole in a
+  round wall, which is no circle), offset, start angle and a second direction; not yet the optional start location (vertex, edge, plane or face).
 - [~] End condition: blind (depth), revolutions; not yet up to selection or maintain thread length.
 - [~] Size table, override diameter and pitch, cut thread (as a tap or die leaves it: where the hole or shaft comes
   out through a face, the ridges run right up to it and are cut by it) or extrude thread (ridges only where the wall

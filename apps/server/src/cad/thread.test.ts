@@ -87,3 +87,41 @@ describe('a thread through a hole that comes out through a slanted face', () => 
         expect(isValid(built.shape!)).toBe(true);
     }, SLOW);
 });
+
+describe('a thread in a hole drilled into a round wall', () => {
+    // A hub 20 mm across (its axis along Y) with two 4 mm holes drilled in from its side, one along -X and one along +Z.
+    // Their mouths on the hub are saddle-shaped, not circles; each borders the hole and the hub.
+    const edgeX: [number, number, number] = [Math.sqrt(100 - 4), 0, 2];
+    const edgeZ: [number, number, number] = [2, 0, -Math.sqrt(100 - 4)];
+    const hub = (thread: Partial<Extract<Feature, { op: 'thread' }>> | null) => ({
+        shape: { kind: 'cylinder' as const, radius: 10, height: 20 },
+        features: [
+            { id: 'h1', op: 'hole', spec: { kind: 'plain', diameter: 4 }, position: [10, 0, 0], direction: [-1, 0, 0], depth: 8 },
+            { id: 'h2', op: 'hole', spec: { kind: 'plain', diameter: 4 }, position: [0, 0, -10], direction: [0, 0, 1], depth: 8 },
+            ...(thread ? [{ id: 't', op: 'thread', kind: 'internal', at: edgeX, pitch: 0.7, length: 5, ...thread }] : []),
+        ] as Feature[],
+    });
+
+    it('threads the hole from its mouth, and each of several picked mouths', () => {
+        const drilled = buildPartial(hub(null), DEFAULT_PRINT);
+        expect(drilled.error).toBeNull();
+        const one = buildPartial(hub({}), DEFAULT_PRINT);
+        expect(one.error).toBeNull();
+        expect(isValid(one.shape!)).toBe(true);
+        const cut = drilled.shape!.cut(one.shape!);
+        const taken = measureVolume(cut);
+        expect(taken).toBeGreaterThan(0.5);
+        // All of it round the first hole, from the mouth's outermost point inward.
+        const near = cut.intersect(makeBox([4, -3.5, -3.5], [10.5, 3.5, 3.5]));
+        expect(Math.abs(measureVolume(near) - taken)).toBeLessThan(taken * 0.01);
+        const both = buildPartial(hub({ alsoAt: [edgeZ] }), DEFAULT_PRINT);
+        expect(both.error).toBeNull();
+        expect(isValid(both.shape!)).toBe(true);
+        expect(Math.abs(measureVolume(drilled.shape!.cut(both.shape!)) - 2 * taken)).toBeLessThan(taken * 0.05);
+    }, SLOW);
+
+    it('says the edge is on a hole when an external thread is asked on it', () => {
+        const built = buildPartial(hub({ kind: 'external' }), DEFAULT_PRINT);
+        expect(built.error).toMatch(/on a hole: use an internal thread/);
+    }, SLOW);
+});

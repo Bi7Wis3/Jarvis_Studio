@@ -407,7 +407,7 @@ describe('features', () => {
         await expect(mesh(block, [hole, { id: 't', op: 'thread', kind: 'external', at: [10, r, 0], pitch: 1.5, length: 12 }]))
             .rejects.toThrow(/on a hole: use an internal thread/);
         await expect(mesh(block, [hole, { id: 't', op: 'thread', kind: 'internal', at: [10, 10, 10], pitch: 1.5, length: 12 }]))
-            .rejects.toThrow(/not a full circle/);
+            .rejects.toThrow(/does not go round one/);
     }, SLOW);
 
     it('threads a hole whose mouth was chamfered first, and asks for the thread last when a chamfer comes after it', async () => {

@@ -209,6 +209,7 @@ Not verified: the full list of standards and sizes (it is a library; it is not i
 
 ### Thread (cut/extrude thread feature)
 Select the circular edge where the thread begins.
+- Ours: the edge need not be flat. The mouth of a hole drilled into a round wall (a saddle-shaped edge that borders the hole and the wall) is taken as the hole's: the thread starts at the mouth's outermost point, where SolidWorks asks for a separate start location.
 - **Configurations**: This / All / Specify.
 - **Thread Location**: Edge of Cylinder; Optional Start Location (a vertex, edge, plane or planar face; required unless the edge is planar and circular) with Offset and Reverse Direction; Start Angle (positive).
 - **End Condition**: Blind (Depth) | Revolutions (positive count) | Up to Selection (vertex/edge/plane perpendicular to the thread axis); Reverse Direction; Maintain thread length (when a surface offset is set and the end condition is Blind or Revolutions).

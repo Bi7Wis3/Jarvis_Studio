@@ -444,12 +444,54 @@ function circleOf(edge: Edge): { centre: Vec3; normal: Vec3; radius: number } {
     }
 }
 
+/** Whether a cylindrical face is the wall of a hole (its outward normal points at its axis) and not of a shaft. */
+function isHole(face: Face, onAxis: Vec3, axis: Vec3): boolean {
+    const onFace = face.pointOnSurface(0.5, 0.5).toTuple() as Vec3;
+    const rel = sub3(onFace, onAxis);
+    const radial = sub3(rel, scale3(axis, dot3(rel, axis)));
+    return dot3(face.normalAt(onFace).toTuple() as Vec3, radial) < 0;
+}
+
+/** A point on the axis, the unit axis and the radius of a cylindrical face. */
+function cylinderOf(face: Face): { point: Vec3; axis: Vec3; radius: number } {
+    const oc = getOC();
+    const [r, gc] = localGC();
+    try {
+        const cylinder = r(r(new oc.BRepAdaptor_Surface(face.wrapped, true)).Cylinder());
+        const ax = r(cylinder.Axis());
+        const loc = r(ax.Location());
+        const dir = r(ax.Direction());
+        return { point: [loc.X(), loc.Y(), loc.Z()], axis: [dir.X(), dir.Y(), dir.Z()], radius: cylinder.Radius() };
+    } finally {
+        gc();
+    }
+}
+
+/** How far round a cylindrical face's axis an edge goes, in radians (the largest gap between its points taken off a turn). */
+function turnAbout(edge: Edge, face: Face): number {
+    const { point, axis } = cylinderOf(face);
+    const side = Math.abs(axis[0]) < 0.9 ? cross3(axis, [1, 0, 0]) : cross3(axis, [0, 1, 0]);
+    const u = scale3(side, 1 / Math.hypot(...side));
+    const v = cross3(axis, u);
+    const angles = Array.from({ length: 64 }, (_, i) => {
+        const rel = sub3(edge.pointAt(i / 64).toTuple() as Vec3, point);
+        return Math.atan2(dot3(rel, v), dot3(rel, u));
+    }).sort((a, b) => a - b);
+    let gap = angles[0] + 2 * Math.PI - angles[angles.length - 1];
+    for (let i = 1; i < angles.length; i++) {
+        gap = Math.max(gap, angles[i] - angles[i - 1]);
+    }
+    return 2 * Math.PI - gap;
+}
+
 /**
- * The full-circle end of a cylindrical face that a thread was picked on. When the mouth has been chamfered or rounded
+ * The end of a cylindrical face that a thread was picked on: its full-circle edge, or the edge where the hole or
+ * shaft meets a wall that is not flat (a hole drilled into a round hub ends in a saddle-shaped mouth, which borders
+ * two cylinders: the hole and the hub, and goes round the hole's axis). When the mouth has been chamfered or rounded
  * since (the picked edge is gone), the nearest end of a cylinder the pick still lies on: the thread then starts
  * behind the chamfer.
  */
-function threadStart(shape: Shape3D, at: Vec3): { edge: Edge; face: Face } {
+function threadStart(shape: Shape3D, at: Vec3): { edge: Edge; face: Face; circular: boolean } {
     const cylinders = shape.faces.filter((f) => f.geomType === 'CYLINDRE');
     const ends = (edge: Edge): boolean => edge.geomType === 'CIRCLE' && edge.isClosed;
     let picked: Edge | null = null;
@@ -462,7 +504,19 @@ function threadStart(shape: Shape3D, at: Vec3): { edge: Edge; face: Face } {
         const exact = picked;
         const face = cylinders.find((f) => f.edges.some((e) => e.isSame(exact)));
         if (face) {
-            return { edge: exact, face };
+            return { edge: exact, face, circular: true };
+        }
+    }
+    if (picked && picked.geomType !== 'LINE') {
+        // An edge that is no full circle: the mouth of a hole (or the foot of a shaft) on a wall that is not flat,
+        // whole or in the pieces the walls' seams cut it into.
+        const exact = picked;
+        const beside = cylinders.filter((f) => f.edges.some((e) => e.isSame(exact)));
+        // Such a mouth borders two cylinders, the hole and the round wall it is in: it goes round the hole's axis
+        // and only a little way round the wall's.
+        const face = beside.map((f) => ({ f, round: turnAbout(exact, f) })).sort((a, b) => b.round - a.round)[0]?.f;
+        if (face) {
+            return { edge: exact, face, circular: false };
         }
     }
     const tolerance = pickTolerance(shape);
@@ -481,10 +535,10 @@ function threadStart(shape: Shape3D, at: Vec3): { edge: Edge; face: Face } {
     }
     if (!best) {
         throw new Error(picked && !ends(picked)
-            ? 'the thread needs the circular edge at the end of a shaft or hole; the picked edge is not a full circle'
+            ? 'the thread needs the edge at the end of a shaft or hole; the picked edge does not go round one'
             : 'the thread needs the circular edge at the end of a shaft or hole, and it is no longer on the part; pick it again');
     }
-    return best;
+    return { ...best, circular: true };
 }
 
 /** Where a thread picked on a circular edge sits. */
@@ -499,18 +553,28 @@ export interface ThreadEdge {
 }
 
 export function threadEdge(shape: Shape3D, at: Vec3): ThreadEdge {
-    const { edge, face } = threadStart(shape, at);
-    const { centre, normal, radius } = circleOf(edge);
+    const { edge, face, circular } = threadStart(shape, at);
     // The face's centre of mass lies on the axis halfway along it: that gives the side and the length.
     const mid = face.center.toTuple() as Vec3;
+    if (!circular) {
+        // An edge that is not flat: the thread starts where the edge reaches furthest out, so it covers the whole mouth.
+        const { point, axis: line, radius } = cylinderOf(face);
+        const height = (e: Edge): number[] => Array.from({ length: 33 }, (_, i) => dot3(sub3(e.pointAt(i / 32).toTuple() as Vec3, point), line));
+        const all = face.edges.flatMap(height);
+        const own = height(edge);
+        const [low, high] = [Math.min(...all), Math.max(...all)];
+        // The end of the face the picked edge is at; the axis runs from there into the face.
+        const atLow = (Math.min(...own) + Math.max(...own)) / 2 < (low + high) / 2;
+        const axis: Vec3 = atLow ? line : scale3(line, -1);
+        const out = atLow ? low : high;
+        const centre = add3(point, scale3(line, out));
+        const along = dot3(sub3(mid, centre), axis);
+        return { centre, axis, radius, reach: Math.max(2 * Math.abs(along), cylinderReach(shape, centre, axis, radius)), hole: isHole(face, centre, axis) };
+    }
+    const { centre, normal, radius } = circleOf(edge);
     const along = dot3(sub3(mid, centre), normal);
     const axis: Vec3 = along < 0 ? scale3(normal, -1) : normal;
-    // On a point of the face, the outward normal points away from the axis on a shaft and toward it in a hole.
-    const onFace = face.pointOnSurface(0.5, 0.5).toTuple() as Vec3;
-    const rel = sub3(onFace, centre);
-    const radial = sub3(rel, scale3(axis, dot3(rel, axis)));
-    const outward = face.normalAt(onFace).toTuple() as Vec3;
-    return { centre, axis, radius, reach: Math.max(2 * Math.abs(along), cylinderReach(shape, centre, axis, radius)), hole: dot3(outward, radial) < 0 };
+    return { centre, axis, radius, reach: Math.max(2 * Math.abs(along), cylinderReach(shape, centre, axis, radius)), hole: isHole(face, centre, axis) };
 }
 
 /**
