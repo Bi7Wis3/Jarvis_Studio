@@ -216,6 +216,8 @@ export interface SketcherState {
     anchor: Pt;
     /** The last look request frames the sketch's geometry rather than the part. */
     fitToSketch: boolean;
+    /** The last look request only turns the view to face the sketch plane: the zoom and the place looked at stay. */
+    lookKeep: boolean;
     undo: SketchGeometry[];
     redo: SketchGeometry[];
     /** Geometry to light up from outside the view (the relations and repair lists, on hover). */
@@ -310,6 +312,7 @@ export const useSketcher = create<SketcherState>(() => ({
     showSketches: true,
     picked: null,
     fitToSketch: false,
+    lookKeep: false,
     anchor: [0, 0],
     snapKinds: loadSnapKinds(),
     settings: loadSketchSettings(),

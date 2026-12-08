@@ -13,7 +13,7 @@ const check = (key: keyof SketchSettings, label: string, section: string, show?:
 const CHECKS: (keyof SketchSettings)[] = [
     'autoRelations', 'autoSolve', 'noSolveMove', 'detachOnDrag', 'overrideDims', 'showRelations', 'gridDisplay', 'gridDash', 'gridAutoScale',
     'gridSnapOnlyShown', 'useFullyDefined', 'displayPlane', 'previewDims', 'ghostOnDrag', 'drivenOnCreate', 'relationsOnError', 'overDefPrompt',
-    'overDefDriven', 'solveLimitOn', 'autoRotateView',
+    'overDefDriven', 'solveLimitOn', 'faceSketchOnOpen',
 ];
 
 export const SKETCH_SETTING_FIELDS: Field[] = [
@@ -31,7 +31,7 @@ export const SKETCH_SETTING_FIELDS: Field[] = [
     { key: 'gridSnapPerMinor', label: 'Snap points per minor', kind: 'number', min: 1, step: 1, section: 'Grid/Snap' },
     check('gridSnapOnlyShown', 'Snap only when grid is displayed', 'Grid/Snap'),
     { key: 'snapAngle', label: 'Snap angle', kind: 'number', unit: 'deg', min: 0, step: 1, section: 'Relations and snaps' },
-    check('autoRotateView', 'Auto-rotate view normal to sketch plane on sketch creation and sketch edit', 'Sketch options'),
+    check('faceSketchOnOpen', 'Auto-rotate view normal to sketch plane on sketch creation and sketch edit', 'Sketch options'),
     check('useFullyDefined', 'Use fully defined sketches (features only from fully defined sketches)', 'Sketch options'),
     check('displayPlane', 'Display plane when shaded', 'Sketch options'),
     check('previewDims', 'Preview sketch dimension when selected', 'Sketch options'),

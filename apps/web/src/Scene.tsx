@@ -990,6 +990,15 @@ function Rig({ project, offsets }: { project: Project; offsets: Record<string, V
         if (Math.abs(normal.y) > 0.999) {
             normal.set(0, Math.sign(normal.y), 0.002).normalize();
         }
+        if (sketch.lookKeep) {
+            // Opening a sketch: only turn to face it, from as far as now, looking at the same place on its plane.
+            useSketcher.setState({ lookKeep: false });
+            const target = controls.getTarget(new Vector3());
+            const far = camera.position.distanceTo(target);
+            const on = target.addScaledVector(normal, -target.clone().sub(centre).dot(normal));
+            moveTo(on.clone().addScaledVector(normal, far), on, true);
+            return;
+        }
         const distance = (radius * 1.8) / Math.sin(MathUtils.degToRad(camera.fov) / 2);
         moveTo(centre.clone().addScaledVector(normal, distance), centre, true);
     }, [look, controls]);
