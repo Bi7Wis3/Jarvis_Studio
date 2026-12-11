@@ -6,9 +6,9 @@ import {
     adaptive3dToolpath, adaptiveToolpath, boreToolpath, chamferToolpath, circularToolpath, contour3dToolpath, contourToolpath, drillFeed, drillToolpath,
     faceToolpath, fixtureWarnings, flowToolpath, horizontalToolpath, machineWarnings, morphedSpiralToolpath, morphToolpath, parallelToolpath, partIndex,
     linksNeedStock, partWarning, pencilToolpath, pocket3dToolpath, pocketToolpath, projectToolpath, radialToolpath, rampToolpath, restFromPrevious, restOperationIds, scallopToolpath,
-    ownSettings, shaftHolderPath, Simulation, slotToolpath, spiralToolpath, surfaceFromMesh, takesRestSource, takesShaftHolder, threadToolpath, traceToolpath,
+    LENGTH_CHECKED, lengthStock, ownSettings, shaftHolderPath, Simulation, slotToolpath, spiralToolpath, surfaceFromMesh, takesRestSource, takesShaftHolder, threadToolpath, toolLengthCheck, traceToolpath,
     type CamOperation, type FixtureBody, type JobGeometry, type Machine, type MillOperation, type OperationGeometry, type P2, type PartIndex, type StandingStock,
-    type Surface3d, type Toolpath,
+    type StockState, type Surface3d, type Toolpath,
 } from '@jarvis/core/cam';
 
 /** JSON with the keys of every object sorted, so equal settings give equal text. */
@@ -77,8 +77,11 @@ export interface MillPlanResult {
     warnings: string[];
 }
 
-/** Each operation's last toolpath, with what it was made from. */
-export type PlanCache = Map<string, { key: string; mesh: string; path: Toolpath; token: string }>;
+/**
+ * Each operation's last toolpath, with what it was made from. `checked`: the toolpath with the warnings of its tool
+ * length against the stock the earlier operations left, and what that stock was made from (`key`).
+ */
+export type PlanCache = Map<string, { key: string; mesh: string; path: Toolpath; token: string; checked?: { key: string; path: Toolpath; token: string } }>;
 
 function pathOf(op: MillOperation, geometry: JobGeometry, picked: OperationGeometry | null, surface: () => Surface3d, boundary?: P2[][], before?: StandingStock, standing?: StandingStock): Toolpath {
     if (op.type === 'face') {
@@ -176,6 +179,15 @@ export function planMill(input: MillPlanInput, cache: PlanCache, onOperation?: (
     // The milling operations so far, in order, with what each path was made from: rest machining from the
     // earlier operations depends on all of them.
     const earlier: { op: { id: string; name: string; tool: MillOperation['tool'] }; path: Toolpath | null; made: string }[] = [];
+    // The stock as the first `upTo` of them leave it on the tool length check's grid, worked out as far as asked and
+    // carried on from there.
+    let run: { upTo: number; stock: StockState } | undefined;
+    const lengthStockAt = (n: number): StockState => {
+        const from = run && run.upTo <= n ? run : undefined;
+        const ops = earlier.slice(from?.upTo ?? 0, n).map((e) => ({ id: e.op.id, name: e.op.name, tool: e.op.tool, path: e.path }));
+        run = { upTo: n, stock: from && from.upTo === n ? from.stock : lengthStock(geometry, ops, from?.stock) };
+        return run.stock;
+    };
     // Each operation's toolpath depends on the geometry: hashed once, as a stock top can be large.
     const geometryKey = geometry.stockTop ? sha1(JSON.stringify(geometry)) : geometry;
     input.operations.forEach((given, index) => {
@@ -220,9 +232,31 @@ export function planMill(input: MillPlanInput, cache: PlanCache, onOperation?: (
                 last = { key, mesh: input.meshHash, path, token: randomUUID() };
                 cache.set(op.id, last);
             }
-            const path = last.path;
-            operations.push({ id: op.id, path, error: null, made, token: last.token, ...(given.have === last.token ? { same: true } : {}) });
+            let { path, token } = last;
+            let after: StockState | null = null;
+            if (LENGTH_CHECKED.includes(op.type)) {
+                // The tool's length against the stock the earlier operations leave: worked out again when any of them changes.
+                const checkKey = JSON.stringify([made, input.meshHash, earlier.map((e) => e.made)]);
+                let checked = last.checked;
+                if (!checked || checked.key !== checkKey) {
+                    const check = toolLengthCheck(op, last.path, geometry, lengthStockAt(earlier.length));
+                    after = check.after;
+                    // A toolpath with new warnings is a new one for the main thread; the same warnings keep the one it holds.
+                    const told = [...last.path.warnings ?? [], ...check.warnings];
+                    const was = checked;
+                    checked = was && (was.path.warnings ?? []).join('\n') === told.join('\n') ? { ...was, key: checkKey }
+                        : check.warnings.length ? { key: checkKey, path: { ...last.path, warnings: told }, token: randomUUID() }
+                        : { key: checkKey, path: last.path, token: last.token };
+                    last.checked = checked;
+                }
+                ({ path, token } = checked);
+            }
+            operations.push({ id: op.id, path, error: null, made, token, ...(given.have === token ? { same: true } : {}) });
             earlier.push({ op, path, made });
+            if (after) {
+                // What the check ran through the simulation is the stock the next operation starts from.
+                run = { upTo: earlier.length, stock: after };
+            }
         } catch (error) {
             operations.push({ id: op.id, path: null, error: message(error) });
             earlier.push({ op, path: null, made: `failed ${made}` });

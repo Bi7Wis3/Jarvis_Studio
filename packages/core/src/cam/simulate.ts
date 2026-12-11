@@ -187,6 +187,10 @@ export interface SimulationInput {
     rapidTolerance?: number;
     /** Memory for stored copies of the stock used when going backward. */
     checkpointBytes?: number;
+    /** The stock to start from, as an earlier simulation of the same stock left `heights` (the fresh stock otherwise). */
+    start?: Float32Array;
+    /** False: the shaft and holder are not checked (the caller checks them its own way). */
+    upperCheck?: boolean;
 }
 
 export interface TimelineMove {
@@ -241,7 +245,7 @@ export interface OperationSummary extends Distances {
 export type CollisionKind = 'rapid into stock' | 'deeper than the flutes' | 'shaft into stock' | 'holder into stock';
 
 /** A silhouette above the flutes as points (radius, height above the tip), from the bottom up. */
-type Silhouette = [number, number][];
+export type Silhouette = [number, number][];
 
 /** What of a tool stands above its cutting part and is wider than it: the shaft and the holder. */
 export interface ToolUpper {
@@ -275,7 +279,7 @@ export function toolUpper(tool: CamTool): ToolUpper | null {
 }
 
 /** The lowest height of a silhouette at a distance d from the axis; Infinity where it does not reach that far. */
-function bottomAt(s: Silhouette, d: number): number {
+export function bottomAt(s: Silhouette, d: number): number {
     let best = Infinity;
     for (let i = 1; i < s.length; i++) {
         const [r0, z0] = s[i - 1];
@@ -291,6 +295,20 @@ function bottomAt(s: Silhouette, d: number): number {
         }
     }
     return best;
+}
+
+/** The X range of a row within the rectangle between a move's two end discs: [low, high]. */
+const ROW_RANGE = new Float64Array(2);
+
+/** Clips the range to the half-plane c * x <= d. */
+function halfPlane(c: number, d: number, range: Float64Array): void {
+    if (c > 1e-12) {
+        range[1] = Math.min(range[1], d / c);
+    } else if (c < -1e-12) {
+        range[0] = Math.max(range[0], d / c);
+    } else if (d < 0) {
+        range[0] = Infinity;
+    }
 }
 
 /** Cells per side of the blocks the shaft and holder check looks at first. */
@@ -392,6 +410,8 @@ export class Simulation {
     private readonly checkpointAt = new Set<number>();
     private readonly checkpoints = new Map<number, { heights: Float32Array; owner: Uint16Array }>();
     private readonly found = new Map<string, Collision>();
+    /** The deepest collision of each kind found so far, also past the cap on the list. */
+    readonly deepest = new Map<CollisionKind, Collision>();
     private collisionList: Collision[] | null = [];
     private dirtyBox: [number, number, number, number] | null = null;
     private tipScratch = 0;
@@ -400,6 +420,8 @@ export class Simulation {
     /** The highest stock in each block of cells as last looked at: never lower than it is now (Infinity: not looked at). */
     private blockMax = new Float32Array(0);
     private upperAt: { op: number; at: Vec3 } | null = null;
+    /** The highest the stock has been: no part of the shaft or holder above it can meet it. */
+    private readonly peak: number;
 
     constructor(input: SimulationInput) {
         const g = input.geometry;
@@ -409,8 +431,9 @@ export class Simulation {
         this.top = g.stock.max[2];
         this.bottom = Math.min(g.stock.min[2], g.stock.max[2]);
         const cells = this.grid.nx * this.grid.ny;
-        this.initial = stockHeights(g, this.grid);
+        this.initial = input.start?.length === cells ? input.start.slice() : stockHeights(g, this.grid);
         this.heights = this.initial.slice();
+        this.peak = this.initial.reduce((a, b) => Math.max(a, b), -Infinity);
         this.owner = new Uint16Array(cells);
         this.moves = [];
         this.operations = [];
@@ -426,7 +449,7 @@ export class Simulation {
                 error = e instanceof Error ? e.message : String(e);
             }
             this.profiles.push(profile);
-            this.uppers.push(profile ? toolUpper(op.tool) : null);
+            this.uppers.push(profile && input.upperCheck !== false ? toolUpper(op.tool) : null);
             const summary: OperationSummary = {
                 id: op.id, name: op.name, tool: op.tool, rpm: op.rpm ?? null, firstMove: this.moves.length, endMove: this.moves.length,
                 startTime: clock, error: error ?? (op.path ? null : 'No toolpath'), ...zeroDistances(),
@@ -660,6 +683,10 @@ export class Simulation {
     }
 
     private report(kind: CollisionKind, move: number, operation: number, at: Vec3, depth: number): void {
+        const most = this.deepest.get(kind);
+        if (!most || depth > most.depth) {
+            this.deepest.set(kind, { kind, move, operation, at, depth });
+        }
         const key = `${kind}:${move}`;
         const had = this.found.get(key);
         if (had) {
@@ -714,17 +741,23 @@ export class Simulation {
             return;
         }
         this.upperAt = { op, at };
+        // The lowest the shaft and holder reach above the tip: stock no higher than that is not looked at.
+        const lowest = Math.min(...(u.shaft ?? []).map((p) => p[1]), ...(u.holder ?? []).map((p) => p[1]));
+        const [x, y, z] = at;
+        if (this.peak <= z + lowest + 1e-6) {
+            return;
+        }
         const bnx = Math.ceil(g.nx / BLOCK);
         const bny = Math.ceil(g.ny / BLOCK);
         if (this.blockMax.length !== bnx * bny) {
             this.blockMax = new Float32Array(bnx * bny).fill(Infinity);
         }
         const H = this.heights;
-        const [x, y, z] = at;
         const halfX = BLOCK * g.cellX / 2;
         const halfY = BLOCK * g.cellY / 2;
         const half = Math.hypot(halfX, halfY);
         const low = (d: number) => Math.min(u.shaft ? bottomAt(u.shaft, d) : Infinity, u.holder ? bottomAt(u.holder, d) : Infinity);
+        const kinds = [['shaft into stock', u.shaft], ['holder into stock', u.holder]] as const;
         const worst: Record<'shaft into stock' | 'holder into stock', { depth: number; at: Vec3 | null }> = {
             'shaft into stock': { depth: 0, at: null }, 'holder into stock': { depth: 0, at: null },
         };
@@ -739,7 +772,7 @@ export class Simulation {
                     continue;
                 }
                 const k = bj * bnx + bi;
-                if (this.blockMax[k] <= z + low(near) + 1e-6) {
+                if (this.blockMax[k] <= z + lowest + 1e-6 || this.blockMax[k] <= z + low(near) + 1e-6) {
                     continue;
                 }
                 let top = -Infinity;
@@ -751,10 +784,10 @@ export class Simulation {
                         const px = g.x0 + (i + 0.5) * g.cellX;
                         const d = Math.hypot(px - x, py - y);
                         // Under the cutter itself the flute check speaks.
-                        if (d > u.reach || d <= u.radius) {
+                        if (d > u.reach || d <= u.radius || h <= z + lowest + 1e-3) {
                             continue;
                         }
-                        for (const [kind, s] of [['shaft into stock', u.shaft], ['holder into stock', u.holder]] as const) {
+                        for (const [kind, s] of kinds) {
                             const depth = s ? h - (z + bottomAt(s, d)) : 0;
                             if (depth > 1e-3 && depth > worst[kind].depth) {
                                 worst[kind] = { depth, at: [px, py, z] };
@@ -817,23 +850,16 @@ export class Simulation {
             }
             if (!vertical) {
                 // The rectangle between the two discs, clipped to the row by four half-planes c * x <= d.
-                let rlo = -Infinity;
-                let rhi = Infinity;
+                const range = ROW_RANGE;
+                range[0] = -Infinity;
+                range[1] = Infinity;
                 const e = (py - ay) * ux;
                 const f = (py - ay) * uy;
-                const half = (c: number, d: number) => {
-                    if (c > 1e-12) {
-                        rhi = Math.min(rhi, d / c);
-                    } else if (c < -1e-12) {
-                        rlo = Math.max(rlo, d / c);
-                    } else if (d < 0) {
-                        rlo = Infinity;
-                    }
-                };
-                half(-ux, -ux * ax + f);
-                half(ux, L + ux * ax - f);
-                half(-uy, R - e - uy * ax);
-                half(uy, R + e + uy * ax);
+                halfPlane(-ux, -ux * ax + f, range);
+                halfPlane(ux, L + ux * ax - f, range);
+                halfPlane(-uy, R - e - uy * ax, range);
+                halfPlane(uy, R + e + uy * ax, range);
+                const [rlo, rhi] = range;
                 if (rlo <= rhi) {
                     lo = Math.min(lo, rlo);
                     hi = Math.max(hi, rhi);

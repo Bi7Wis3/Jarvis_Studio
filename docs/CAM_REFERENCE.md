@@ -607,7 +607,8 @@ themselves (`dropExact.ts`, closed form for flat, ball, bull-nose and pointed en
   holder that makes), and where the shaft comes too near, which a longer tool does not help. Fail on collision: the
   operation stops at the first place either comes too near. In every mode a rapid that comes too near is warned of.
   Not built: Pull away (tilting the tool needs more than 3 axes), the holder drawn in the view, a check against the
-  stock or fixtures (the simulation still reports the holder entering the stock).
+  stock or fixtures (the simulation still reports the holder entering the stock; the 2D operations warn of it when
+  planned, see "Tool too short for the cut").
 - Not built in any of them: shallow areas, cusp height, smoothing, feed optimisation, leads. Multi-axis Flow is not
   built (3D Flow is 3-axis only).
 - Toolpaths are kept by the server until an operation's settings, picks, the stock or the part change, since the
@@ -646,6 +647,23 @@ above still are). A radius mill (concave corner) is not measured.
 The reference says nothing about overhangs over inside loops; we cut them as it does and warn. The 2D gouge check
 (`GOUGE2D=1 npx vitest run apps/server/src/cam/gouge2d.test.ts`) asserts that every case it marks as cut as told
 carries this warning and no other case does.
+
+**Tool too short for the cut (ours, 2026-12-11).** The same 2D operations (Face, 2D Contour, 2D Pocket, 2D Adaptive,
+Slot, Trace, Bore, Circular, Thread, Chamfer and Drill) also get a planning warning, in their form and in the job's
+warnings, when the tool is too short for what it cuts: "The holder runs up to 8.500 mm into the stock near X… Y…,
+with the tool's tip at Z…: the tool must stand at least 31.000 mm out of the holder (now 22.500 mm)"; the same for a
+shaft wider than the cutter ("the cut needs at least … mm of the tool below the shaft"); and "The cut is up to
+31.000 mm deep in places, deeper than the tool's 20 mm flutes near …". The operation's moves run through the
+simulation (`toolLength.ts`) from the stock all the operations above it leave, on a 1 mm grid (coarser on a stock
+over about 400 mm), so a pass in a slot an earlier operation cleared does not warn, and the operation's own earlier
+levels count as cut (a pocket makes room for the holder as it goes down). The flute test is the simulation's own; the
+shaft and holder are looked at every cell of the way along every move (the simulation looks only every few cells,
+at the ends of moves), each cell taken as half its diagonal and half that step nearer the axis than its centre, so
+the check errs towards a warning near a wall the holder just clears. The stock includes the part, so the holder
+running into the finished part is warned of too. Only the deepest place of each kind is named. A tool with no holder,
+no shaft wider than its cutter or no flute length gets no warning of that kind. The toolpath is not changed and
+planning does not stop. Worked out again when an operation above changes, without planning the toolpath
+again. Not built: fixtures, and the 3D strategies (they have their own shaft and holder check, against the part).
 
 **A height from a selection.** Every height's list has "From a face, edge or point": a selection box appears under
 it, and a click on the part sets the height to that of the clicked face, edge (its middle) or vertex along the tool,

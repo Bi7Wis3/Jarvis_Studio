@@ -17,6 +17,7 @@ export * from './bore';
 export * from './circular';
 export * from './simulate';
 export * from './partReach';
+export * from './toolLength';
 export * from './jobBodies';
 export * from './adaptive';
 export * from './chamfer2d';
