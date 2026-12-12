@@ -237,6 +237,34 @@ describe('CAM geometry from picks (kernel)', () => {
         expect(floor.holeTops![0]).toBeGreaterThanOrEqual(8 - 1e-9);
     }, SLOW);
 
+    it('never keeps a pocket nearer an island than the edge of what it covers, less the tolerance', () => {
+        // On a floor at y 5: a boss widening from radius 3 at its foot to 5 at its top 3 higher, and a T of radius 2
+        // under a cap of radius 4 (its underside 3 over the floor). Seen along the tool they cover radius 5 and 4.
+        const widening = draw([0, 0]).lineTo([3, 0]).lineTo([5, 3]).lineTo([0, 3]).close().sketchOnPlane('XY', [-8, 5, 0])
+            .revolve([0, 1, 0], { origin: [-8, 5, 0] }) as Shape3D;
+        const tee = cylY(2, 8, 0, 5, 8).fuse(cylY(4, 8, 0, 8, 10));
+        const block = makeBox([-20, 0, -20], [20, 5, 20]).fuse(widening).fuse(tee);
+        // The nearest a straight piece comes to a point.
+        const nearest = (c: P2, [a, b]: [P2, P2]): number => {
+            const [dx, dy] = [b[0] - a[0], b[1] - a[1]];
+            const t = Math.max(0, Math.min(1, ((c[0] - a[0]) * dx + (c[1] - a[1]) * dy) / (dx * dx + dy * dy || 1)));
+            return Math.hypot(a[0] + t * dx - c[0], a[1] + t * dy - c[1]);
+        };
+        for (const [frame, shift] of [[TOP, [0, 0]], [SHIFTED, [-5, -3]]] as [Frame, P2][]) {
+            const g = camGeometry(block, frame, { faces: [{ at: [0, 5, 15], normal: [0, 1, 0] }] }, { ...contourOpts, pocket: true });
+            expect(g.problems).toEqual([]);
+            expect(g.regions[0].holes).toHaveLength(2);
+            for (const [x, r] of [[-8, 5], [8, 4]]) {
+                const c: P2 = [x + shift[0], shift[1]];
+                const hole = g.regions[0].holes.find((h) => Math.abs(h[0][0] - c[0]) < 6)!;
+                expect(area(hole)).toBeLessThan(0);
+                // Not beyond what the island covers, and nowhere inside it by more than the tolerance.
+                expect(Math.max(...hole.map((q) => Math.hypot(q[0] - c[0], q[1] - c[1])))).toBeLessThanOrEqual(r + 1e-6);
+                expect(Math.min(...segments(hole).map((s) => nearest(c, s)))).toBeGreaterThan(r - TOL - 1e-6);
+            }
+        }
+    }, SLOW);
+
     it('runs a contour round what an island or the part covers above the picked loop, not round its smaller foot', () => {
         // The boss of radius 4 with rounded edges meets the floor at radius 3.8.
         const boss = makeCylinder(4, 3, [0, 5, 0], [0, 1, 0]).fillet(0.2);

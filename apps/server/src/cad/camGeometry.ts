@@ -4,7 +4,7 @@
 
 import { getOC, localGC, type Edge, type Face, type Shape3D } from 'replicad';
 import type { Vec3 } from '@jarvis/core';
-import { clipRegions, insideLoop, offsetRegions, type FlowFace, type Frame, type HoleGeometry, type OperationGeometry, type OperationPicks, type P2, type PlanarRegion, type Region2 } from '@jarvis/core/cam';
+import { clipRegions, insideLoop, loopArea, offsetRegions, type FlowFace, type Frame, type HoleGeometry, type OperationGeometry, type OperationPicks, type P2, type PlanarRegion, type Region2 } from '@jarvis/core/cam';
 import { resolveEdges, resolveFaces } from './refs.js';
 import { arcSteps, joinPieces, offSegment, sampleCurve } from '../cam/chains.js';
 
@@ -338,6 +338,131 @@ function unionAll(regions: Region2[]): Region2[] {
     }
     const half = regions.length >> 1;
     return clipRegions(unionAll(regions.slice(0, half)), unionAll(regions.slice(half)), 'or');
+}
+
+/**
+ * The area counter-clockwise pieces cover together, as unionAll gives it, but quick for the many triangles of a mesh:
+ * a side two pieces share, run once each way, is dropped first (the pair changes the winding nowhere), and what is
+ * left closes into loops whose winding is the number of pieces over each point, so their nonzero union is exactly
+ * the pieces' union. Only sides with the very same end points cancel.
+ */
+function cover(pieces: P2[][]): Region2[] {
+    // Points by their exact coordinates, numbered.
+    const ids = new Map<number, Map<number, number>>();
+    const points: P2[] = [];
+    const id = (p: P2): number => {
+        let row = ids.get(p[0]);
+        if (!row) {
+            row = new Map();
+            ids.set(p[0], row);
+        }
+        let k = row.get(p[1]);
+        if (k === undefined) {
+            k = points.length;
+            points.push(p);
+            row.set(p[1], k);
+        }
+        return k;
+    };
+    // Sides left (start * SIDE + end), with how many times each.
+    const SIDE = 2 ** 26;
+    if (4 * pieces.reduce((n, piece) => n + piece.length, 0) >= SIDE) {
+        return unionAll(pieces.map((outer) => ({ outer, holes: [] })));
+    }
+    const left = new Map<number, number>();
+    for (const piece of pieces) {
+        const n = piece.length;
+        const first = id(piece[0]);
+        let a = first;
+        for (let i = 1; i <= n; i++) {
+            const b = i < n ? id(piece[i]) : first;
+            if (a !== b) {
+                const back = left.get(b * SIDE + a) ?? 0;
+                if (back > 1) {
+                    left.set(b * SIDE + a, back - 1);
+                } else if (back === 1) {
+                    left.delete(b * SIDE + a);
+                } else {
+                    left.set(a * SIDE + b, (left.get(a * SIDE + b) ?? 0) + 1);
+                }
+            }
+            a = b;
+        }
+    }
+    const out = new Map<number, number[]>();
+    for (const [side, times] of left) {
+        const a = Math.floor(side / SIDE);
+        const list = out.get(a) ?? [];
+        for (let k = 0; k < times; k++) {
+            list.push(side - a * SIDE);
+        }
+        out.set(a, list);
+    }
+    // Every point has as many sides in as out, so following them from any side comes back to its start.
+    const loops: P2[][] = [];
+    for (const [start, list] of out) {
+        while (list.length) {
+            const loop: P2[] = [];
+            let at = start;
+            do {
+                loop.push(points[at]);
+                at = out.get(at)!.pop()!;
+            } while (at !== start);
+            loops.push(loop);
+        }
+    }
+    // As outlines (counter-clockwise) and holes (the rest), so that the union keeps each loop's own direction.
+    const outers = loops.filter((l) => loopArea(l) > 0);
+    const holes = loops.filter((l) => !(loopArea(l) > 0));
+    if (!outers.length) {
+        return [];
+    }
+    return clipRegions([{ outer: outers[0], holes }, ...outers.slice(1).map((outer) => ({ outer, holes: [] }))], [], 'or');
+}
+
+/** A face's mesh as it stands (as Face.triangulation gives it, without the normals): its nodes in model coordinates and its triangles. */
+function meshOf(face: Face): { nodes: Float64Array; triangles: Int32Array } | null {
+    const oc = getOC();
+    const location = new oc.TopLoc_Location();
+    const mesh = oc.BRep_Tool.Triangulation(face.wrapped, location, 0);
+    try {
+        if (!mesh || mesh.isNull()) {
+            return null;
+        }
+        const moved = !location.IsIdentity();
+        const move = location.Transformation();
+        const count = mesh.NbNodes();
+        const nodes = new Float64Array(count * 3);
+        for (let i = 1; i <= count; i++) {
+            let p = mesh.Node(i);
+            if (moved) {
+                const q = p.Transformed(move);
+                p.delete();
+                p = q;
+            }
+            nodes[(i - 1) * 3] = p.X();
+            nodes[(i - 1) * 3 + 1] = p.Y();
+            nodes[(i - 1) * 3 + 2] = p.Z();
+            p.delete();
+        }
+        move.delete();
+        // A reversed face's triangles turned round, as Face.triangulation does.
+        const forward = face.wrapped.Orientation() === oc.TopAbs_Orientation.TopAbs_FORWARD;
+        const many = mesh.NbTriangles();
+        const triangles = new Int32Array(many * 3);
+        for (let t = 1; t <= many; t++) {
+            const tri = mesh.Triangle(t);
+            const [a, b, c] = [tri.Value(1) - 1, tri.Value(2) - 1, tri.Value(3) - 1];
+            tri.delete();
+            triangles[(t - 1) * 3] = forward ? a : b;
+            triangles[(t - 1) * 3 + 1] = forward ? b : a;
+            triangles[(t - 1) * 3 + 2] = c;
+        }
+        return { nodes, triangles };
+    } finally {
+        mesh?.delete();
+        location.delete();
+    }
 }
 
 /** A loop counter-clockwise seen from +Z (ccw true) or clockwise. */
@@ -717,39 +842,58 @@ export function camGeometry(shape: Shape3D, frame: Frame, picks: OperationPicks,
         const [x0, x1, y0, y1] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];
         const oc = getOC();
         const above = z + Math.max(tolerance * 0.01, SAME);
-        const pieces: Region2[] = [];
+        const pieces: P2[][] = [];
         for (const k of faces) {
             const face = all[k];
             new oc.BRepMesh_IncrementalMesh(face.wrapped, tolerance * 0.3, false, 0.2, false).delete();
-            const mesh = face.triangulation(0);
+            const mesh = meshOf(face);
             if (!mesh) {
                 continue;
             }
-            const v = mesh.vertices;
-            const at = (i: number): Vec3 => machine(frame, [v[i * 3], v[i * 3 + 1], v[i * 3 + 2]]);
-            const t = mesh.trianglesIndexes;
+            const { nodes, triangles: t } = mesh;
+            const at: Vec3[] = [];
+            const flat: P2[] = [];
+            for (let i = 0; i < nodes.length; i += 3) {
+                const p = machine(frame, [nodes[i], nodes[i + 1], nodes[i + 2]]);
+                at.push(p);
+                flat.push([p[0], p[1]]);
+            }
+            const outside = (q: P2): boolean => !insideLoop(q, loop);
             for (let i = 0; i + 2 < t.length; i += 3) {
-                const tri = [at(t[i]), at(t[i + 1]), at(t[i + 2])];
-                if (tri.every((p) => p[2] <= above) || tri.every((p) => p[0] < x0) || tri.every((p) => p[0] > x1)
-                    || tri.every((p) => p[1] < y0) || tri.every((p) => p[1] > y1)) {
+                const [a, b, c] = [at[t[i]], at[t[i + 1]], at[t[i + 2]]];
+                if ((a[2] <= above && b[2] <= above && c[2] <= above) || (a[0] < x0 && b[0] < x0 && c[0] < x0) || (a[0] > x1 && b[0] > x1 && c[0] > x1)
+                    || (a[1] < y0 && b[1] < y0 && c[1] < y0) || (a[1] > y1 && b[1] > y1 && c[1] > y1)) {
                     continue;
                 }
                 // The triangle above the floor only, seen along the tool.
-                const cut: P2[] = [];
-                tri.forEach((p, j) => {
-                    const q = tri[(j + 1) % 3];
-                    if (p[2] > above) {
-                        cut.push([p[0], p[1]]);
+                let cut: P2[];
+                if (a[2] > above && b[2] > above && c[2] > above) {
+                    cut = [flat[t[i]], flat[t[i + 1]], flat[t[i + 2]]];
+                } else {
+                    cut = [];
+                    const tri = [a, b, c];
+                    for (let j = 0; j < 3; j++) {
+                        const p = tri[j];
+                        const q = tri[(j + 1) % 3];
+                        if (p[2] > above) {
+                            cut.push([p[0], p[1]]);
+                        }
+                        if ((p[2] > above) !== (q[2] > above)) {
+                            const s = (above - p[2]) / (q[2] - p[2]);
+                            cut.push([p[0] + s * (q[0] - p[0]), p[1] + s * (q[1] - p[1])]);
+                        }
                     }
-                    if ((p[2] > above) !== (q[2] > above)) {
-                        const s = (above - p[2]) / (q[2] - p[2]);
-                        cut.push([p[0] + s * (q[0] - p[0]), p[1] + s * (q[1] - p[1])]);
-                    }
-                });
+                }
+                if (cut.length < 3) {
+                    continue;
+                }
                 // Upright pieces (walls) seen edge on, and pieces within the foot, add nothing.
-                const longest = Math.max(...cut.map((q, j) => gap(q, cut[(j + 1) % cut.length])));
-                if (cut.length >= 3 && 2 * Math.abs(signedArea(cut)) / longest > tolerance * 1e-3 && !cut.every((q) => insideLoop(q, loop))) {
-                    pieces.push({ outer: oriented(cut, true), holes: [] });
+                let longest = 0;
+                for (let j = 0; j < cut.length; j++) {
+                    longest = Math.max(longest, gap(cut[j], cut[(j + 1) % cut.length]));
+                }
+                if (2 * Math.abs(signedArea(cut)) / longest > tolerance * 1e-3 && cut.some(outside)) {
+                    pieces.push(oriented(cut, true));
                 }
             }
         }
@@ -757,7 +901,7 @@ export function camGeometry(shape: Shape3D, frame: Frame, picks: OperationPicks,
             return loop;
         }
         const foot: Region2 = { outer: [...loop].reverse(), holes: [] };
-        const covered = clipRegions([foot], unionAll(pieces), 'or');
+        const covered = clipRegions([foot], cover(pieces), 'or');
         // Within the tolerance of the loop: the loop as it is.
         if (!clipRegions(covered, offsetRegions([foot], tolerance + 1e-6, tolerance), 'minus').some((r) => Math.abs(signedArea(r.outer)) > 1e-9)) {
             return loop;
