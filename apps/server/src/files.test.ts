@@ -23,7 +23,7 @@ import { runImport } from './import/job.js';
 import { registerImportRoutes } from './import/routes.js';
 import { stlBytes } from './import/stl.js';
 import { registerFileRoutes, rememberImportFolder, type PlacesAnswer } from './fileRoutes.js';
-import { compareEntries, FileAccessError, listFolder, PreviewCache, previewOf, resolveInHome, standardPlaces } from './files.js';
+import { compareEntries, FileAccessError, listFolder, PreviewCache, previewOf, resolveInHome, standardPlaces, windowsPlaces } from './files.js';
 import { SettingsStore } from './settings.js';
 import { ProjectStore } from './store.js';
 
@@ -70,8 +70,8 @@ describe('folder listing', () => {
     it('puts folders first, each in natural order, case ignored', async () => {
         const listing = await listFolder(join(home, 'parts'), home);
         expect(names(listing.entries)).toEqual([
-            'link-in', 'Part1', 'part2', 'part10', 'sub',
-            'bracket 9.stp', 'bracket 10.STEP', 'button.sldprt', 'cube-link.stl', 'cube.stl', 'ring.SLDPRT',
+            'link-in', 'link-out', 'Part1', 'part2', 'part10', 'sub',
+            'bracket 9.stp', 'bracket 10.STEP', 'button.sldprt', 'cube-link.stl', 'cube.stl', 'ring.SLDPRT', 'secret-link.step',
         ]);
         expect(listing.path).toBe(join(home, 'parts'));
         expect(listing.parent).toBe(home);
@@ -95,8 +95,8 @@ describe('folder listing', () => {
         const plain = await listFolder(join(home, 'parts'), home);
         expect(names(plain.entries)).not.toContain('.cache');
         expect(names(plain.entries)).not.toContain('notes.txt');
-        // .cache, .hidden.step, notes.txt, and the links out of home or broken.
-        expect(plain.skipped).toBe(6);
+        // .cache, .hidden.step, notes.txt, and the broken link.
+        expect(plain.skipped).toBe(4);
         const hidden = await listFolder(join(home, 'parts'), home, { hidden: true });
         expect(names(hidden.entries).slice(0, 2)).toEqual(['.cache', 'link-in']);
         expect(names(hidden.entries)).toContain('.hidden.step');
@@ -106,26 +106,23 @@ describe('folder listing', () => {
         expect(notes?.format).toBeUndefined();
     });
 
-    it('lists only inside home, symlinks resolved', async () => {
+    it('lists folders outside home too, up to the top of the disk, symlinks resolved', async () => {
         const refused = (path: string) => listFolder(path, home).then(() => null, (e: unknown) => e);
-        for (const path of [outside, join(home, '..'), join(home, 'parts', 'link-out'), '/']) {
-            const error = await refused(path);
-            expect(error, path).toBeInstanceOf(FileAccessError);
-            expect((error as FileAccessError).status, path).toBe(403);
-        }
-        // A link out of home is not even listed.
+        expect(names((await listFolder(outside, home)).entries)).toEqual(['secret.step']);
+        expect((await listFolder(join(home, 'parts', 'link-out'), home)).path).toBe(outside);
+        expect((await listFolder(join(home, '..'), home)).parent).toBe(join(root, '..'));
+        expect((await listFolder('/', home)).parent).toBeNull();
         const { entries } = await listFolder(join(home, 'parts'), home, { all: true, hidden: true });
-        expect(names(entries)).not.toContain('link-out');
-        expect(names(entries)).not.toContain('secret-link.step');
+        expect(entries.find((e) => e.name === 'link-out')).toMatchObject({ kind: 'folder', link: true });
         expect(names(entries)).not.toContain('broken.step');
         expect(((await refused('relative/path')) as FileAccessError).status).toBe(400);
         expect(((await refused(join(home, 'nothing'))) as FileAccessError).status).toBe(404);
         expect(((await refused(join(home, 'parts', 'cube.stl'))) as FileAccessError).status).toBe(400);
         // ~ and '' are home; a link into home is followed.
-        expect((await listFolder('', home)).parent).toBeNull();
+        expect(await listFolder('', home)).toMatchObject({ path: home, parent: root });
         expect((await listFolder('~/parts', home)).path).toBe(join(home, 'parts'));
         expect((await listFolder(join(home, 'parts', 'link-in'), home)).path).toBe(join(home, 'Downloads'));
-        await expect(resolveInHome(join(home, 'parts', 'secret-link.step'), home, 'file')).rejects.toMatchObject({ status: 403 });
+        expect((await resolveInHome(join(home, 'parts', 'secret-link.step'), home, 'file')).path).toBe(join(outside, 'secret.step'));
     });
 
     it('lists thousands of entries quickly', async () => {
@@ -183,7 +180,7 @@ describe('preview pictures', () => {
         expect(reads).toHaveLength(3);
         await cache.get(ring, home);
         expect(reads).toHaveLength(4);
-        await expect(cache.get(join(outside, 'secret.step'), home)).rejects.toMatchObject({ status: 403 });
+        expect(await cache.get(join(outside, 'secret.step'), home)).toBeNull();
     });
 });
 
@@ -197,26 +194,40 @@ describe('places', () => {
         ]);
     });
 
-    it('keeps pinned, recent and last folders in the settings, inside home only', async () => {
+    it('adds the Windows folders and drives under WSL', async () => {
+        const mounts = join(root, 'mnt');
+        for (const dir of ['c/Users/home/Desktop', 'c/Users/home/Downloads', 'c/Users/Public/Desktop', 'c/Users/other', 'd', 'wsl']) {
+            mkdirSync(join(mounts, dir), { recursive: true });
+        }
+        const own = [{ id: 'home', name: 'Home', path: home }, { id: 'downloads', name: 'Downloads', path: join(home, 'Downloads') }];
+        // The Windows user named as the Linux one; a folder the Linux home has stays.
+        expect(await windowsPlaces(home, own, mounts)).toEqual([
+            ...own, { id: 'desktop', name: 'Desktop', path: join(mounts, 'c/Users/home/Desktop') },
+            { id: 'drive-c', name: 'C: drive', path: join(mounts, 'c') }, { id: 'drive-d', name: 'D: drive', path: join(mounts, 'd') },
+        ]);
+        expect(await windowsPlaces(home, own, join(root, 'nothing'))).toEqual(own);
+    });
+
+    it('keeps pinned, recent and last folders in the settings, outside home too', async () => {
         const settings = new SettingsStore(join(data, 'places-settings.json'));
         const app = Fastify();
         registerFileRoutes(app, settings, async () => home);
         const put = async (body: unknown) => (await app.inject({ method: 'PUT', url: '/api/files/places', payload: body as object })).json() as PlacesAnswer;
-        let answer = await put({ favourites: [join(home, 'parts'), outside, join(home, 'gone'), join(home, 'parts', 'sub')], last: join(home, 'parts') });
-        expect(answer.favourites).toEqual([join(home, 'parts'), join(home, 'parts', 'sub')]);
+        let answer = await put({ favourites: [join(home, 'parts'), outside, join(home, 'gone')], last: join(home, 'parts') });
+        expect(answer.favourites).toEqual([join(home, 'parts'), outside]);
         expect(answer.last).toBe(join(home, 'parts'));
         await rememberImportFolder(settings, join(home, 'parts', 'cube.stl'), home);
         await rememberImportFolder(settings, join(home, 'parts', 'sub', '..', 'ring.SLDPRT'), home);
         await rememberImportFolder(settings, join(outside, 'secret.step'), home);
         answer = (await app.inject({ method: 'GET', url: '/api/files/places' })).json() as PlacesAnswer;
-        expect(answer.recent).toEqual([join(home, 'parts')]);
+        expect(answer.recent).toEqual([outside, join(home, 'parts')]);
         expect(answer.standard.map((p) => p.id)).toEqual(['home', 'desktop', 'documents', 'downloads']);
         answer = await put({ forget: join(home, 'parts') });
-        expect(answer.recent).toEqual([]);
+        expect(answer.recent).toEqual([outside]);
         expect(settings.get().files.favourites).toHaveLength(2);
-        // A last folder outside home is not taken.
         answer = await put({ last: outside });
-        expect(answer.last).toBe(join(home, 'parts'));
+        expect(answer.last).toBe(outside);
+        answer = await put({ last: join(home, 'parts') });
         expect((await app.inject({ method: 'PUT', url: '/api/files/places', payload: { favourites: 'x' } })).statusCode).toBe(400);
         // The browser opens at the last folder, or at home once that is gone.
         expect((await app.inject({ method: 'GET', url: '/api/files/list?last=1' })).json().path).toBe(join(home, 'parts'));
@@ -225,13 +236,13 @@ describe('places', () => {
         await app.close();
     });
 
-    it('answers listings and previews over HTTP, refusing what is outside home', async () => {
+    it('answers listings and previews over HTTP', async () => {
         const app = Fastify();
         registerFileRoutes(app, new SettingsStore(join(data, 'http-settings.json')), async () => home);
         const list = await app.inject({ method: 'GET', url: `/api/files/list?path=${encodeURIComponent(join(home, 'parts'))}&all=1` });
         expect(list.statusCode).toBe(200);
         expect(list.json().entries.some((e: { name: string }) => e.name === 'notes.txt')).toBe(true);
-        expect((await app.inject({ method: 'GET', url: `/api/files/list?path=${encodeURIComponent(outside)}` })).statusCode).toBe(403);
+        expect((await app.inject({ method: 'GET', url: `/api/files/list?path=${encodeURIComponent(outside)}` })).statusCode).toBe(200);
         const png = await app.inject({ method: 'GET', url: `/api/files/preview?path=${encodeURIComponent(join(home, 'parts', 'button.sldprt'))}` });
         expect(png.statusCode).toBe(200);
         expect(png.headers['content-type']).toBe('image/png');
@@ -265,10 +276,9 @@ describe('import by path', () => {
         const step = store.get().parts.find((p) => p.id === answer.parts[0])?.features?.[0] as { file: { asset: string; name: string } };
         expect(step.file.name).toBe('cube.stl');
         expect(Buffer.from(readImportAsset(step.file.asset)).equals(Buffer.from(tinyStl()))).toBe(true);
-        // Refused: outside home, through a link out of it, a folder, a missing file. Nothing is imported.
+        // Refused: a folder, a missing file, a relative path. Nothing is imported.
         const parts = store.get().parts.length;
-        for (const [path, status] of [[join(outside, 'secret.step'), 403], [join(home, 'parts', 'secret-link.step'), 403],
-            [join(home, 'parts'), 400], [join(home, 'parts', 'none.stl'), 404], ['parts/cube.stl', 400]] as const) {
+        for (const [path, status] of [[join(home, 'parts'), 400], [join(home, 'parts', 'none.stl'), 404], ['parts/cube.stl', 400]] as const) {
             const refused = await send({ name: 'x.step', path });
             expect(refused.statusCode, path).toBe(status);
         }

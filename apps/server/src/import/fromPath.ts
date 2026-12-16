@@ -1,5 +1,5 @@
 // Reading a file to import from this machine's disk instead of an upload: File > Import's own file browser sends the
-// path (home folder only), the assistant's import_file tool any absolute path.
+// path (~ for home), as the assistant's import_file tool does.
 
 import { promises as fs } from 'node:fs';
 import { basename } from 'node:path';
@@ -23,7 +23,7 @@ export async function readImportFile(full: string): Promise<{ filename: string; 
 }
 
 /**
- * Imports the file at `path` (resolved through links, and only inside the home folder) as an upload of it would be:
+ * Imports the file at `path` (resolved through links) as an upload of it would be:
  * the same job, options and report. Throws FileAccessError for a path refused or not found.
  */
 export async function importFromPath(store: ProjectStore, kernel: Pick<CadKernel, 'importFile'>, path: string,

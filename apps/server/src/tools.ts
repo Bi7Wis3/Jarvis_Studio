@@ -783,7 +783,7 @@ export function createTools(store: ProjectStore): StudioTool[] {
         },
         {
             name: 'project_open',
-            description: 'Opens a saved project by name, or a .jarvis file by path (File > Open; home folder only): the file '
+            description: 'Opens a saved project by name, or a .jarvis file by path (File > Open): the file '
                 + 'becomes a new project in the studio under a free name, or, when a project came from that same file and '
                 + 'it has not changed since, the studio switches to that project.',
             schema: {

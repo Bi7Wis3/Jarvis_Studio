@@ -137,7 +137,7 @@ export function jarvisFileTools(store: ProjectStore, host: JarvisToolHost = {}):
     return [
         {
             name: 'project_save_as',
-            description: 'Saves the open project to a .jarvis file on this computer (home folder only; ".jarvis" is added to '
+            description: 'Saves the open project to a .jarvis file on this computer (".jarvis" is added to '
                 + 'a name without it): the project and every file it uses (imported files, pictures) in one file that File > '
                 + 'Open or project_open with a path opens again, on this or another machine. mode "copy" (default, Save as '
                 + 'copy and continue): the open project stays open and remembers the file, so project_save writes it again; '

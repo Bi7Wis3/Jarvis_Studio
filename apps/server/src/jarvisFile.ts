@@ -1,8 +1,8 @@
 // File > Save As, Save and Open of the studio's own file (.jarvis, jarvisFormat.ts): the open project and every asset
-// it uses written to a file in the home folder (atomically: a temporary file beside it, then renamed over it), and a
+// it uses written to a file (atomically: a temporary file beside it, then renamed over it), and a
 // file opened as a new project in projects/ with its assets copied to projects/assets (shared by id). The project
 // remembers the file in `jarvisFile` (path and SHA-256 of the file's bytes), which is never written into a file.
-// Paths follow the file browser's rules (files.ts): home folder only, resolved through links first.
+// Paths follow the file browser's rules (files.ts): any folder, resolved through links first.
 
 import { randomBytes } from 'node:crypto';
 import {
@@ -11,7 +11,7 @@ import {
 import { homedir } from 'node:os';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import type { Part, Project } from '@jarvis/core';
-import { FileAccessError, inside } from './files.js';
+import { FileAccessError } from './files.js';
 import { hasImportAsset, importAssetPath, saveImportAsset } from './import/assets.js';
 import { extensionOf, importerFor } from './import/registry.js';
 import {
@@ -82,17 +82,14 @@ function givenPath(path: string, home: string): string {
     return resolve(given);
 }
 
-/** The real path (links followed) of something that exists, refused outside home. */
-function realInHome(path: string, home: string): string {
+/** The real path (links followed) of something that exists. */
+function realPathOf(path: string): string {
     let real: string;
     try {
         real = realpathSync(path);
     } catch (error) {
         throw new FileAccessError(code(error) === 'EACCES' ? `${path} cannot be read (EACCES).` : `${path} does not exist.`,
             code(error) === 'EACCES' ? 403 : 404);
-    }
-    if (!inside(real, home)) {
-        throw new FileAccessError('Only files in your home folder can be saved or opened here.', 403);
     }
     return real;
 }
@@ -107,7 +104,7 @@ export interface SaveTarget {
     mode?: number;
 }
 
-/** Where a save goes: the folder must exist in home; ".jarvis" is added to a name without it. */
+/** Where a save goes: the folder must exist; ".jarvis" is added to a name without it. */
 export function saveTarget(path: string, home: string): SaveTarget {
     if (/[/\\]\s*$/.test(path)) {
         throw new FileAccessError('Give a file name, not only a folder.', 400);
@@ -123,14 +120,14 @@ export function saveTarget(path: string, home: string): SaveTarget {
     if (Buffer.byteLength(name) > 255) {
         throw new FileAccessError('The file name is too long.', 400);
     }
-    const folder = realInHome(dirname(given), home);
+    const folder = realPathOf(dirname(given));
     if (!statSync(folder).isDirectory()) {
         throw new FileAccessError(`${basename(folder)} is not a folder.`, 400);
     }
     let full = join(folder, name);
     let stats = lstatSync(full, { throwIfNoEntry: false });
     if (stats?.isSymbolicLink()) {
-        full = realInHome(full, home);
+        full = realPathOf(full);
         stats = statSync(full);
     }
     if (stats && !stats.isFile()) {
@@ -252,9 +249,9 @@ export interface OpenAnswer {
     warnings: string[];
 }
 
-/** The file of an existing path in home, refused when it is a folder, not a .jarvis file, or too large. */
+/** The file of an existing path, refused when it is a folder, not a .jarvis file, or too large. */
 function openTarget(path: string, home: string): { path: string; size: number; mtime: number } {
-    const file = realInHome(givenPath(path, home), home);
+    const file = realPathOf(givenPath(path, home));
     const stats = statSync(file);
     if (!stats.isFile()) {
         throw new FileAccessError(`${basename(file)} is not a file.`, 400);

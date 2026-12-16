@@ -105,6 +105,9 @@ export async function importIntoProject(store: ProjectStore, kernel: CadKernel, 
     if (importerFor(request.filename)?.format === 'swhistory') {
         return (await import('./swHistory/importHistory.js')).importSwHistory(store, kernel, request);
     }
+    if (importerFor(request.filename)?.format === 'dxf') {
+        return (await import('./dxf/importDxf.js')).importDxf(store, request);
+    }
     const target = request.target && request.target !== 'new' ? store.get().parts.find((p) => p.id === request.target) : null;
     if (request.target && request.target !== 'new' && !target) {
         throw new Error(`No part with id "${request.target}"`);

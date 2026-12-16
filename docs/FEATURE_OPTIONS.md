@@ -407,11 +407,15 @@ Reference geometry
   as in the assembly, or each part once in its own coordinates (Jarvis tool `export_3mf`).
 - [x] Export DXF (R12, mm): a sketch's profiles in its own coordinates, or a picked flat face laid flat in the part's
   axes (outline and holes); lines, arcs and circles exact, other curves as polylines (Jarvis tool `export_dxf`). Not
-  there: DXF/DWG import into a sketch, layers, several faces or sheet metal flat patterns.
+  there: layers, several faces or sheet metal flat patterns.
 - [x] Export history for FreeCAD: a macro that rebuilds each part as a PartDesign Body with its steps and names
   (sketches with relations and dimensions, Pad, Pocket, Revolution, Groove, lofts, pipes, helices, Fillet, Chamfer,
   Thickness, Draft, Hole, Mirrored, patterns, datums, threads as bore and helix ridge); steps FreeCAD cannot express
   come across as solids, and every step is checked against the kernel's body. SolidWorks and Fusion scripts: not yet.
+- [~] DXF import into a sketch (File > Import, the import_file tool): lines, arcs, circles, ellipses, splines, polylines
+  with bulges and exploded blocks, into a new part or the open one; sketch plane (base plane, reference plane or a flat
+  face), offset, position (file origin or centred), unit, scale, merge points closer than. Not there: DWG, binary DXF, a
+  sketch per layer, picking layers, dimensions, text, adding constraints.
 - [~] Import (File > Import, the import_file tool): STEP (.step, .stp) as exact solids, read with OpenCascade in the
   CAD worker, each solid a body placed as in the file; STL (binary and ASCII) as a graphics body (shown, exported in
   STL, no mass, no features) or as solid bodies (one face per facet, one solid per closed piece, Group facets into
@@ -455,13 +459,14 @@ Reference geometry
   from, kept in the settings), breadcrumb path, a virtual list (folders first, natural order), filter by name, Quick
   filter buttons per type in any combination, Show all files, hidden entries, the selected file's preview picture
   (SolidWorks files, .jarvis thumbnails), size and date; arrows, Enter, Backspace and double click. Opens at the last
-  folder used. The server reads the picked file by its path (no upload), home folder only. The system dialog stays as
+  folder used. The server reads the picked file by its path (no upload), from any folder it can read; under WSL the
+  Windows Desktop, Documents, Downloads and the drives are among the Places. The system dialog stays as
   a link in Import; files can still be dropped on that form. Save mode (Save As): a File name field under the list,
   Replace asked in the panel. Not yet: recent documents (only folders).
 - [x] Project files (.jarvis, docs/FILE_FORMAT.md; SolidWorks Save As, Save, Open and Pack and Go): File > Save As
   (Ctrl+Shift+S) in the left panel with the browser in save mode, File name (".jarvis" added), Mode = Save as copy and
   continue (default) | Save as copy and open, Description, "Replace the existing file?" asked in the panel; written
-  atomically, home folder only. File > Save (Ctrl+S) writes the file the project was last saved to or opened from, or
+  atomically. File > Save (Ctrl+S) writes the file the project was last saved to or opened from, or
   opens Save As. File > Open (Ctrl+O) with a Jarvis quick filter, the selected file's thumbnail, name, Description,
   part count and date; opens it as a new project (assets shared by id), or switches to the project that came from the
   same unchanged file; model files go to the Import form. One ZIP with a manifest (format, version, sizes and

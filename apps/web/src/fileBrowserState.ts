@@ -1,5 +1,5 @@
 // The app's own file browser (fileBrowser.tsx), its state and rules kept apart from the drawing so they can be tested:
-// the folder shown (from the server's /api/files routes, home folder only), the name filter and the quick filters by
+// the folder shown (from the server's /api/files routes), the name filter and the quick filters by
 // type (SolidWorks Open dialog: any combination; none on shows every type the tool reads), the selection and what each
 // key does, and the places (Home, Desktop, Documents, Downloads, pinned and recent folders).
 
@@ -75,14 +75,12 @@ export function visibleEntries(entries: FileEntry[], view: BrowserView, filters:
 
 export const joinPath = (folder: string, name: string): string => (folder.endsWith('/') ? `${folder}${name}` : `${folder}/${name}`);
 
-/** The path from home as breadcrumb steps: Home first. */
+/** The path as breadcrumb steps: from Home inside it, else from the top of the disk. */
 export function crumbs(path: string, home: string): { name: string; path: string }[] {
-    const out = [{ name: 'Home', path: home }];
-    if (path === home || !path.startsWith(`${home}/`)) {
-        return out;
-    }
-    let at = home;
-    for (const part of path.slice(home.length + 1).split('/').filter(Boolean)) {
+    const inHome = path === home || path.startsWith(`${home}/`);
+    const out = inHome ? [{ name: 'Home', path: home }] : [{ name: 'Computer', path: '/' }];
+    let at = inHome ? home : '/';
+    for (const part of path.slice(inHome ? home.length : 0).split('/').filter(Boolean)) {
         at = joinPath(at, part);
         out.push({ name: part, path: at });
     }

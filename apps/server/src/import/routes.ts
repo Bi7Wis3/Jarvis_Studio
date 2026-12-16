@@ -1,6 +1,6 @@
 // HTTP side of File > Import: the formats the form offers, and the upload. The file comes as the raw request body;
 // its name and the options come in the x-import header (URI-encoded JSON). A file picked in the form's own file browser
-// comes as its path instead (no body): the server reads it from the disk, home folder only.
+// comes as its path instead (no body): the server reads it from the disk.
 
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';

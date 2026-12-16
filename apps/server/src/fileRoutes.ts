@@ -1,11 +1,12 @@
 // HTTP side of the app's own file browser (files.ts): GET /api/files/list, GET /api/files/preview, and the browser's
 // places (GET and PUT /api/files/places), whose pinned and recent folders are kept in the studio's settings.
 
+import { homedir } from 'node:os';
 import { dirname } from 'node:path';
 import type { FastifyInstance } from 'fastify';
 import { MAX_FAVOURITE_FOLDERS, MAX_RECENT_FOLDERS, type FileSettings } from '@jarvis/core/settings';
 import {
-    existingFolders, FileAccessError, homeFolder, listFolder, PreviewCache, resolveInHome, standardPlaces, type Place,
+    existingFolders, FileAccessError, homeFolder, listFolder, PreviewCache, resolveInHome, standardPlaces, windowsPlaces, type Place,
 } from './files.js';
 import type { SettingsStore } from './settings.js';
 
@@ -45,7 +46,7 @@ export async function rememberImportFolder(settings: SettingsStore, filePath: st
 async function places(settings: SettingsStore, home: string): Promise<PlacesAnswer> {
     const files = settings.get().files;
     const [standard, favourites, recent, last] = await Promise.all([
-        standardPlaces(home),
+        standardPlaces(home).then((own) => (process.env.WSL_DISTRO_NAME && own[0]?.path === homedir() ? windowsPlaces(home, own) : own)),
         existingFolders(files.favourites, home),
         existingFolders(files.recentFolders, home),
         existingFolders(files.lastFolder ? [files.lastFolder] : [], home),
@@ -92,7 +93,7 @@ export function registerFileRoutes(app: FastifyInstance, settings: SettingsStore
     app.get('/api/files/places', async () => places(settings, await home()));
 
     // { favourites?: string[], last?: string, forget?: string }: pinned folders (the whole list), the folder the
-    // browser is in, a recent folder to remove. Folders outside home or no longer there are dropped.
+    // browser is in, a recent folder to remove. Folders no longer there are dropped.
     app.put('/api/files/places', async (request, reply) => {
         const body = (request.body ?? {}) as { favourites?: unknown; last?: unknown; forget?: unknown };
         const root = await home();

@@ -19,7 +19,8 @@ export function importFileTool(store: ProjectStore, host: { kernel: CadKernel })
             + 'Imported step (Imported1; STL Graphics1 for a mesh shown as a graphics body) at the top of a new part, or '
             + 'appended to an existing part, and later features (fillets, cuts) work on its solid bodies. STEP and IGES keep '
             + 'exact solids; an STL comes in as a graphics body unless options.meshAs is "solid" (one face per facet, '
-            + 'closed meshes only). Files are taken as Z up and turned to the studio\'s Y up unless options.up is "y".',
+            + 'closed meshes only). Files are taken as Z up and turned to the studio\'s Y up unless options.up is "y". '
+            + 'A DXF comes in as a sketch step (options.sketch: plane, offset, scale, place), ready to extrude or cut with.',
         schema: {
             path: z.string().describe('Absolute path of the file (~ for the home folder)'),
             target: z.string().optional().describe('"new" (default): new part(s); or the id of the part to add the bodies to'),

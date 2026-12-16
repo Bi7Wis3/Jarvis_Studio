@@ -1,10 +1,10 @@
 // The app's own file browser (File > Import, Open and Save As): folder listings and the preview pictures files carry,
-// for the owner's home folder only and read only (writing a .jarvis file is jarvisFile.ts, with the same rules). Every
-// path is resolved through its symlinks first and refused when it ends up outside home.
+// for every folder on this machine the owner can read, and read only (writing a .jarvis file is jarvisFile.ts). It
+// starts in the home folder. hostGuard.ts keeps web pages from elsewhere away from it.
 
-import { promises as fs, realpathSync, statSync, type Dirent, type Stats } from 'node:fs';
+import { promises as fs, statSync, type Dirent, type Stats } from 'node:fs';
 import { homedir } from 'node:os';
-import { basename, dirname, extname, isAbsolute, join, resolve, sep } from 'node:path';
+import { basename, dirname, extname, isAbsolute, join, resolve } from 'node:path';
 import { readContainer } from './import/sldprt/container.js';
 import { importerFor } from './import/registry.js';
 import { EXTENSION as JARVIS_EXTENSION, thumbnailOf } from './jarvisFormat.js';
@@ -20,7 +20,7 @@ export interface FileEntry {
     format?: string;
     /** The file carries a preview picture (by its type; whether it really has one shows when it is asked for). */
     preview?: true;
-    /** A symbolic link (to a place inside home). */
+    /** A symbolic link. */
     link?: true;
 }
 
@@ -28,11 +28,11 @@ export interface FolderListing {
     /** The folder, resolved. */
     path: string;
     home: string;
-    /** The folder above, or null at home. */
+    /** The folder above, or null at the top of the disk. */
     parent: string | null;
     /** Folders first, then files, each in natural order (2 before 10, case ignored). */
     entries: FileEntry[];
-    /** Entries left out: hidden ones (unless asked for), files the studio cannot import (unless all are asked for), links out of home. */
+    /** Entries left out: hidden ones (unless asked for), files the studio cannot import (unless all are asked for), broken links. */
     skipped: number;
 }
 
@@ -66,8 +66,6 @@ export async function homeFolder(): Promise<string> {
     return realHome;
 }
 
-export const inside = (path: string, home: string): boolean => path === home || path.startsWith(home.endsWith(sep) ? home : home + sep);
-
 /** Whether a name is hidden (Unix: a leading dot). */
 export const isHidden = (name: string): boolean => name.startsWith('.');
 
@@ -84,7 +82,7 @@ export function compareEntries(a: Pick<FileEntry, 'name' | 'kind'>, b: Pick<File
 const describe = (error: unknown): string => (error as NodeJS.ErrnoException)?.code ?? (error instanceof Error ? error.message : String(error));
 
 /**
- * The real path of `path` (absolute, or ~ for home; '' is home itself), refused outside home. Throws FileAccessError.
+ * The real path of `path` (absolute, or ~ for home; '' is home itself), links followed. Throws FileAccessError.
  */
 export async function resolveInHome(path: string, home: string, want?: 'folder' | 'file'): Promise<{ path: string; stats: Stats }> {
     const given = path.trim() === '' ? home : path.startsWith('~') ? join(home, path.slice(1)) : path;
@@ -98,9 +96,6 @@ export async function resolveInHome(path: string, home: string, want?: 'folder' 
         const code = (error as NodeJS.ErrnoException).code;
         throw new FileAccessError(code === 'ENOENT' || code === 'ENOTDIR' ? `${given} does not exist.` : `${given} cannot be read (${describe(error)}).`,
             code === 'EACCES' ? 403 : 404);
-    }
-    if (!inside(real, home)) {
-        throw new FileAccessError('Only files in your home folder can be opened here.', 403);
     }
     const stats = await fs.stat(real).catch((error: unknown) => {
         throw new FileAccessError(`${given} cannot be read (${describe(error)}).`, 403);
@@ -139,8 +134,8 @@ async function inBatches<T, R>(items: T[], run: (item: T) => R): Promise<R[]> {
 }
 
 /**
- * Lists a folder in home. Hidden entries and files of other types are dropped by name before anything is read, so only
- * the entries shown are stat'ed. Links are followed and kept only when they lead to a place inside home.
+ * Lists a folder. Hidden entries and files of other types are dropped by name before anything is read, so only
+ * the entries shown are stat'ed. Links are followed.
  */
 export async function listFolder(path: string, home: string, options: ListOptions = {}): Promise<FolderListing> {
     const formatOf = options.formatOf ?? importFormat;
@@ -167,9 +162,6 @@ export async function listFolder(path: string, home: string, options: ListOption
     const entries = (await inBatches(wanted, ({ dirent, format }): FileEntry | null => {
         const full = join(folder.path, dirent.name);
         try {
-            if (dirent.isSymbolicLink() && !inside(realpathSync(full), home)) {
-                return null;
-            }
             const stats = statSync(full);
             const kind = stats.isDirectory() ? 'folder' : stats.isFile() ? 'file' : null;
             if (!kind || (kind === 'file' && !format && !options.all)) {
@@ -192,7 +184,7 @@ export async function listFolder(path: string, home: string, options: ListOption
         skipped += entries.length - MAX_ENTRIES;
         entries.length = MAX_ENTRIES;
     }
-    return { path: folder.path, home, parent: folder.path === home ? null : dirname(folder.path), entries, skipped };
+    return { path: folder.path, home, parent: dirname(folder.path) === folder.path ? null : dirname(folder.path), entries, skipped };
 }
 
 // ---- Preview pictures ------------------------------------------------------------------------------------------
@@ -232,7 +224,7 @@ export class PreviewCache {
         return this.cache.size;
     }
 
-    /** The preview of a file in home (resolved and checked here), or null when it carries none. */
+    /** The preview of a file (resolved and checked here), or null when it carries none. */
     async get(path: string, home: string): Promise<Uint8Array | null> {
         const file = await resolveInHome(path, home, 'file');
         const modified = file.stats.mtimeMs;
@@ -294,7 +286,32 @@ export async function standardPlaces(home: string): Promise<Place[]> {
     return found.filter((p): p is Place => !!p);
 }
 
-/** The folders of a list that are still there (in home), resolved; the others are left out. */
+/**
+ * Under WSL: the Windows drives, and the Windows user's Desktop, Documents and Downloads for those the Linux home lacks.
+ * The Windows user is the one named as the Linux user, or the only one there is.
+ */
+export async function windowsPlaces(home: string, standard: Place[], mounts = '/mnt'): Promise<Place[]> {
+    const drives = (await fs.readdir(mounts).catch(() => [])).filter((d) => /^[a-z]$/.test(d)).sort();
+    if (!drives.includes('c')) {
+        return standard;
+    }
+    const users = join(mounts, 'c', 'Users');
+    const named = join(users, basename(home));
+    const others = (await fs.readdir(users, { withFileTypes: true }).catch(() => []))
+        .filter((u) => u.isDirectory() && !/^(public|default|default user|all users|administrator)$/i.test(u.name));
+    const user = (await existingFolders([named], home))[0] ?? (others.length === 1 ? join(users, others[0].name) : null);
+    const out = [...standard];
+    for (const name of user ? ['Desktop', 'Documents', 'Downloads'] : []) {
+        const id = name.toLowerCase();
+        const [path] = out.some((p) => p.id === id) ? [] : await existingFolders([join(user!, name)], home);
+        if (path) {
+            out.push({ id, name, path });
+        }
+    }
+    return [...out, ...drives.map((d) => ({ id: `drive-${d}`, name: `${d.toUpperCase()}: drive`, path: join(mounts, d) }))];
+}
+
+/** The folders of a list that are still there, resolved; the others are left out. */
 export async function existingFolders(paths: string[], home: string): Promise<string[]> {
     const found = await Promise.all(paths.map((p) => resolveInHome(p, home, 'folder').then((f) => f.path, () => null)));
     return found.filter((p, i): p is string => !!p && found.indexOf(p) === i);

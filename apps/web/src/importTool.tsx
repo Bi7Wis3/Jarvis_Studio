@@ -5,10 +5,13 @@
 
 import { useEffect, useMemo, useRef, useState, type DragEvent } from 'react';
 import { create } from 'zustand';
-import type { Feature } from '@jarvis/core';
-import { DEFAULT_IMPORT_OPTIONS, IMPORT_UNIT_NAMES, IMPORT_UNITS, type ImportOptions } from '@jarvis/core/imported';
+import type { Feature, SketchPlane } from '@jarvis/core';
+import { DEFAULT_DXF_OPTIONS, DEFAULT_IMPORT_OPTIONS, IMPORT_UNIT_NAMES, IMPORT_UNITS, type ImportOptions } from '@jarvis/core/imported';
 import { FileBrowser, type PickedFile, type QuickFilter } from './fileBrowser';
 import { loadPlaces, useFileBrowser } from './fileBrowserState';
+import { pickItems } from './pickField';
+import { evaluate } from './sketchGeometry';
+import { planeForFace } from './sketchMath';
 import { refit, setWorkspace } from './state';
 import type { Ctx, Field, PopupApi, Result, ToolDef, Values } from './toolDefs';
 import './importTool.css';
@@ -64,8 +67,8 @@ function formatOf(name: string): Format | null {
 const editedStep = (ctx: Ctx): Extract<Feature, { op: 'import' }> | null => (ctx.edit?.feature?.op === 'import' ? ctx.edit.feature : null);
 
 /** Quick filter buttons in the file browser, one per format the server reads, in the SolidWorks dialog's order. */
-const QUICK_ORDER = ['step', 'iges', 'stl', 'sldprt', 'swhistory'];
-const QUICK_LABELS: Record<string, string> = { step: 'STEP', iges: 'IGES', stl: 'STL', sldprt: 'SolidWorks', swhistory: 'SolidWorks history' };
+const QUICK_ORDER = ['step', 'iges', 'stl', 'dxf', 'sldprt', 'swhistory'];
+const QUICK_LABELS: Record<string, string> = { step: 'STEP', iges: 'IGES', stl: 'STL', dxf: 'DXF', sldprt: 'SolidWorks', swhistory: 'SolidWorks history' };
 
 export function quickFilters(formats: Format[] | null): QuickFilter[] {
     const rank = (f: Format) => (QUICK_ORDER.includes(f.format) ? QUICK_ORDER.indexOf(f.format) : QUICK_ORDER.length);
@@ -254,7 +257,27 @@ function upload(file: File | null, meta: Record<string, unknown>): Promise<Answe
     });
 }
 
+const isDxf = (v: Values): boolean => /\.dxf$/i.test(String(v.file ?? ''));
+
+/** The plane a DXF's sketch goes on: a base plane or reference plane, or the flat face picked (the open part only). */
+function dxfPlane(v: Values): { plane: SketchPlane; offset: number } | null {
+    if (v.plane !== 'face') {
+        const id = String(v.plane);
+        return { plane: id === 'top' || id === 'front' || id === 'right' ? id : { planeRef: id }, offset: 0 };
+    }
+    const face = pickItems(v.face)[0];
+    return face?.kind === 'face' && face.normal ? planeForFace(face.normal, face.at) : null;
+}
+
 function optionsOf(v: Values): ImportOptions {
+    if (isDxf(v)) {
+        const { plane, offset } = dxfPlane(v)!;
+        return {
+            ...(v.dxfUnit === 'file' ? {} : { unit: v.dxfUnit as ImportOptions['unit'] }),
+            sketch: { plane, offset: offset + (evaluate(String(v.offset)) ?? 0), scale: evaluate(String(v.scale)) ?? 1, place: v.place === 'centre' ? 'centre' : 'file',
+                merge: Number(v.merge) || 0 },
+        };
+    }
     const tolerance = Number(v.tolerance);
     return {
         up: v.up === 'y' ? 'y' : 'z',
@@ -275,6 +298,17 @@ async function runImport(v: Values, ctx: Ctx): Promise<Result> {
     }
     if (v.customTolerance && !(Number(v.tolerance) > 0)) {
         return { text: 'The curve tolerance must be a number greater than 0.', isError: true };
+    }
+    if (isDxf(v)) {
+        if (step) {
+            return { text: 'A DXF comes in as a sketch: it cannot replace an imported body.', isError: true };
+        }
+        if (!dxfPlane(v)) {
+            return { text: 'Pick the flat face the sketch goes on.', isError: true };
+        }
+        if (!((evaluate(String(v.scale)) ?? 0) > 0)) {
+            return { text: 'The scale must be a number greater than 0.', isError: true };
+        }
     }
     const target = step ? ctx.edit!.partId : String(v.target ?? 'new');
     // A file picked in the browser is read by the server from its path: nothing is sent.
@@ -305,9 +339,13 @@ const opts = (...pairs: [string, string][]) => pairs.map(([value, label]) => ({ 
 
 function fields(ctx: Ctx): Field[] {
     const step = editedStep(ctx);
-    const open: [string, string][] = ctx.part && !ctx.part.instanceOf ? [[ctx.part.id, `${ctx.part.name} (adds bodies)`]] : [];
+    const open: [string, string][] = ctx.part && !ctx.part.instanceOf ? [[ctx.part.id, `${ctx.part.name} (adds to it)`]] : [];
     // Until a mesh file is chosen the form shows the options of exact files (STEP and IGES have the same ones).
-    const isStep = (v: Values) => !v.mesh;
+    const isStep = (v: Values) => !v.mesh && !isDxf(v);
+    // Faces and reference planes are those of the open part.
+    const intoOpen = (v: Values) => isDxf(v) && v.target !== 'new';
+    const planes = (ctx.part?.features ?? []).filter((f) => f.op === 'plane' && !f.suppressed).map((f): [string, string] => [f.id, f.name ?? f.id]);
+    const basePlanes: [string, string][] = [['front', 'Front plane'], ['top', 'Top plane'], ['right', 'Right plane']];
     // A SolidWorks part holds exact solids, always Y up: knitting, curve tolerance, repair and the up axis do not apply.
     const solidWorks = (v: Values) => (v.file ? /\.(sldprt|jarvis-sw\.json)$/i.test(String(v.file)) : step?.file.format === 'sldprt');
     // A SolidWorks history (.jarvis-sw.json, tools/solidworks) is rebuilt as new parts with their own features.
@@ -318,8 +356,19 @@ function fields(ctx: Ctx): Field[] {
             key: 'target', label: 'Part', kind: 'select' as const, section: 'Import into', options: opts(['new', 'A new part'], ...open),
             show: (v: Values) => !history(v),
         }]),
-        { key: 'up', label: 'Up axis of the file', kind: 'select', section: 'Orientation', show: (v) => !solidWorks(v),
+        { key: 'up', label: 'Up axis of the file', kind: 'select', section: 'Orientation', show: (v) => !solidWorks(v) && !isDxf(v),
             options: opts(['z', 'Z up (turned to Y up)'], ['y', 'Y up (kept as it is)']) },
+        { key: 'plane', label: 'Sketch plane', kind: 'select', section: 'Sketch', show: (v) => isDxf(v) && !intoOpen(v), options: opts(...basePlanes) },
+        { key: 'plane', label: 'Sketch plane', kind: 'select', section: 'Sketch', show: intoOpen,
+            options: opts(['face', 'A flat face'], ...basePlanes, ...planes) },
+        { key: 'face', label: 'Face', kind: 'pick', entities: ['face'], flat: true, section: 'Sketch', show: (v) => intoOpen(v) && v.plane === 'face' },
+        { key: 'offset', label: 'Offset from the plane', kind: 'number', unit: 'mm', section: 'Sketch', show: isDxf },
+        { key: 'place', label: 'Position', kind: 'select', section: 'Sketch', show: isDxf,
+            options: opts(['file', 'As in the file, from its origin'], ['centre', 'Centred on the sketch origin']) },
+        { key: 'dxfUnit', label: 'Unit of the file', kind: 'select', section: 'Sketch', show: isDxf,
+            options: [{ value: 'file', label: 'As the file says (else mm)' }, ...(Object.keys(IMPORT_UNITS) as (keyof typeof IMPORT_UNITS)[]).map((u) => ({ value: u, label: IMPORT_UNIT_NAMES[u] }))] },
+        { key: 'scale', label: 'Scale', kind: 'number', step: 0.1, min: 0, section: 'Sketch', show: isDxf },
+        { key: 'merge', label: 'Merge points closer than', kind: 'number', unit: 'mm', step: 0.001, min: 0, section: 'Sketch', show: isDxf },
         { key: 'meshAs', label: 'Import as', kind: 'select', section: 'Mesh', show: (v) => !!v.mesh,
             options: opts(['graphics', 'Graphics body'], ['solid', 'Solid body']) },
         { key: 'groupFacets', label: 'Group facets into faces', kind: 'check', section: 'Mesh', show: (v) => !!v.mesh && v.meshAs === 'solid' },
@@ -329,7 +378,7 @@ function fields(ctx: Ctx): Field[] {
         { key: 'bodiesAsParts', label: 'Import multiple bodies as parts', kind: 'check', section: 'Solid and surface entities',
             show: (v) => !step && v.target === 'new' && isStep(v) && !history(v) },
         { key: 'repair', label: 'Perform full entity check and repair errors', kind: 'check', section: 'Solid and surface entities',
-            show: (v) => !solidWorks(v) },
+            show: (v) => !solidWorks(v) && !isDxf(v) },
         { key: 'customTolerance', label: 'Customize curve tolerance', kind: 'check', section: 'Solid and surface entities', show: exact },
         { key: 'tolerance', label: 'Tolerance', kind: 'number', unit: 'mm', step: 0.001, min: 0, section: 'Solid and surface entities',
             show: (v) => exact(v) && !!v.customTolerance },
@@ -342,6 +391,7 @@ function defaults(ctx: Ctx): Values {
     return {
         file: '', mesh: !!step && (step.file.format === 'stl' || !!step.options?.meshAs), target: 'new',
         up: o.up, meshAs: o.meshAs, groupFacets: o.groupFacets, unit: o.unit, knit: o.knit, bodiesAsParts: o.bodiesAsParts,
+        plane: 'front', face: [], offset: '0', place: DEFAULT_DXF_OPTIONS.place, dxfUnit: 'file', scale: '1', merge: String(DEFAULT_DXF_OPTIONS.merge),
         repair: o.repair, customTolerance: !!step?.options?.tolerance, tolerance: String(step?.options?.tolerance ?? 0.001),
     };
 }
@@ -350,7 +400,7 @@ export const importTool: ToolDef = {
     id: 'import',
     label: 'Import',
     icon: 'import',
-    hint: 'a STEP or STL file, into a new part or the open one',
+    hint: 'a STEP, IGES, STL or DXF file, into a new part or the open one',
     panel: true,
     keepOpen: true,
     width: 320,
@@ -358,12 +408,19 @@ export const importTool: ToolDef = {
     fields,
     defaults,
     applyLabel: 'Import',
+    onChange: (key, v) => {
+        // A face and the planes of the open part do not exist in a new one.
+        if (key === 'target') {
+            return { ...v, plane: v.target === 'new' ? 'front' : 'face', face: [] };
+        }
+    },
     apply: runImport,
     extra: () => (
         <p className="tb-note">
             STEP files keep exact solids (bodies come in placed as in the file; names, colours and the assembly structure
             are not read). An STL is a mesh: a graphics body is shown and exported but cannot take features; as a solid body
-            each facet becomes a face, for closed meshes only. Later features work on the imported solids.
+            each facet becomes a face, for closed meshes only. Later features work on the imported solids. A DXF comes in as a
+            sketch, to extrude or cut with.
         </p>
     ),
 };

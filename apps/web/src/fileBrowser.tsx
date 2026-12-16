@@ -1,7 +1,7 @@
 // The app's own file browser, drawn in a left-panel form in place of the system's file dialog (which is slow to open
 // and not ours): places, a breadcrumb path, the folder's entries (a virtual list: only the rows in view are drawn),
 // a name filter and quick filters by type, and the selected file's preview picture, size and date. Folders and files
-// come from the local server, home folder only (apps/server/src/files.ts). File > Import and Open use it to pick a file;
+// come from the local server (apps/server/src/files.ts). File > Import and Open use it to pick a file;
 // File > Save As (jarvisFileForms.tsx) puts a file name field under the list and asks before replacing a file.
 
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
@@ -37,6 +37,7 @@ const GLYPHS: Record<string, { color?: string; body: ReactNode }> = {
     desktop: { body: <><rect x="3" y="4" width="18" height="12" rx="1.5" /><path d="M9 20h6M12 16v4" /></> },
     documents: { body: <><path d="M6 3h8l4 4v14H6z" /><path d="M14 3v4h4M9 12h6M9 16h6" /></> },
     downloads: { body: <><path d="M12 3v12M7 10l5 5 5-5" /><path d="M4 17v3h16v-3" /></> },
+    drive: { body: <><rect x="3" y="8" width="18" height="9" rx="1.5" /><path d="M6.5 12.5h5M17 12.5h.5" /></> },
     recent: { body: <><circle cx="12" cy="12" r="8.5" /><path d="M12 7.5V12l3 2" /></> },
     pinned: { color: '#e8c36a', body: <path d="M12 3.5l2.6 5.4 5.9.8-4.3 4.1 1 5.8-5.2-2.8-5.2 2.8 1-5.8-4.3-4.1 5.9-.8z" {...FILL} /> },
 };
@@ -55,7 +56,7 @@ const glyphOf = (entry: FileEntry): string => (entry.kind === 'folder' ? 'folder
     : entry.format === 'stl' ? 'mesh' : entry.format === 'jarvis' ? 'project' : entry.format ? 'exact' : 'file');
 
 const TYPE_NAMES: Record<string, string> = {
-    step: 'STEP file', iges: 'IGES file', stl: 'STL mesh', sldprt: 'SolidWorks part', jarvis: 'Jarvis Studio project',
+    step: 'STEP file', iges: 'IGES file', stl: 'STL mesh', dxf: 'DXF drawing', sldprt: 'SolidWorks part', jarvis: 'Jarvis Studio project',
 };
 
 /** A file's type in words: its format's, else its extension's. */
@@ -112,7 +113,7 @@ function PlacesList({ here, go }: { here: string | null; go: (path: string) => v
             <div className="fb-standard">
                 {places.standard.map((p) => (
                     <button type="button" key={p.id} className={p.path === here ? 'here' : ''} onClick={() => go(p.path)} title={p.path}>
-                        <Glyph name={p.id} size={13} />
+                        <Glyph name={p.id.startsWith('drive-') ? 'drive' : p.id} size={13} />
                         <span>{p.name}</span>
                     </button>
                 ))}

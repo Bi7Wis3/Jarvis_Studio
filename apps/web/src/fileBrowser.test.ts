@@ -88,6 +88,8 @@ describe('file browser rules', () => {
             { name: 'Home', path: HOME }, { name: 'Desktop', path: `${HOME}/Desktop` }, { name: '3D Printer', path: `${HOME}/Desktop/3D Printer` },
         ]);
         expect(crumbs(HOME, HOME)).toEqual([{ name: 'Home', path: HOME }]);
+        expect(crumbs('/mnt/c', HOME)).toEqual([{ name: 'Computer', path: '/' }, { name: 'mnt', path: '/mnt' }, { name: 'c', path: '/mnt/c' }]);
+        expect(crumbs('/', HOME)).toEqual([{ name: 'Computer', path: '/' }]);
         expect(sizeText(512)).toBe('512 bytes');
         expect(sizeText(222720)).toBe('218 KB');
         expect(sizeText(3.5 * 1024 * 1024)).toBe('3.5 MB');

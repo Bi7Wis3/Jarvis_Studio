@@ -2,6 +2,8 @@
 // and the options of the Import form. See docs/SOLIDWORKS_REFERENCE.md, Import. The server reads the file
 // (apps/server/src/import) and stores what it read as asset files next to the projects, by content hash.
 
+import type { SketchPlane } from './index';
+
 /** Units a mesh file's numbers can be read in (Mesh files import options, Unit), as millimetres per unit. */
 export const IMPORT_UNITS = { mm: 1, cm: 10, m: 1000, in: 25.4, ft: 304.8 } as const;
 
@@ -34,9 +36,25 @@ export interface ImportOptions {
     up?: 'y' | 'z';
     /** A new part per body instead of one part with several bodies (Import multiple bodies as parts). */
     bodiesAsParts?: boolean;
+    /** DXF files, which come in as a sketch. */
+    sketch?: DxfOptions;
 }
 
-export const DEFAULT_IMPORT_OPTIONS: Required<Omit<ImportOptions, 'tolerance'>> = {
+/** Where and how a DXF's curves go into a sketch. Its unit is ImportOptions.unit; unset: the one the file names, else mm. */
+export interface DxfOptions {
+    plane?: SketchPlane;
+    /** Moves the plane along its normal, mm. */
+    offset?: number;
+    scale?: number;
+    /** 'file': the file's origin on the sketch origin; 'centre': the middle of the drawing. */
+    place?: 'file' | 'centre';
+    /** Merge points closer than, mm. */
+    merge?: number;
+}
+
+export const DEFAULT_DXF_OPTIONS: Required<DxfOptions> = { plane: 'front', offset: 0, scale: 1, place: 'file', merge: 0.001 };
+
+export const DEFAULT_IMPORT_OPTIONS: Required<Omit<ImportOptions, 'tolerance' | 'sketch'>> = {
     meshAs: 'graphics', unit: 'mm', groupFacets: true, repair: false, knit: true, up: 'z', bodiesAsParts: false,
 };
 

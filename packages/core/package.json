@@ -20,6 +20,7 @@
     "./derived": "./src/derived.ts",
     "./curveOffset": "./src/curveOffset.ts",
     "./splines": "./src/splines.ts",
+    "./profileRegions": "./src/profileRegions.ts",
     "./visibility": "./src/visibility.ts",
     "./settings": "./src/settings.ts",
     "./folders": "./src/folders.ts",

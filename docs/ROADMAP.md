@@ -63,7 +63,7 @@ Tree
 - [x] Project / convert model edges into a sketch; intersection curves; sketch on a selected face.
 - [x] Constraints and dimensions: concentric, collinear, pierce, curvature, driven (reference) dimensions, automatic
   relations while drawing, over-constraint diagnosis (SketchXpert).
-- [ ] DXF/SVG import into a sketch.
+- [~] DXF import into a sketch (done); SVG import (not yet).
 
 ## Phase 2: Part modelling parity
 
@@ -101,7 +101,7 @@ Tree
   centre of mass, densities per part material.
 - [x] Section view (up to three planes, caps), draft analysis, curvature colours and zebra stripes, wall-thickness
   analysis. Missing: zonal sections, curvature combs.
-- [x] STL, STEP, 3MF and DXF export; STEP, IGES, STL and SLDPRT import. Missing: DXF/SVG import into a sketch.
+- [x] STL, STEP, 3MF and DXF export; STEP, IGES, STL and SLDPRT import. DXF import into a sketch. Missing: SVG import.
 - [x] 2D drawings: standard/section/detail views, dimensions, GD&T, title block, PDF/DXF export (Drawing workspace,
   see FEATURE_OPTIONS Drawings). Missing: shaded views, aligned/half/offset sections, ordinate and baseline
   dimensions, balloons and BOM tables, DWG.

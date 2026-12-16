@@ -288,15 +288,16 @@ describe('the .jarvis format', () => {
 });
 
 describe('saving to a file', () => {
-    it('writes only inside home, through links that stay in it', () => {
+    it('writes to any folder that is there, through links', () => {
         buildProject(store, 'Paths');
-        expect(() => saveProjectFile(store, { path: join(outside, 'x.jarvis') }, { home })).toThrow('Only files in your home folder can be saved or opened here.');
-        expect(() => saveProjectFile(store, { path: join(home, 'link-out', 'x.jarvis') }, { home })).toThrow('Only files in your home folder');
         expect(() => saveProjectFile(store, { path: 'relative.jarvis' }, { home })).toThrow('Give an absolute path.');
         expect(() => saveProjectFile(store, { path: join(home, 'no such folder', 'x.jarvis') }, { home })).toThrow('does not exist');
         expect(() => saveProjectFile(store, { path: `${docs}/` }, { home })).toThrow('Give a file name, not only a folder.');
         expect(() => saveProjectFile(store, { path: join(docs, '.jarvis') }, { home })).toThrow('Give the file a name.');
         expect(existsSync(join(outside, 'x.jarvis'))).toBe(false);
+        saveProjectFile(store, { path: join(home, 'link-out', 'x.jarvis') }, { home });
+        expect(existsSync(join(outside, 'x.jarvis'))).toBe(true);
+        rmSync(join(outside, 'x.jarvis'));
         // A link in home to a file elsewhere in home is written through.
         writeFileSync(join(home, 'real.jarvis'), 'old');
         symlinkSync(join(home, 'real.jarvis'), join(docs, 'linked.jarvis'));
@@ -390,9 +391,7 @@ describe('opening a file', () => {
         expect(openProjectFile(store, file, { home })).toMatchObject({ switched: true, name: 'Newer' });
     });
 
-    it('refuses files outside home, folders and model files, and reports history problems without refusing', () => {
-        writeFileSync(join(outside, 'away.jarvis'), 'x');
-        expect(() => openProjectFile(store, join(outside, 'away.jarvis'), { home })).toThrow('Only files in your home folder');
+    it('refuses folders and model files, and reports history problems without refusing', () => {
         expect(() => openProjectFile(store, docs, { home })).toThrow('Documents is not a file.');
         writeFileSync(join(docs, 'part.step'), 'ISO-10303-21;');
         expect(() => openProjectFile(store, join(docs, 'part.step'), { home })).toThrow('part.step is a file to import (STEP AP203/AP214), not a Jarvis Studio project: use File > Import.');
@@ -454,7 +453,8 @@ describe('assistant tools and routes', () => {
         expect(again.statusCode).toBe(409);
         expect(again.json()).toMatchObject({ exists: true, path: join(docs, 'http.jarvis') });
         expect((await post('/api/jarvis/save-as', { path: join(docs, 'http.jarvis'), overwrite: true })).statusCode).toBe(200);
-        expect((await post('/api/jarvis/save-as', { path: join(outside, 'http.jarvis') })).statusCode).toBe(403);
+        expect((await post('/api/jarvis/save-as', { path: join(outside, 'http.jarvis') })).statusCode).toBe(200);
+        expect((await post('/api/jarvis/save-as', { path: join(docs, 'http.jarvis'), overwrite: true })).statusCode).toBe(200);
         expect((await post('/api/jarvis/save', {})).statusCode).toBe(200);
         // The folder becomes the first recent one, where the browser opens next.
         expect(settings.get().files.recentFolders[0]).toBe(docs);
