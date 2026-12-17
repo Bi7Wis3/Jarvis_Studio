@@ -331,8 +331,8 @@ Reference geometry
   polygon (3 to 40 sides, inscribed or circumscribed); spline with handles and curvature; ellipse, partial
   ellipse, parabola, conic; text (font, alignment, flip, width factor, along a curve); point.
 - [ ] Trim: power trim, corner, trim away inside, trim away outside, trim to closest; keep trimmed entities as
-  construction; ignore construction geometry. Extend entities. Split entities, joined again by deleting the split
-  point. All on every curve kind. Still open: extending by dragging in Power trim and Trim to closest; trim away
+  construction; ignore construction geometry. Extend entities. Split entities (at a crossing every curve through it,
+  at one shared point), joined again by deleting the split point. All on every curve kind. Still open: extending by dragging in Power trim and Trim to closest; trim away
   inside of a curve between the boundaries that does not cross them; trim away outside extending a curve that
   crosses one boundary only.
 - [x] Offset entities: distance, add dimensions, reverse, select chain, bi-directional, construction geometry

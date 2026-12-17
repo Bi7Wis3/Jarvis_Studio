@@ -255,7 +255,7 @@ const split = editTool({
     icon: 'trim',
     hint: 'split a curve in two at a point',
     fields: [],
-    note: () => <p className="tb-note">Click a curve where it splits; a circle, an ellipse or a closed spline takes two points. The split point can be dimensioned.</p>,
+    note: () => <p className="tb-note">Click a curve where it splits. Where curves cross, all of them split at one shared point. A circle, an ellipse or a closed spline takes two points. The split point can be dimensioned.</p>,
 });
 
 /** In the Modify group, in place of the plain click tools. */

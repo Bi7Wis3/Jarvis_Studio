@@ -8,8 +8,8 @@ import { clampedKnots, type P2 } from '@jarvis/core/curves';
 import { paramOf, pointAt } from '@jarvis/core/curveIntersect';
 import { bezierOver, conicPiece } from '@jarvis/core/curveSplit';
 import { curveOf, pointOf } from './solver';
-import { constraintRefs, extentHeld, newId } from './sketchGeometry';
-import { curveEndIds, curvePointIds, reversedSpline, styleDegree } from './sketchCurves';
+import { addConstraint, constraintRefs, extentHeld, newId } from './sketchGeometry';
+import { curveEndIds, curvePointIds, holdsPoints, mapCurvePoints, reversedSpline, styleDegree } from './sketchCurves';
 import { dropUnusedPoints, geomOfCurve } from './sketchCut';
 
 type Pt = [number, number];
@@ -304,7 +304,53 @@ function retarget(k: SketchConstraint, f: (id: string) => string): SketchConstra
     return out as SketchConstraint;
 }
 
-/** Deleting points: each split point where two parts of one curve meet combines them instead; the rest are left to delete. */
+/**
+ * Joins the pieces of each curve that was split at a point several curves share (a crossing split by Split). A curve
+ * that only ends there keeps its end, held on the joined curve. Null when no two pieces there make one curve.
+ */
+function joinAtCrossing(g: SketchGeometry, point: string): SketchGeometry | null {
+    const p = g.points.find((q) => q.id === point);
+    const ending = (h: SketchGeometry) => h.curves.filter((c) => curveEndIds(c).includes(point));
+    if (!p || ending(g).length < 3) {
+        return null;
+    }
+    let out = g;
+    const whole: string[] = [];
+    for (const a of ending(g)) {
+        for (const b of ending(out)) {
+            if (a.id === b.id || !ending(out).some((c) => c.id === a.id)) {
+                continue;
+            }
+            // The two pieces on a split point of their own, joined there as any split curve is.
+            const own = newId('p', out);
+            const apart: SketchGeometry = {
+                ...out,
+                points: [...out.points, { id: own, u: p.u, v: p.v }],
+                curves: out.curves.map((c) => (c.id === a.id || c.id === b.id ? mapCurvePoints(c, (id) => (id === point ? own : id)) : c)),
+            };
+            const next = joinAtPoint(apart, own);
+            if (next) {
+                out = next;
+                whole.push(out.curves.some((c) => c.id === a.id) ? a.id : b.id);
+                break;
+            }
+        }
+    }
+    if (!whole.length) {
+        return null;
+    }
+    if (!out.curves.some((c) => curvePointIds(c).includes(point))) {
+        return dropUnusedPoints(out, [point]);
+    }
+    for (const curve of whole) {
+        if (holdsPoints(out, curve) && !out.constraints.some((k) => k.kind === 'pointOnCurve' && k.point === point && k.curve === curve)) {
+            out = addConstraint(out, { kind: 'pointOnCurve', point, curve }).g;
+        }
+    }
+    return out;
+}
+
+/** Deleting points: each split point where parts of one curve meet combines them instead; the rest are left to delete. */
 export function joinSplitPoints(g: SketchGeometry, ids: string[]): { g: SketchGeometry; joined: string[] } {
     let out = g;
     const joinedIds: string[] = [];
@@ -312,7 +358,7 @@ export function joinSplitPoints(g: SketchGeometry, ids: string[]): { g: SketchGe
         if (!out.points.some((p) => p.id === id) || curveOf(out, id)) {
             continue;
         }
-        const next = joinAtPoint(out, id);
+        const next = joinAtPoint(out, id) ?? joinAtCrossing(out, id);
         if (next) {
             out = next;
             joinedIds.push(id);

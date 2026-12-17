@@ -5,11 +5,12 @@ import type { SketchGeometry } from '@jarvis/core';
 import { AXIS_U, AXIS_V, curveOf, curveRadius } from '../solver';
 import { curveAt, evaluate, geometryEntities, type Pick } from '../sketchGeometry';
 import {
-    curvePoints, extendAt, mirrorCurves, notForCurve, offsetEntities, offsetPreview, sideDistance, splitAt, trimAt,
+    curvePoints, extendAt, mirrorCurves, notForCurve, offsetEntities, offsetPreview, sideDistance, trimAt,
     type OffsetOptions,
 } from '../sketchEdit';
 import { trimBetween, trimCorner, trimmable } from '../sketchTrim';
-import { closesOnItself, secondSplitPrompt } from '../sketchCut';
+import { secondSplitPrompt } from '../sketchCut';
+import { splitSpot, splitThrough } from '../sketchSplit';
 import { chamferSides, filletCornerAt, filletCornerOf, filletSides, notePick, pickPosition, type ChamferOptions, type FilletCorner } from '../sketchFillet';
 import { dist, round, type NewEntity, type Pt } from '../sketchMath';
 import { cutRefusal } from '../sketchItems';
@@ -201,8 +202,12 @@ export function editHover(s: SketcherState, raw: Pt, tolerance: number): Partial
         }
         case 'mirror':
             return { hover: curveAt(g, raw, tolerance), editPreview: [], editText: null };
-        case 'split':
-            return { hover: drawnCurveAt(g, raw, tolerance), editPreview: [], editText: null };
+        case 'split': {
+            const hover = drawnCurveAt(g, raw, tolerance);
+            const spot = hover && splitSpot(g, hover.id, raw, tolerance);
+            // At a crossing the cursor snaps to it: everything that crosses there splits.
+            return { hover, editPreview: [], editText: null, ...(spot?.crossing ? { cursor: spot.at, snapKind: 'intersection' as const } : {}) };
+        }
         default:
             return {};
     }
@@ -296,25 +301,29 @@ export function editClick(tool: EditTool, raw: Pt, tolerance: number): void {
             if (!pick) {
                 return;
             }
-            const held = cutRefusal(g, pick.id, 'Split');
-            if (held) {
-                set({ message: held });
+            const refused = cutRefusal(g, pick.id, 'Split') ?? notForCurve('Split', curveOf(g, pick.id));
+            if (refused) {
+                set({ message: refused });
                 return;
             }
-            const first = s.trimPicks[0];
-            const circle = closesOnItself(curveOf(g, pick.id));
-            if (circle && (!first || first.id !== pick.id)) {
-                // A circle, ellipse or closed spline takes two split points.
-                set({ trimPicks: [{ id: pick.id, at: raw }], picks: [pick], message: secondSplitPrompt(curveOf(g, pick.id)) });
-                return;
-            }
-            const r = splitAt(g, pick.id, circle ? first.at : raw, circle ? raw : undefined);
+            const r = splitThrough(g, pick.id, splitSpot(g, pick.id, raw, tolerance), s.trimPicks);
             if ('error' in r) {
                 set({ message: r.error });
                 return;
             }
-            if (commit(r.g, { trimPicks: [], picks: [], selection: [{ type: 'point', id: r.point }] })) {
-                set({ message: r.dropped ? `Split; removed ${r.dropped} relation${r.dropped === 1 ? '' : 's'} on the whole line (its length, middle or equal length).` : 'Split.' });
+            // Closed curves here (a circle, an ellipse, a closed spline) wait for their second split point.
+            const waiting = {
+                trimPicks: r.waiting, picks: r.waiting.map((w): Pick => ({ type: 'curve', id: w.id })),
+            };
+            const prompt = r.waiting.length ? secondSplitPrompt(curveOf(g, r.waiting[0].id)) : null;
+            if (!r.point) {
+                set({ ...waiting, message: prompt });
+                return;
+            }
+            if (commit(r.g, { ...waiting, selection: [{ type: 'point', id: r.point }] })) {
+                const done = r.split.length > 1 ? `Split ${r.split.length} curves where they cross, at one shared point` : 'Split';
+                const removed = r.dropped ? `; removed ${r.dropped} relation${r.dropped === 1 ? '' : 's'} on the whole line (its length, middle or equal length)` : '';
+                set({ message: `${done}${removed}.${prompt ? ` ${prompt}` : ''}` });
             }
             return;
         }
