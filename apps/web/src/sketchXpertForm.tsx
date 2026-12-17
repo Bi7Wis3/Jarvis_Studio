@@ -4,9 +4,12 @@
 
 import { useEffect, useMemo, useState } from 'react';
 import type { ToolDef } from './toolDefs';
-import { deleteConstraints, describe, setHighlight, setSuppressed, setTool, useSketcher } from './sketcher';
+import { commitGeometry, deleteConstraints, describe, setHighlight, setSuppressed, setTool, useSketcher } from './sketcher';
 import { constraintRefs, geometryEntities } from './sketchGeometry';
 import { diagnose, sketchProblems, type XpertSolution } from './sketchXpert';
+import { freeParts, joinEnds, unjoinedEnds } from './sketchFreedom';
+import { solveGeometry, solverReady } from './solver';
+import { CURVE_NOUN } from './sketchCurves';
 import { RELATION_NAMES, relationName } from './sketchRelationNames';
 import { PmSection } from './sketchPm';
 import type { NewEntity } from './sketchMath';
@@ -50,6 +53,94 @@ function preview(g: ReturnType<typeof useSketcher.getState>['geometry'], solutio
     }))]);
 }
 
+const dofText = (n: number) => `${n} degree${n === 1 ? '' : 's'} of freedom`;
+
+/** What can still move: each free part of the sketch (point at it to light it up, click to select it), and loose ends. */
+function StillFree() {
+    const g = useSketcher((s) => s.geometry);
+    const dof = useMemo(() => (solverReady() ? solveGeometry(g).dof : -1), [g]);
+    const parts = useMemo(() => freeParts(g), [g]);
+    const ends = useMemo(() => unjoinedEnds(g), [g]);
+    useEffect(() => () => setHighlight([]), []);
+    if (dof <= 0) {
+        return <p className="tb-note">{dof === 0 ? 'The sketch is fully defined.' : 'The sketch could not be worked out.'}</p>;
+    }
+    const nameOf = (part: { curves: string[]; points: string[]; constraints: string[] }) => {
+        const n = part.curves.length;
+        const kind = n === 1 ? g.curves.find((c) => c.id === part.curves[0])?.kind : undefined;
+        const what = kind ? CURVE_NOUN[kind] : n ? `${n} connected curves` : 'point';
+        return `${what[0].toUpperCase()}${what.slice(1)}${part.constraints.length ? '' : ', nothing holds it'}`;
+    };
+    return (
+        <PmSection title="Under defined">
+            <p className="tb-note">
+                {dofText(dof)} left: that many directions and sizes nothing fixes yet (a loose point has 2, a loose line 4). This is
+                no error; the sketch can be used as it is.
+            </p>
+            {ends.length > 0 && (
+                <>
+                    <p className="tb-note">
+                        {ends.length === 1 ? 'In 1 place two curve ends lie' : `In ${ends.length} places curve ends lie`} on each other without being joined.
+                    </p>
+                    <div className="sk-list-actions">
+                        <button
+                            type="button"
+                            className="sk-small"
+                            onMouseEnter={() => setHighlight(ends.flat())}
+                            onMouseLeave={() => setHighlight([])}
+                            onClick={() => {
+                                const r = joinEnds(g);
+                                setHighlight([]);
+                                if (!r.joined) {
+                                    useSketcher.setState({ message: 'Joining these ends would over define the sketch.' });
+                                } else if (commitGeometry(r.g)) {
+                                    useSketcher.setState({ message: `Joined the ends in ${r.joined} place${r.joined === 1 ? '' : 's'}.` });
+                                }
+                            }}
+                        >
+                            Join ends
+                        </button>
+                    </div>
+                </>
+            )}
+            <div className="sk-list">
+                {parts?.map((part) => {
+                    const ids = part.curves.length ? part.curves : part.points;
+                    return (
+                        <button
+                            key={ids[0]}
+                            type="button"
+                            className="sk-row"
+                            title="Click to select it"
+                            onMouseEnter={() => setHighlight(ids)}
+                            onMouseLeave={() => setHighlight([])}
+                            onClick={() => {
+                                setTool('select');
+                                useSketcher.setState({ selection: ids.map((id) => ({ type: part.curves.length ? 'curve' as const : 'point' as const, id })) });
+                            }}
+                        >
+                            <span className="sk-row-text"><b>{nameOf(part)}</b><small>{part.dof} DOF</small></span>
+                        </button>
+                    );
+                })}
+            </div>
+        </PmSection>
+    );
+}
+
+/** Accept: deletes what the solution names, and says what the sketch is then. */
+function accept(g: ReturnType<typeof useSketcher.getState>['geometry'], solution: XpertSolution): void {
+    const names = solution.remove.map((id) => itemName(g, id)).join(', ');
+    preview(g, null);
+    deleteConstraints(solution.remove);
+    const s = useSketcher.getState();
+    if (sketchProblems(s.geometry).ok) {
+        useSketcher.setState({
+            message: `Deleted ${names}. No longer over defined; ${s.dof > 0 ? `${dofText(s.dof)} left, listed in SketchXpert` : 'fully defined'}.`,
+        });
+    }
+}
+
 function SketchXpert() {
     const g = useSketcher((s) => s.geometry);
     const tool = useSketcher((s) => s.tool);
@@ -73,7 +164,8 @@ function SketchXpert() {
     if (problems.ok) {
         return (
             <>
-                <p className="tb-note">The sketch solves and is not over defined: nothing for SketchXpert to do.</p>
+                <p className="tb-note">The sketch solves and is not over defined.</p>
+                <StillFree />
                 <AlwaysOpen />
             </>
         );
@@ -82,8 +174,9 @@ function SketchXpert() {
         <>
             <PmSection title="Message">
                 <p className="tb-note">
-                    {problems.involved.length} relation{problems.involved.length === 1 ? '' : 's'} or dimension{problems.involved.length === 1 ? '' : 's'} over define the sketch
-                    or keep it from solving.
+                    {problems.involved.length
+                        ? 'Part of the sketch is held more than once, or by relations that cannot all be true. Other parts can be under defined at the same time.'
+                        : 'The sketch cannot be solved as it is.'}
                 </p>
                 <div className="sk-list-actions">
                     <button
@@ -104,7 +197,7 @@ function SketchXpert() {
             </PmSection>
             {mode === 'diagnose' && (
                 <PmSection title="Results">
-                    {!results.length && <p className="tb-note">No solution deletes one or two items; use Manual repair.</p>}
+                    {!results.length && <p className="tb-note">No solution found; use Manual repair.</p>}
                     {shown && (
                         <>
                             <div className="sk-list-actions">
@@ -117,10 +210,7 @@ function SketchXpert() {
                                 <button
                                     type="button"
                                     className="sk-small"
-                                    onClick={() => {
-                                        preview(g, null);
-                                        deleteConstraints(shown.remove);
-                                    }}
+                                    onClick={() => accept(g, shown)}
                                 >
                                     Accept
                                 </button>
@@ -159,7 +249,7 @@ export const sketchXpertTool: ToolDef = {
     id: 'sk-sketchxpert',
     label: 'SketchXpert',
     icon: 'sketchxpert',
-    hint: 'find what over defines the sketch, and repair it',
+    hint: 'find what over defines the sketch and repair it, or see what is still free',
     noApply: true,
     panel: true,
     width: 320,

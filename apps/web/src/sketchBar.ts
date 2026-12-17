@@ -24,7 +24,7 @@ export function sketchStatusText(g: SketchGeometry, dof: number, over: boolean):
     if (!drawn) {
         return 'empty';
     }
-    return dof < 0 ? '…' : over ? 'Over defined' : dof === 0 ? 'Fully defined' : `Under defined · ${dof} DOF`;
+    return dof < 0 ? '…' : over ? `Over defined${dof > 0 ? ' · parts still free' : ''}` : dof === 0 ? 'Fully defined' : `Under defined · ${dof} DOF`;
 }
 
 // ---- Discard ---------------------------------------------------------------------------------------------------

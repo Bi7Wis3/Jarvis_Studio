@@ -549,9 +549,11 @@
     border-radius: 4px;
     color: #9fcbff;
     font: 600 10.5px ui-monospace, Menlo, monospace;
+    cursor: pointer;
 }
 
 .sk-dof.done {
+    cursor: default;
     border-color: rgba(242, 245, 249, 0.6);
     color: var(--text);
 }
@@ -682,6 +684,21 @@
 }
 
 .sk-row:hover {
+    background: rgba(255, 209, 102, 0.1);
+}
+
+/* A row that is a button (SketchXpert's list of free parts). */
+button.sk-row {
+    width: 100%;
+    border: 0;
+    background: none;
+    color: inherit;
+    font-family: inherit;
+    text-align: left;
+    cursor: pointer;
+}
+
+button.sk-row:hover {
     background: rgba(255, 209, 102, 0.1);
 }
 

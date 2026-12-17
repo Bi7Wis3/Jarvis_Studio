@@ -15,7 +15,7 @@ import {
 import { constraintRefs, curveAt, pickAt, profilesToGeometry } from './sketchGeometry';
 import { withoutRepeatedLocks } from './sketchLock';
 import { planeFrame, type NewEntity, type Pt } from './sketchMath';
-import { closedSpline, curvePointIds, parabolaFrame, parabolaSegment, splineShapeOf, styleDegree } from './sketchCurves';
+import { closedSpline, curveEndIds, curvePointIds, parabolaFrame, parabolaSegment, splineShapeOf, styleDegree } from './sketchCurves';
 
 type V3 = [number, number, number];
 const sub = (a: V3, b: V3): V3 => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
@@ -75,6 +75,17 @@ export function addModelCurves(base: SketchGeometry, curves: ModelCurve[], o: To
     };
     const points: SketchPoint[] = [];
     const shared: { id: string; p: P2 }[] = [];
+    if (!o.id) {
+        // Curves converted one after another join up: an end of one that is there already is used again, when it is
+        // held (or free) as the new curves are.
+        const locked = modelLocked(base);
+        for (const id of new Set(base.curves.filter((c) => !c.construction === !o.construction && !isModelReference(c.id)).flatMap(curveEndIds))) {
+            const p = base.points.find((q) => q.id === id);
+            if (p && !p.fixed && locked.has(id) === !!o.lock) {
+                shared.push({ id, p: [p.u, p.v] });
+            }
+        }
+    }
     // End points are shared between curves; centres and control vertices are each curve's own.
     const end = (p: P2): string => {
         const hit = shared.find((q) => Math.abs(q.p[0] - p[0]) <= SAME && Math.abs(q.p[1] - p[1]) <= SAME);

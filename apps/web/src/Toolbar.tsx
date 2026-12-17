@@ -305,8 +305,8 @@ function SketchBar({ centre, top, onFinish }: { centre: number; top: number; onF
             <span className={message ? 'sk-message' : notice ? 'sk-notice' : ''} title={hint}>{hint}</span>
             <span
                 className={`sk-dof ${dof === 0 && !over ? 'done' : ''} ${over ? 'over' : ''}`}
-                title={over ? 'Over defined: click to open SketchXpert' : 'Sketch status and degrees of freedom left'}
-                onClick={over ? openSketchXpert : undefined}
+                title={over ? 'Part of the sketch is held more than once: click to repair it with SketchXpert' : dof > 0 ? 'Degrees of freedom left: click to see what is still free' : 'Sketch status'}
+                onClick={over || dof > 0 ? openSketchXpert : undefined}
             >
                 {sketchStatusText(geometry, dof, over)}
             </span>
