@@ -19,6 +19,7 @@ import {
 } from './sketcher';
 import { useSketchModel } from './sketchModel';
 import { forgetPendingPick, modelMenu } from './sketchModelSelect';
+import { linkable, linkCurves } from './sketchLinks';
 import { pickAt, type Pick } from './sketchGeometry';
 import { sketchPointAt } from './SketchDrawing';
 import { planeFrame } from './sketchMath';
@@ -281,9 +282,11 @@ function sketchItems(x: number, y: number): MenuEntry[] {
             clearPieces();
         }
     }
+    const lying = drawing ? [] : linkable(s.geometry, selection.filter((p) => p.type === 'curve').map((p) => p.id));
     return sketchSpaceMenu({
         stage: s.stage, tool: s.tool, geometry: s.geometry, draft: s.draft.length, selection, lastUsed: lastUsedTools(),
         model: drawing ? null : modelMenu(selection, useSketchModel.getState().pendingPick),
+        link: lying.length ? () => linkCurves(lying) : null,
     }, sketchActions);
 }
 

@@ -549,6 +549,7 @@ export function constraintRefs(c: SketchConstraint): string[] {
         case 'fix':
             return [c.point];
         case 'fixRadius':
+        case 'onEdge':
             return [c.curve];
         case 'radius':
         case 'diameter':

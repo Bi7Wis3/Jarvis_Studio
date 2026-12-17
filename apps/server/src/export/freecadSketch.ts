@@ -669,6 +669,9 @@ export function sketchOfGeometry(g: SketchGeometry): FcSketch {
                     relations.push(`('${c.kind === 'radius' ? 'Radius' : 'Diameter'}', ${geo(c.curve)}, ${num(c.value)}${tail})`);
                     break;
                 }
+                case 'onEdge':
+                    skip(c, 'the link to the curve it came from; the curve itself is exported where it is');
+                    break;
                 case 'arcLength':
                 case 'pointAngle':
                 case 'pathLength':

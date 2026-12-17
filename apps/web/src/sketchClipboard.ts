@@ -41,7 +41,7 @@ export function fragmentOf(g: SketchGeometry, ids: string[]): SketchFragment | n
     }
     const own = new Set([...curves.map((c) => c.id), ...pointIds]);
     // Relations to the origin, the axes or the rest of the sketch, and locks, stay behind.
-    const constraints = g.constraints.filter((k) => k.kind !== 'fix' && constraintRefs(k).every((r) => own.has(r)));
+    const constraints = g.constraints.filter((k) => k.kind !== 'fix' && k.kind !== 'onEdge' && constraintRefs(k).every((r) => own.has(r)));
     const corners = [...curves.flatMap((c) => extent(g, c)), ...points.map((p): Pt => [p.u, p.v])];
     const lo: Pt = [Math.min(...corners.map((p) => p[0])), Math.min(...corners.map((p) => p[1]))];
     const hi: Pt = [Math.max(...corners.map((p) => p[0])), Math.max(...corners.map((p) => p[1]))];

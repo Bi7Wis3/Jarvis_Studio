@@ -290,8 +290,8 @@ Reference geometry
   planes, the direction of Convert to extrusion by a click in the view.
 - [x] The model in a sketch: the part's edges and corners (and other sketches' entities) can be picked in the
   Dimension, relation and Select tools and are snapped to; a click only selects one (the sketch keeps it, drawn
-  quietly, only when a relation or dimension uses it); right-click or the Modify toolbar: Convert entities (locked)
-  and Copy as sketch entities (plain, free to edit), for several edges or a face's loops at once; Intersection
+  quietly, only when a relation or dimension uses it); right-click or the Modify toolbar: Convert entities
+  and Copy as sketch entities (each curve fully defined by one On edge relation; follows its source sketch), for several edges or a face's loops at once; Intersection
   curve, Silhouette entities, Pierce point (also of a helix or spiral step: a click on the curve or its chip in the
   form; a selected point goes to the nearest crossing); offset, mirror and pattern direction from model edges. The
   start and end of helix and spiral steps are snapped to. Every edge comes

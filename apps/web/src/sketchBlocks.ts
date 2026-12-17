@@ -621,7 +621,7 @@ export function addRemoveEntities(g: SketchGeometry, insertId: string, add: stri
     // Relations of the added entities among themselves and with the instance become the block's.
     for (const k of g.constraints) {
         const refs = constraintRefs(k);
-        if (k.kind !== 'fix' && refs.some((r) => inBlock.has(r)) && refs.every((r) => blockRef(r) !== null)) {
+        if (k.kind !== 'fix' && k.kind !== 'onEdge' && refs.some((r) => inBlock.has(r)) && refs.every((r) => blockRef(r) !== null)) {
             next.constraints = [...next.constraints, mapConstraint(k, (r) => blockRef(r)!, 1 / insert.scale, make('k'))];
         }
     }

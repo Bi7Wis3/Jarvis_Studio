@@ -183,6 +183,7 @@ export function residual(g: SketchGeometry, k: SketchConstraint): number | null 
             return equidistantResidual(g, k);
         case 'fix':
         case 'fixRadius':
+        case 'onEdge':
             // A lock holds the point or size where it is; nothing to compare against.
             return null;
         case 'distance':

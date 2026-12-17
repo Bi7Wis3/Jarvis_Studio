@@ -523,7 +523,7 @@ const DimensionInput = memo(function DimensionInput({ size }: { size: number }) 
 
 const GLYPHS: Partial<Record<SketchConstraint['kind'], string>> = {
     horizontal: 'H', vertical: 'V', parallel: '∥', perpendicular: '⊥', equal: '=', tangent: 'T', coincident: '●',
-    pointOnCurve: '⊙', midpoint: 'M', symmetric: '⇋', fix: '🔒', fixRadius: '🔒', horizontalPoints: 'H', verticalPoints: 'V',
+    pointOnCurve: '⊙', midpoint: 'M', symmetric: '⇋', fix: '🔒', fixRadius: '🔒', onEdge: '⊂', horizontalPoints: 'H', verticalPoints: 'V',
     concentric: '◎', coradial: '◎=', collinear: '⋯', intersection: '✕',
     pathTangent: 'T', equalSweep: '=', offset: '⫽', equidistant: '⋮',
 };
@@ -573,6 +573,7 @@ function glyphSpots(g: SketchGeometry, c: SketchConstraint, offset: number): Pt[
         case 'verticalPoints':
             return [near(c.a), near(c.b)];
         case 'fixRadius':
+        case 'onEdge':
             return [curveMid(c.curve)].filter(Boolean) as Pt[];
         case 'coincident':
             return [near(c.a)];
@@ -611,6 +612,7 @@ const GLYPH_MEANING: Partial<Record<SketchConstraint['kind'], string>> = {
     symmetric: 'Symmetric: these mirror each other',
     fix: 'Locked: this point cannot move (the Lock tool unlocks it)',
     fixRadius: 'Locked: this circle keeps its radius (the Lock tool unlocks it)',
+    onEdge: 'On edge: this curve stays on the one it was converted or copied from (delete this to free it)',
     horizontalPoints: 'Horizontal: these points stay level',
     verticalPoints: 'Vertical: these points stay one above the other',
     concentric: 'Concentric: these share a centre',

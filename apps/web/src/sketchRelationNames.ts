@@ -6,7 +6,7 @@ import { isModelLock, MODEL_LOCK_NAME, sketchLockSource } from './sketchModel';
 export const RELATION_NAMES: Record<SketchConstraint['kind'], string> = {
     coincident: 'Coincident', horizontal: 'Horizontal', vertical: 'Vertical', parallel: 'Parallel', perpendicular: 'Perpendicular',
     tangent: 'Tangent', equal: 'Equal', pointOnCurve: 'On curve', midpoint: 'Midpoint', symmetric: 'Symmetric', fix: 'Lock',
-    fixRadius: 'Lock radius', horizontalPoints: 'Horizontal', verticalPoints: 'Vertical', concentric: 'Concentric', coradial: 'Coradial',
+    fixRadius: 'Lock radius', onEdge: 'On edge', horizontalPoints: 'Horizontal', verticalPoints: 'Vertical', concentric: 'Concentric', coradial: 'Coradial',
     collinear: 'Collinear', intersection: 'Intersection',
     distance: 'Distance', length: 'Length', angle: 'Angle', radius: 'Radius', diameter: 'Diameter',
     arcLength: 'Arc length', pointAngle: 'Angle', pathLength: 'Path length',
@@ -18,6 +18,9 @@ export const RELATION_NAMES: Record<SketchConstraint['kind'], string> = {
  * from ("Lock: From the model, as it was", "Lock: From Sketch1, as it was"); the rest go by their kind.
  */
 export function relationName(c: SketchConstraint, context: Feature[] = []): string {
+    if (c.kind === 'onEdge') {
+        return c.from ? `On edge: ${context.find((f) => f.id === c.from!.step)?.name ?? c.from.step}` : `On edge: ${MODEL_LOCK_NAME}`;
+    }
     if (isModelLock(c)) {
         return `Lock: ${MODEL_LOCK_NAME}`;
     }

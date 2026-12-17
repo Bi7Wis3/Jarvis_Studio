@@ -12,6 +12,7 @@ import {
 import { holdSplineLengths, measureSplineLength } from './sketchSplineLength';
 import { equationDistances, holdEquations } from './sketchEquationCurve';
 import { afterSolve } from './solverHooks';
+import { edgeHolds, settleOnEdge, type EdgeHold } from './sketchOnEdge';
 import { roomyStart } from './solverMemory';
 import { forSolver, instancesReferred, placePatterns, pullOnOriginal } from './sketchPatternPlace';
 import { offsetPrimitives } from './sketchOffsetRelation';
@@ -199,6 +200,9 @@ function translate(g: SketchGeometry, c: SketchConstraint, temporary = false): S
                 ? [{ ...base, type: 'arc_radius', a_id: cid(c.curve), radius: r }]
                 : [{ ...base, type: 'circle_radius', c_id: cid(c.curve), radius: r }];
         }
+        case 'onEdge':
+            // Held by edgeHolds, all of them together.
+            return [];
         case 'parallel':
             return [{ ...base, type: 'parallel', l1_id: curveId(c.a), l2_id: curveId(c.b) }];
         case 'perpendicular':
@@ -915,7 +919,7 @@ export function solveGeometry(g0: SketchGeometry, drag?: Drag): SolveResult {
     if (drag) {
         drag = { ...drag, targets: pullOnOriginal(g, drag.targets) };
     }
-    let result = solveOnce(g, drag);
+    let result = solveOnEdge(g, drag);
     // A path tangent whose follower moved on to another member of the path is solved again, held by that one.
     let from = g;
     for (let i = 0; i < 3 && result.ok && g.constraints.some((k) => k.kind === 'pathTangent') && !pathContactsSettled(from, result.geometry); i++) {
@@ -951,6 +955,40 @@ function withPatternsPlaced(result: SolveResult, drag?: Drag): SolveResult {
         }
     }
     return out;
+}
+
+/** One hold of an On Edge relation, for the solver. */
+function edgePrimitives(g: SketchGeometry, h: EdgeHold, i: number): SketchPrimitive[] {
+    const id = `${kid(h.by)}:e${i}`;
+    if (h.kind === 'radius') {
+        return curveOf(g, h.curve)?.kind === 'arc' ? [{ id, type: 'arc_radius', a_id: cid(h.curve), radius: h.radius }]
+            : [{ id, type: 'circle_radius', c_id: cid(h.curve), radius: h.radius }];
+    }
+    if (h.kind === 'point') {
+        return [
+            ...(h.axis === 'v' ? [] : [{ id, type: 'coordinate_x', p_id: pid(h.point), x: h.p[0] } as SketchPrimitive]),
+            ...(h.axis === 'u' ? [] : [{ id: `${id}y`, type: 'coordinate_y', p_id: pid(h.point), y: h.p[1] } as SketchPrimitive]),
+        ];
+    }
+    return [
+        { id: `${id}a`, type: 'point', x: h.a[0], y: h.a[1], fixed: true },
+        { id: `${id}b`, type: 'point', x: h.b[0], y: h.b[1], fixed: true },
+        { id: `${id}l`, type: 'line', p1_id: `${id}a`, p2_id: `${id}b` },
+        { id, type: 'point_on_line_pl', p_id: pid(h.point), l_id: `${id}l` },
+    ];
+}
+
+/** Solves, and again while a cut end on a spline source is off it: the solver holds it to the spline's tangent there. */
+function solveOnEdge(g: SketchGeometry, drag?: Drag): SolveResult {
+    let result = solveOnce(g, drag);
+    for (let i = 0; i < 12 && result.ok; i++) {
+        const settled = settleOnEdge(result.geometry);
+        if (settled.off < 1e-9) {
+            return settled.g === result.geometry ? result : { ...result, geometry: settled.g };
+        }
+        result = solveOnce(settled.g, drag);
+    }
+    return result;
 }
 
 /** The solver ran out of memory: it cannot be used again, so a fresh one is started. */
@@ -1010,6 +1048,7 @@ function solveWith(gcs: GcsWrapper, g: SketchGeometry, drag?: Drag): SolveResult
             // A constraint that refers to deleted geometry is skipped.
         }
     }
+    edgeHolds(g).forEach((h, i) => gcs.push_primitives_and_params(edgePrimitives(g, h, i)));
     // Equation driven curves are rigid: their free ends stay as far apart as the equations put them (sketchEquation.ts).
     // (Taken from the sketch as it is: a point held for a drag is still a free end.)
     for (const d of equationDistances(g)) {

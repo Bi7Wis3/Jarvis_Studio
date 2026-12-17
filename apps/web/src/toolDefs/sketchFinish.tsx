@@ -1,7 +1,7 @@
 // Finishing a sketch: the finish panel that saves it as a sketch or turns it into an extrude, cut or revolve.
 
 import { useEffect, useState } from 'react';
-import type { Feature, Part, SketchShape } from '@jarvis/core';
+import type { Feature, Part, Sketch, SketchShape } from '@jarvis/core';
 import { clearEditing, runTool, setWorkspace, useStudio } from '../state';
 import { captureToolCalls, type ToolCall } from '../preview';
 import { RegionPickSession, useRegionPick } from '../regionPick';
@@ -12,6 +12,7 @@ import { closeSketch, currentSketch, finishDefaults, setTool, sketchProfiles, us
 import { axisOptions, axisValue, revolveStepFields, revolveValues } from '../revolveAxis';
 import { askDiscard } from '../sketchBar';
 import { keepSketchUndo } from '../sketcher/undoKeep';
+import { followers } from '../sketchLinks';
 import { fmt, num, opts, attempt, fullPart, PLA_GREY, addPart } from './helpers';
 import {
     cutsInward, type FinishChoice, isBlind, extrudeValues, extrudeFields, extrudeOptions, extrudeExtras, extrudeResets,
@@ -235,7 +236,7 @@ export const finishTool: ToolDef = {
 
         // Editing: write the sketch (and the step's values) back in place, keeping ids and names.
         if (target?.feature?.op === 'sketch') {
-            return done(await runTool('features_update', { partId: target.partId, updates: [{ id: target.feature.id, sketch }] }), target.partId, target.feature.id);
+            return done(await runTool('features_update', { partId: target.partId, updates: withFollowers(target.partId, target.feature.id, sketch, [{ id: target.feature.id, sketch }]) }), target.partId, target.feature.id);
         }
         if (target?.feature) {
             const ref = 'sketchRef' in target.feature ? target.feature.sketchRef : undefined;
@@ -247,7 +248,8 @@ export const finishTool: ToolDef = {
                 Object.assign(fields, extrudeResets(target.feature, fields, op.through));
             }
             const updates = ref ? [{ id: ref, sketch }, { id: target.feature.id, ...fields }] : [{ id: target.feature.id, sketch, ...fields }];
-            return done(await runTool('features_update', { partId: target.partId, updates }), target.partId, ref ?? target.feature.id);
+            return done(await runTool('features_update', { partId: target.partId, updates: withFollowers(target.partId, ref ?? target.feature.id, sketch, updates) }),
+                target.partId, ref ?? target.feature.id);
         }
         if (target?.base) {
             const shape = op.op === 'extrude'
@@ -290,6 +292,15 @@ export const finishTool: ToolDef = {
         return done(await runTool('features_add', { partId: owner!.id, features: steps }), owner!.id, step.id);
     }),
 };
+
+/** The updates with those of the later sketches that are linked to this one (On edge), so one undo takes all back. */
+function withFollowers(partId: string, id: string, sketch: Sketch, updates: Record<string, unknown>[]): Record<string, unknown>[] {
+    const r = followers(fullPart(partId)?.features ?? [], id, sketch);
+    if (r.failed.length) {
+        showError(`${r.failed.join(', ')} could not follow this change (its relations or picked regions no longer fit): open it and check.`);
+    }
+    return [...updates, ...r.updates.map((u) => ({ ...u }))];
+}
 
 /**
  * The calls the finish panel's OK would make, for the live preview: none for a plain sketch (it builds nothing).

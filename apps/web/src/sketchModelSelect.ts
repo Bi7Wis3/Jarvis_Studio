@@ -1,7 +1,7 @@
 // Model edges and vertices in an open sketch, as SolidWorks has them: a click selects one (lit up) so a relation or a
 // dimension can use it, and the sketch changes only when one is made with it (the reference then stays, drawn
-// quietly) or when it is converted. Right-click (or the Modify toolbar): Convert entities (locked where the model
-// is) or Copy as sketch entities (plain entities, free to edit), for the selected edges and vertices, or the face or
+// quietly) or when it is converted. Right-click (or the Modify toolbar): Convert entities
+// or Copy as sketch entities (the same: each entity is held on the one it comes from, sketchOnEdge.ts), for the selected edges and vertices, or the face or
 // edge of the part under the pointer (a face gives its loops).
 
 import type { SketchConstraint, SketchGeometry } from '@jarvis/core';
@@ -9,15 +9,14 @@ import type { ModelCurve, P2 } from '@jarvis/core/projection';
 import { commitGeometry, useSketcher } from './sketcher';
 import { constraintRefs, newId, type Pick } from './sketchGeometry';
 import {
-    addModelCurves, fetchModelSketch, isModelReference, MODEL_LOCK, modelCurveOf, modelTarget, sketchLockSource, useSketchModel,
+    addModelCurves, fetchModelSketch, isModelReference, MODEL_LOCK, modelCurveOf, modelTarget, useSketchModel,
     withoutLooseReferences, type ModelPick,
 } from './sketchModel';
 import { curvePointIds } from './sketchCurves';
+import { openSources } from './sketchLinks';
 import type { MenuEntry } from './menus';
 
 type State = ReturnType<typeof useSketcher.getState>;
-
-export type ConvertMode = 'convert' | 'copy';
 
 // ---- References that nothing uses go again ----------------------------------------------------------------
 
@@ -68,23 +67,12 @@ export function selectedReferences(s: State = useSketcher.getState()): Pick[] {
     return s.selection.filter((x): x is Pick => x.type !== 'constraint' && isModelReference(x.id));
 }
 
-/**
- * Adds the curves and points: locked where they are (convert; curves of another sketch say so in their locks) or
- * free (copy); they become the selection.
- */
-function addToSketch(curves: ModelCurve[], points: P2[], mode: ConvertMode, construction: boolean, from: (string | undefined)[] = []): string | null {
+/** Adds the curves, each held on the one it comes from (On edge), and the points, locked; they become the selection. */
+function addToSketch(curves: ModelCurve[], points: P2[], construction: boolean): string | null {
     const s = useSketcher.getState();
-    const lock = mode === 'convert';
-    // One call per source, so the ends the curves share are shared in the sketch too.
-    const sources = lock ? [...new Set(curves.map((_, i) => from[i]))] : [undefined];
-    let g: SketchGeometry = s.geometry;
-    const made: string[] = [];
-    for (const source of sources) {
-        const these = curves.filter((_, i) => !lock || from[i] === source);
-        const r = addModelCurves(g, these, { lock, construction, ...(source ? { lockFrom: source } : {}) });
-        g = r.g;
-        made.push(...r.ids);
-    }
+    const r = addModelCurves(s.geometry, curves, { construction, onEdge: openSources() });
+    let g = r.g;
+    const made = r.ids;
     const ends = new Set(made.flatMap((id) => {
         const c = g.curves.find((x) => x.id === id);
         return c ? curvePointIds(c) : [];
@@ -97,13 +85,11 @@ function addToSketch(curves: ModelCurve[], points: P2[], mode: ConvertMode, cons
         }
         const id = newId('p', g);
         g = { ...g, points: [...g.points, { id, u: p[0], v: p[1] }] };
-        if (lock) {
-            let n = 1;
-            while (g.constraints.some((c) => c.id === `${MODEL_LOCK}${n}`)) {
-                n++;
-            }
-            g = { ...g, constraints: [...g.constraints, { id: `${MODEL_LOCK}${n}`, kind: 'fix', point: id }] };
+        let n = 1;
+        while (g.constraints.some((c) => c.id === `${MODEL_LOCK}${n}`)) {
+            n++;
         }
+        g = { ...g, constraints: [...g.constraints, { id: `${MODEL_LOCK}${n}`, kind: 'fix', point: id }] };
         pointIds.push(id);
     }
     if (!commitGeometry(g)) {
@@ -120,7 +106,7 @@ function addToSketch(curves: ModelCurve[], points: P2[], mode: ConvertMode, cons
  * Convert entities or Copy as sketch entities for the selected model edges and vertices, each as the entity it is
  * (a line, circle, arc, ellipse... as the kernel found it). Null when done, else what is wrong.
  */
-export function convertSelected(mode: ConvertMode, construction = false): string | null {
+export function convertSelected(construction = false): string | null {
     const s = useSketcher.getState();
     const refs = selectedReferences(s);
     if (!refs.length) {
@@ -128,17 +114,13 @@ export function convertSelected(mode: ConvertMode, construction = false): string
     }
     const g = s.geometry;
     const curves: ModelCurve[] = [];
-    const from: (string | undefined)[] = [];
     const points: P2[] = [];
-    // An entity of another sketch keeps saying where it came from.
-    const sourceOf = (ids: string[]): string | undefined => g.constraints.map((k) => (k.kind === 'fix' && ids.includes(k.point) ? sketchLockSource(k) : null)).find((x) => !!x) ?? undefined;
     for (const ref of refs) {
         if (ref.type === 'curve') {
             const c = g.curves.find((x) => x.id === ref.id);
             const m = c ? modelCurveOf(g, c) : null;
             if (c && m) {
                 curves.push(m);
-                from.push(sourceOf(curvePointIds(c)));
             }
         } else {
             const p = g.points.find((x) => x.id === ref.id);
@@ -147,11 +129,11 @@ export function convertSelected(mode: ConvertMode, construction = false): string
             }
         }
     }
-    return addToSketch(curves, points, mode, construction, from);
+    return addToSketch(curves, points, construction);
 }
 
 /** The same for faces and edges of the part picked on the model: the kernel projects them (a face gives its loops). */
-export async function convertModelPicks(picks: ModelPick[], mode: ConvertMode, construction = false): Promise<string | null> {
+export async function convertModelPicks(picks: ModelPick[], construction = false): Promise<string | null> {
     const target = modelTarget(useSketcher.getState());
     if (!target) {
         return 'This sketch starts a new part: there is no model to take geometry from yet.';
@@ -165,7 +147,7 @@ export async function convertModelPicks(picks: ModelPick[], mode: ConvertMode, c
         if (!model.curves.length) {
             return model.skipped.length ? `It cannot be converted yet: ${model.skipped[0].why}.` : 'That is seen end-on from this plane: nothing to convert.';
         }
-        return addToSketch(model.curves, [], mode, construction);
+        return addToSketch(model.curves, [], construction);
     } catch (e) {
         const text = e instanceof Error ? e.message : String(e);
         return /no longer exists/.test(text) ? 'That edge or face is made after this sketch in the history, so the sketch cannot use it.' : text;
@@ -173,9 +155,9 @@ export async function convertModelPicks(picks: ModelPick[], mode: ConvertMode, c
 }
 
 /** The Modify toolbar buttons with model edges selected: they act at once, as SolidWorks does with a preselection. */
-export function convertNow(mode: ConvertMode): void {
+export function convertNow(): void {
     if (selectedReferences().length) {
-        useSketcher.setState({ message: convertSelected(mode) });
+        useSketcher.setState({ message: convertSelected() });
     }
 }
 
@@ -188,6 +170,7 @@ export interface ModelMenu {
     only: boolean;
 }
 
+const LINKED = 'Bring it into the sketch, held on the line it comes from and following it';
 const say = (text: string | null) => useSketcher.setState({ message: text });
 
 /**
@@ -196,20 +179,20 @@ const say = (text: string | null) => useSketcher.setState({ message: text });
  */
 export function modelMenu(selection: Pick[], pending: ModelPick | null): ModelMenu | null {
     const refs = selection.filter((p) => isModelReference(p.id));
-    const entries = (run: (mode: ConvertMode) => void): MenuEntry[] => [
-        { label: 'Convert entities', icon: 'convert', title: 'Bring it into the sketch where the model is, locked there', onSelect: () => run('convert') },
-        { label: 'Copy as sketch entities', icon: 'copy-model', title: 'Bring it in as plain sketch entities, free to edit', onSelect: () => run('copy') },
+    const entries = (run: () => void): MenuEntry[] => [
+        { label: 'Convert entities', icon: 'convert', title: LINKED, onSelect: () => run() },
+        { label: 'Copy as sketch entities', icon: 'copy-model', title: LINKED, onSelect: () => run() },
     ];
     if (refs.length) {
         const header = refs.length === 1 ? (refs[0].type === 'point' ? 'Model vertex' : 'Model edge') : `${refs.length} model items`;
-        return { header, entries: entries((mode) => say(convertSelected(mode))), only: refs.length === selection.length };
+        return { header, entries: entries(() => say(convertSelected())), only: refs.length === selection.length };
     }
     if (!pending) {
         return null;
     }
     return {
         header: pending.kind === 'face' ? 'Model face' : 'Model edge',
-        entries: entries((mode) => void convertModelPicks([pending], mode).then(say)),
+        entries: entries(() => void convertModelPicks([pending]).then(say)),
         only: true,
     };
 }

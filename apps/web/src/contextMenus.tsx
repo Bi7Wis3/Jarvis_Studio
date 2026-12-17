@@ -480,6 +480,8 @@ export interface SketchMenuState {
     lastUsed: Record<string, string>;
     /** Model edges and vertices selected, or the part's face or edge under the pointer: Convert, Copy (sketchModelSelect.ts). */
     model?: ModelMenu | null;
+    /** Links the selected curves to the earlier sketch they lie on; absent when none does. */
+    link?: (() => void) | null;
 }
 
 export interface SketchMenuActions {
@@ -597,6 +599,7 @@ export function sketchSpaceMenu(s: SketchMenuState, a: SketchMenuActions): MenuE
             SEP,
             // Select chain, paths, reverse endpoint tangent, infinite length (sketchDrawCommands.ts).
             ...(edits ? drawCommandEntries(g, picks, a) : []),
+            edits && s.link ? { label: 'Link to the sketch it came from', icon: 'convert', title: 'These curves lie on an earlier sketch: hold them on it (On edge)', onSelect: s.link } : null,
             edits && curves.length ? trimMenuEntry(a) : null,
             SEP,
             ...(edits ? relations : []).map((r) => ({ label: r.label, icon: `c-${r.id}`, title: r.hint, onSelect: () => a.openTool(`sk-c-${r.id}`) })),

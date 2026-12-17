@@ -9,7 +9,7 @@ import type { SketchGeometry } from '@jarvis/core';
 import type { ModelCurve, ModelSketch } from '@jarvis/core/projection';
 import { curveRadius, loadSolver, measure } from '../solver';
 import { addCircle, EMPTY_GEOMETRY } from '../sketchGeometry';
-import { applyDimension, commitGeometry, setDimText, setTool, sketchClick, useSketcher } from '../sketcher';
+import { applyDimension, commitGeometry, deleteConstraints, setDimText, setTool, sketchClick, useSketcher } from '../sketcher';
 import { addModelCurves, edgesKey, isModelLock, isModelReference, modelTarget, useSketchModel } from '../sketchModel';
 import { selectedReferences } from '../sketchModelSelect';
 import { modelPlaneClick, setModelPicking } from '../sketchModelPick';
@@ -166,7 +166,7 @@ describe('model edges picked while sketching', () => {
         expect(geo().points).toEqual(before.points);
     });
 
-    it('Convert entities on the selected edges and the hole: locked where they are, one undo step', async () => {
+    it('Convert entities on the selected edges and the hole: held on them, one undo step', async () => {
         click(mid(corners[0], corners[1]), TOL);
         // Shift adds to the selection.
         sketchClick(mid(corners[1], corners[2]), TOL, true);
@@ -178,20 +178,22 @@ describe('model edges picked while sketching', () => {
         expect(refs()).toEqual([]);
         expect(curvesOf('line')).toHaveLength(2);
         expect(curvesOf('circle')).toHaveLength(1);
-        expect(geo().constraints.every(isModelLock)).toBe(true);
+        expect(geo().constraints.every((k) => k.kind === 'onEdge')).toBe(true);
         expect(solvesCleanly()).toBe(0);
         noDangling();
         expect(state().undo).toHaveLength(undo + 1);
     });
 
-    it('Copy as sketch entities: the same entities with nothing holding them, so a dimension can drive them', async () => {
+    it('Copy as sketch entities: held on the edge, fully defined; free once the relation is deleted', async () => {
         click(mid(corners[0], corners[1]), TOL);
         press('sk-copy-model');
         await settle();
         expect(refs()).toEqual([]);
         const [line] = curvesOf('line');
         expect(line.kind === 'line' && [at(line.a), at(line.b)]).toEqual([corners[0], corners[1]]);
-        expect(geo().constraints).toEqual([]);
+        expect(geo().constraints.map((k) => k.kind)).toEqual(['onEdge']);
+        expect(solvesCleanly()).toBe(0);
+        deleteConstraints(geo().constraints.map((k) => k.id));
         expect(solvesCleanly()).toBeGreaterThan(0);
     });
 });

@@ -1,6 +1,7 @@
 // The open sketch: its state, solving each change (a conflict is not applied), status messages, undo and redo, and
 // switching tools.
 
+import { keepOnEdge } from '../sketchOnEdge';
 import { create } from 'zustand';
 import type {
     ExtrudeDirection, ExtrudeEnd, ExtrudeSide, Feature, RevolveAxis, RevolveType, SketchGeometry, SketchPlane,
@@ -339,7 +340,7 @@ export const set = (patch: Partial<SketcherState> | ((s: SketcherState) => Parti
 export function commit(next0: SketchGeometry, patch: Partial<SketcherState> = {}, message?: string): boolean {
     const s = get();
     // Text, pictures, equation curves and blocks ride along with tools that rebuild only points and curves.
-    const next = refreshOffsets(syncItems(carryItems(s.geometry, next0)));
+    const next = refreshOffsets(syncItems(carryItems(s.geometry, keepOnEdge(s.geometry, next0))));
     if (!solverReady()) {
         set({ ...patch, geometry: next, undo: [...s.undo.slice(-80), s.geometry], redo: [], dof: -1, message: null, conflicting: [], redundant: [] });
         return true;

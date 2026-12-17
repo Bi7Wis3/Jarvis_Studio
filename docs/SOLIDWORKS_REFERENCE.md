@@ -419,7 +419,7 @@ Pick sketch entities, a model face or edge. Parameters: Offset Distance (drag fo
 Source: https://help.solidworks.com/2024/english/SolidWorks/sldworks/HIDD_OFFSET1.htm ; .../c_Offset_Entities.htm
 
 ### Convert Entities and Intersection Curve
-- Convert Entities: pick edges, loops, faces, curves, external sketch contours; options Select chain, For construction. Result projects onto the sketch plane and stays linked (on-edge relations).
+- Convert Entities: pick edges, loops, faces, curves, external sketch contours; options Select chain, For construction. Result projects onto the sketch plane and stays linked (On Edge relations): each entity is fully defined, and follows when its source changes. Confirmed by the owner, also for our Copy as sketch entities. Trimmed pieces keep their On Edge relation; only the cut end is free along the edge. Deleting the relation frees the entity.
 - Intersection Curve: opens a sketch (2D when a plane is chosen first; 3D otherwise) holding the curve where plane/surface/face/whole part meet; useful for sweep paths and sections.
 Source: https://help.solidworks.com/2024/English/SolidWorks/sldworks/HIDD_DVE_SKETCH_CONVERT_ENTITIES.htm ; .../c_Intersection_Curves.htm
 

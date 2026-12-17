@@ -376,6 +376,9 @@ export type SketchCurve =
     /** Conic from start to end, its end tangents meeting at the top vertex `apex`; Rho 0 to 1 (see SketchSegment). */
     | { id: string; kind: 'conic'; start: string; end: string; apex: string; rho: number; construction?: boolean };
 
+/** A curve on a sketch plane by its coordinates, as geometry is taken over from the model or another sketch. */
+export type SourceCurve = import('./projection').ModelCurve;
+
 /**
  * Geometric constraints and driving dimensions. Dimensions are in mm and degrees. 'origin' and the sketch axes
  * (curve ids 'axis-u' and 'axis-v') can be referenced, so offsets from the origin or an axis are distances to them.
@@ -405,6 +408,12 @@ export type SketchConstraint = { id: string; suppressed?: boolean } & (
     | { kind: 'fix'; point: string; axis?: 'u' | 'v' }
     /** A locked circle or arc keeps its radius (its centre is locked by 'fix'). */
     | { kind: 'fixRadius'; curve: string }
+    /**
+     * On Edge: the curve lies on the one it was converted from, held there whole. `was` is that source curve as last
+     * seen, on this sketch's plane; `from` the sketch curve it is (a spline's `piece` by number), absent for a model
+     * edge. cutStart / cutEnd: that end was trimmed or split, so it slides along the source.
+     */
+    | { kind: 'onEdge'; curve: string; was: SourceCurve; from?: { step: string; curve: string; piece?: number }; cutStart?: boolean; cutEnd?: boolean }
     /**
      * Distance between two points, or from a point to a line (perpendicular); axis 'u' or 'v' measures one direction only.
      * aMid / bMid: that end is a line or an arc, measured at its midpoint. aCond / bCond: that end is a circle or arc, measured to

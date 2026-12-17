@@ -129,9 +129,9 @@ describe('Convert entities and Copy as sketch entities', () => {
         sketchClick([20, -20.2], TOL, true);
     };
 
-    it('Convert entities: the selected edges as locked lines that share their corner; the references go', async () => {
+    it('Convert entities: the selected edges as lines held on them that share their corner; the references go', async () => {
         selectTwoSides();
-        expect(convertSelected('convert')).toBeNull();
+        expect(convertSelected()).toBeNull();
         await settle();
         const lines = geo().curves.filter((c) => c.kind === 'line');
         expect(lines).toHaveLength(2);
@@ -140,21 +140,22 @@ describe('Convert entities and Copy as sketch entities', () => {
         // Locked where the model is, and joined at the corner (40, -20).
         const ends = lines.flatMap((c) => (c.kind === 'line' ? [c.a, c.b] : []));
         expect(new Set(ends).size).toBe(3);
-        expect(geo().constraints.filter(isModelLock).map((c) => (c.kind === 'fix' ? c.point : ''))).toEqual(expect.arrayContaining([...new Set(ends)]));
+        expect(geo().constraints.filter((c) => c.kind === 'onEdge').map((c) => c.curve)).toEqual(lines.map((c) => c.id));
+        expect(geo().constraints.filter(isModelLock)).toEqual([]);
         expect(state().selection.map((x) => x.id).sort()).toEqual(lines.map((c) => c.id).sort());
     });
 
-    it('Copy as sketch entities: plain lines and a circle, nothing holding them', async () => {
+    it('Copy as sketch entities: two lines and a circle, each held on its edge', async () => {
         selectTwoSides();
         sketchClick([25.1, -10], TOL, true);
-        expect(convertSelected('copy')).toBeNull();
+        expect(convertSelected()).toBeNull();
         await settle();
         expect(references()).toEqual([]);
         expect(geo().curves.filter((c) => c.kind === 'line')).toHaveLength(2);
         expect(geo().curves.filter((c) => c.kind === 'circle' && c.radius === 5)).toHaveLength(1);
         expect(geo().curves.every((c) => !c.construction)).toBe(true);
-        expect(geo().constraints).toEqual(start.constraints);
-        expect(state().dof).toBeGreaterThan(0);
+        expect(geo().constraints.filter((c) => c.kind === 'onEdge')).toHaveLength(3);
+        expect(state().redundant).toEqual([]);
     });
 
     it('the Modify toolbar buttons act at once on selected model edges, and open their form without', async () => {
@@ -167,7 +168,7 @@ describe('Convert entities and Copy as sketch entities', () => {
         copy.instant!(ctx);
         await settle();
         expect(geo().curves.filter((c) => c.kind === 'line' && !c.construction)).toHaveLength(2);
-        expect(geo().constraints).toEqual(start.constraints);
+        expect(geo().constraints.filter((c) => c.kind === 'onEdge')).toHaveLength(2);
     });
 
     it('right-click on selected model edges offers Convert and Copy, not the entries that edit sketch entities', () => {
@@ -185,7 +186,7 @@ describe('Convert entities and Copy as sketch entities', () => {
         expect(labels(empty).slice(0, 3)).toEqual(['# Model face', 'Convert entities', 'Copy as sketch entities']);
     });
 
-    it('Convert entities on a face of the part: its loops, as the kernel projects them, locked', async () => {
+    it('Convert entities on a face of the part: its loops, as the kernel projects them, held on it', async () => {
         const answer: ModelSketch = {
             curves: [...plate.curves.slice(0, 4).map((c) => ({ ...c, face: 0, loop: 0 })), { ...plate.curves[4], face: 0, loop: 1 }],
             points: [], skipped: [], loops: [2],
@@ -195,9 +196,9 @@ describe('Convert entities and Copy as sketch entities', () => {
             return { ok: true, json: async () => answer };
         });
         vi.stubGlobal('fetch', fetch);
-        expect(await convertModelPicks([{ kind: 'face', index: 3, at: [20, 10, -10], normal: [0, 1, 0] }], 'convert')).toBeNull();
+        expect(await convertModelPicks([{ kind: 'face', index: 3, at: [20, 10, -10], normal: [0, 1, 0] }])).toBeNull();
         expect(geo().curves.filter((c) => c.kind === 'line')).toHaveLength(4);
         expect(geo().curves.filter((c) => c.kind === 'circle')).toHaveLength(2);
-        expect(geo().constraints.filter(isModelLock).length).toBeGreaterThan(4);
+        expect(geo().constraints.filter((c) => c.kind === 'onEdge')).toHaveLength(5);
     });
 });

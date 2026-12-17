@@ -333,7 +333,7 @@ const SCALES = new Set<SketchConstraint['kind']>(['length', 'distance', 'radius'
  * dimensions already, holds locked or fixed geometry, or the size does not change.
  */
 export function firstDimensionScale(g: SketchGeometry, c: NewConstraint, value: number): SketchGeometry | null {
-    if (!SCALES.has(c.kind) || g.constraints.some(isDimension) || g.constraints.some((k) => k.kind === 'fix' || k.kind === 'fixRadius')) {
+    if (!SCALES.has(c.kind) || g.constraints.some(isDimension) || g.constraints.some((k) => k.kind === 'fix' || k.kind === 'fixRadius' || k.kind === 'onEdge')) {
         return null;
     }
     if (g.points.some((p) => p.fixed && p.id !== ORIGIN) || g.texts?.length || g.pictures?.length || g.equations?.length || g.inserts?.length) {

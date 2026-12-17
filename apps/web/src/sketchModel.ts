@@ -14,6 +14,7 @@ import {
 } from '@jarvis/core/projection';
 import { constraintRefs, curveAt, pickAt, profilesToGeometry } from './sketchGeometry';
 import { withoutRepeatedLocks } from './sketchLock';
+import { isOnEdge, onEdgeOf, sourceOf, type Source } from './sketchOnEdge';
 import { planeFrame, type NewEntity, type Pt } from './sketchMath';
 import { closedSpline, curveEndIds, curvePointIds, parabolaFrame, parabolaSegment, splineShapeOf, styleDegree } from './sketchCurves';
 
@@ -32,8 +33,8 @@ export const sketchLockSource = (c: Pick<SketchConstraint, 'id'>): string | null
 export const MODEL_LOCK_NAME = 'From the model, as it was';
 /** The one line every form that copies from the model shows. */
 export const BY_VALUE_NOTE = 'Copied from the model as it is now: it is locked in place and does not follow later changes to the model.';
-/** What Copy as sketch entities says instead. */
-export const COPY_NOTE = 'Copied as plain sketch entities: nothing holds them, so they can be dragged, dimensioned and edited like any other.';
+/** What Convert entities and Copy as sketch entities say. */
+export const CONVERT_NOTE = 'Each curve stays on the one it comes from (On edge): fully defined, and it follows when that sketch changes. Curves of the model are held where they are now. Delete the On edge relation to free one.';
 
 /**
  * A model edge or vertex picked while sketching (selected, or picked by a relation or dimension tool) comes into the
@@ -54,6 +55,8 @@ export interface ToGeometryOptions {
     lock?: boolean;
     /** The locks say the geometry came from this other sketch step (by id), not from the model. */
     lockFrom?: string;
+    /** Hold each curve on the one it comes from with an On Edge relation; the sketch curves it may be one of. */
+    onEdge?: Source[];
 }
 
 /**
@@ -79,9 +82,15 @@ export function addModelCurves(base: SketchGeometry, curves: ModelCurve[], o: To
         // Curves converted one after another join up: an end of one that is there already is used again, when it is
         // held (or free) as the new curves are.
         const locked = modelLocked(base);
+        for (const k of base.constraints) {
+            const c = isOnEdge(k) ? base.curves.find((x) => x.id === k.curve) : undefined;
+            if (c && isOnEdge(k)) {
+                curveEndIds(c).forEach((id, i) => (i ? k.cutEnd : k.cutStart) || locked.add(id));
+            }
+        }
         for (const id of new Set(base.curves.filter((c) => !c.construction === !o.construction && !isModelReference(c.id)).flatMap(curveEndIds))) {
             const p = base.points.find((q) => q.id === id);
-            if (p && !p.fixed && locked.has(id) === !!o.lock) {
+            if (p && !p.fixed && locked.has(id) === (!!o.lock || !!o.onEdge)) {
                 shared.push({ id, p: [p.u, p.v] });
             }
         }
@@ -138,6 +147,22 @@ export function addModelCurves(base: SketchGeometry, curves: ModelCurve[], o: To
         }
     }
     const constraints: SketchConstraint[] = [];
+    if (o.onEdge) {
+        let made: SketchGeometry = { points: [...base.points, ...points], curves: [...base.curves, ...out], constraints: base.constraints };
+        out.forEach((c, i) => {
+            let n = 1;
+            while (used.has(`ke${n}`)) {
+                n++;
+            }
+            used.add(`ke${n}`);
+            const { edge: _e, face: _f, loop: _l, ...was } = curves[i] as TaggedCurve;
+            const held = onEdgeOf(made, c.id, was as ModelCurve, sourceOf(o.onEdge!, was as ModelCurve), `ke${n}`);
+            if (held) {
+                made = { ...made, constraints: [...made.constraints, held] };
+            }
+        });
+        return { g: made, ids: out.map((c) => c.id) };
+    }
     if (o.lock) {
         for (const p of points) {
             constraints.push({ id: fresh('k'), kind: 'fix', point: p.id });

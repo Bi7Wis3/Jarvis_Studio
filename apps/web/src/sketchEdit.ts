@@ -1082,7 +1082,7 @@ export function mirrorCurves(g: SketchGeometry, curveIds: string[], about: strin
         }
         // Directions survive a reflection only about a level or upright line.
         const directional = k.kind === 'horizontal' || k.kind === 'vertical' || (k.kind === 'distance' && !!k.axis);
-        if (refs.every((r) => own.has(r)) && k.kind !== 'fix' && (level || !directional)) {
+        if (refs.every((r) => own.has(r)) && k.kind !== 'fix' && k.kind !== 'onEdge' && (level || !directional)) {
             carriedOver.push(renamed(k, rename));
         } else {
             dropped += 1;
@@ -1224,7 +1224,7 @@ export function transformEntities(g: SketchGeometry, ids: string[], t: Transform
         // The copy keeps the relations among its own geometry (a lock would pin it where it is made: left out).
         for (const c of g.constraints) {
             const refs = constraintRefs(c);
-            if (c.kind !== 'fix' && refs.every(inSet)) {
+            if (c.kind !== 'fix' && c.kind !== 'onEdge' && refs.every(inSet)) {
                 const next = carried(renamed(c, rename), t);
                 out = next ? addConstraint(out, next).g : out;
             }
