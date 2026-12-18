@@ -314,7 +314,7 @@ function edgeGeom(pick: ModelEdgePick, centre?: Vec3): ModelPick['geom'] {
 }
 
 /** The box item and extra values that show a stored plane reference. */
-function planeItem(ref: PlaneRef, steps: Feature[]): PickItem {
+export function planeItem(ref: PlaneRef, steps: Feature[]): PickItem {
     if (typeof ref === 'string') {
         return refItem(ref, steps);
     }
@@ -383,6 +383,11 @@ function pointItem(ref: PointRef, key: string, steps: Feature[]): RefValues {
     }
     return { [key]: [refItem(`point:${ref.pointRef}`, steps)], [`${key}list`]: `point:${ref.pointRef}` };
 }
+
+/** The box items that show a stored point, and a stored edge pick. */
+export const pointItems = (ref: PointRef, steps: Feature[]): PickItem[] => pointItem(ref, 'p', steps).p as PickItem[];
+export const storedEdgeItem = (pick: ModelEdgePick): PickItem => (pick.shape ? edgeItem(pick, edgeGeom(pick))
+    : { kind: 'edge', at: [...pick.edge], model: { geom: { type: 'curve' }, click: [...pick.edge], pick } });
 
 /** Box `key` showing `item` (its list value in step with it). */
 const boxValues = (key: string, item: PickItem): RefValues => ({ [key]: [item], [`${key}list`]: item.kind === 'ref' ? item.ref : '' });

@@ -7,9 +7,11 @@ import { RegionPickSession, useRegionPick } from '../regionPick';
 import { useSketcher, type FinishOp } from '../sketcher';
 import { axisOptions, axisValue, defaultAxis, revolveAxisKey, revolveValues } from '../revolveAxis';
 import { curveStep, curveSteps, newestPath, sweepPathValue } from '../helixForm';
+import { stepsBefore } from '../referenceDefs';
+import { useTreePicks } from '../treeSelection';
 import { fmt, num, opts, attempt, saveFeature, edited } from './helpers';
 import {
-    type FinishChoice, isBlind, extrudeValues, extrudeFields, extrudeOptions, extrudeResets, revolveFields,
+    type FinishChoice, isBlind, extrudeValues, extrudeFields, extrudeOptions, extrudePatch, extrudeResets, revolveFields,
     revolveOptions,
 } from './profileOptions';
 import { sketchSteps, sketchOpFeature, SketchPickListener } from './sketchFinish';
@@ -56,7 +58,10 @@ export function sketchOpTool(kind: FinishChoice & ('extrude' | 'cut' | 'revolve'
         defaults: (ctx) => {
             const steps = sketchSteps(ctx.part);
             const f = ctx.edit?.feature;
-            const last = steps[steps.length - 1];
+            // The sketch selected in the tree or the view (SolidWorks preselection), else the newest.
+            const tree = useTreePicks.getState();
+            const chosen = tree.partId === (ctx.part?.instanceOf ?? ctx.part?.id) ? steps.filter((s) => tree.steps.has(s.id)) : [];
+            const last = chosen.length === 1 ? chosen[0] : steps[steps.length - 1];
             const values: Values = {
                 sketch: last?.id ?? '', mode: kind === 'cut' ? 'cut' : 'add', distance: '10',
                 direction: kind === 'cut' && last && (typeof last.sketch.plane !== 'string' || (last.sketch.offset ?? 0) > 0) ? 'reverse' : 'normal',
@@ -67,7 +72,7 @@ export function sketchOpTool(kind: FinishChoice & ('extrude' | 'cut' | 'revolve'
             if (f && (f.op === 'extrude' || f.op === 'revolve')) {
                 Object.assign(values, { sketch: f.sketchRef ?? values.sketch, mode: f.mode });
                 if (f.op === 'extrude') {
-                    Object.assign(values, { distance: fmt(f.distance ?? 10), direction: f.direction ?? 'normal', ...extrudeValues(f) });
+                    Object.assign(values, { distance: fmt(f.distance ?? 10), direction: f.direction ?? 'normal', ...extrudeValues(f, stepsBefore(ctx)) });
                 } else {
                     Object.assign(values, { [revolveAxisKey(f.sketchRef)]: axisValue(f.axis), ...revolveValues(f) });
                 }
@@ -75,7 +80,7 @@ export function sketchOpTool(kind: FinishChoice & ('extrude' | 'cut' | 'revolve'
             return values;
         },
         // `through` follows the end condition (other code still reads it).
-        onChange: (key, v) => (key === 'end' ? { through: v.end === 'throughAll' } : undefined),
+        onChange: (key, v) => (op === 'extrude' ? extrudePatch(key, v) : undefined),
         extra: (api, ctx) => (
             <>
                 <SketchPickListener api={api} keyName="sketch" />

@@ -510,10 +510,14 @@ function PartMesh({ part, offset, dimmed, order = 0 }: { part: Part; offset: Vec
     // Face and edge picking: the active part in the part workspace, in plain select mode (sketching and decal
     // placement use clicks on the part themselves). Hover stays local so a mouse move re-renders only this part.
     // A sketch tool that takes model faces and edges (Convert entities, offset from the model...) picks them too.
-    const sketchPicks = useModelPickKinds(part.id);
+    const formPicks = usePartPicks(part.id, kernel);
+    // The Extrude panel over an open sketch: an active selection box (up to a vertex, surface or body) takes the clicks.
+    const panelPicks = useSketcher((s) => !!s.finishing) && sketching && !!formPicks?.allow.length;
+    const toolPicks = useModelPickKinds(part.id);
+    const sketchPicks = panelPicks ? null : toolPicks;
     // Drawing in a sketch the part takes no pointer moves (its triangles are not tested on every move) unless a
     // sketch tool picks its faces or edges; clicks and the right-click menu still reach it.
-    const still = useSketchView() && !sketchPicks;
+    const still = useSketchView() && !sketchPicks && !panelPicks;
     useEffect(() => {
         if (still) {
             setHovered(false);
@@ -525,11 +529,11 @@ function PartMesh({ part, offset, dimmed, order = 0 }: { part: Part; offset: Vec
     // In the assembly any component's faces and edges are picked, as a part's own are in the part workspace.
     const pickable = (useStudio((s) => s.mode === 'select' && !s.placingDecal
         && (s.workspace === 'assembly' ? (s.history?.view.explode ?? 0) === 0 : s.activePart === part.id))
-        || (sketching && !!sketchPicks) || !!matePicks?.allow.length) && !dimmed && !!kernel;
+        || (sketching && (!!sketchPicks || panelPicks)) || !!matePicks?.allow.length) && !dimmed && !!kernel;
     const viewportHeight = useThree((s) => s.size.height);
     const allPicked = useStudio((s) => s.picked);
     // An open form with selection boxes takes the clicks on this part instead of the plain pick list.
-    const boxes = usePartPicks(part.id, kernel) ?? matePicks;
+    const boxes = formPicks ?? matePicks;
     const [hoverPick, setHoverPick] = useState<Entity | null>(null);
     const hoverRef = useRef<Entity | null>(null);
     const setHover = (entity: Entity | null) => {

@@ -4,7 +4,7 @@
 import { keepOnEdge } from '../sketchOnEdge';
 import { create } from 'zustand';
 import type {
-    ExtrudeDirection, ExtrudeEnd, ExtrudeSide, Feature, RevolveAxis, RevolveType, SketchGeometry, SketchPlane,
+    ExtrudeDirection, ExtrudeEnd, ExtrudeSide, ExtrudeStop, Feature, RevolveAxis, RevolveType, SketchGeometry, SketchPlane,
 } from '@jarvis/core';
 import wasmUrl from '@salusoft89/planegcs/dist/planegcs_dist/planegcs.wasm?url';
 import { curveOf, isDimension, loadSolver, solveGeometry, solverReady } from '../solver';
@@ -43,7 +43,7 @@ const EDIT_TOOLS: readonly string[] = ['trim', 'extend', 'fillet', 'chamfer', 'o
 export const isEditTool = (tool: SketchTool): tool is EditTool => EDIT_TOOLS.includes(tool);
 
 /** The operation chosen in the finish popup; drives the live preview. */
-export interface FinishOp {
+export interface FinishOp extends ExtrudeStop {
     op: 'extrude' | 'revolve';
     /** sketch: keep it as a sketch step of the part, for later features to use. */
     mode: 'new' | 'add' | 'cut' | 'sketch';

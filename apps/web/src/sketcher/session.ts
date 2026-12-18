@@ -176,7 +176,8 @@ export function finishDefaults(feature: Feature | null, base: { extrude?: { dist
         const end = feature.end ?? (feature.through ? 'throughAll' : 'blind');
         return { ...op, op: 'extrude', mode: feature.mode, distance: feature.distance ?? 10, direction: feature.direction ?? 'normal',
             through: end === 'throughAll', end, from: feature.from ?? 0,
-            draft: feature.draft ?? 0, draftOutward: !!feature.draftOutward, flipSide: !!feature.flipSide, second: feature.second ?? null };
+            draft: feature.draft ?? 0, draftOutward: !!feature.draftOutward, flipSide: !!feature.flipSide, second: feature.second ?? null,
+            ...(feature.to ? { to: feature.to } : {}), offset: feature.offset, offsetReverse: feature.offsetReverse, translateSurface: feature.translateSurface };
     }
     if (feature?.op === 'revolve') {
         return {

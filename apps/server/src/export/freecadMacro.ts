@@ -15,7 +15,7 @@ import { resolveAxis, resolvePlane } from '@jarvis/core/reference';
 import { derivedSketch } from '@jarvis/core/derived';
 import { combineContext } from '../cad/context.js';
 import { errorMessage } from '../cad/build.js';
-import { selectedRegions } from '../cad/sketch.js';
+import { selectedRegions, upToNextEdge } from '../cad/sketch.js';
 import { PRELUDE } from './freecadPrelude.js';
 import {
     brep, chamferFlips, delta, edgePoints, facePoint, measure, PartFacts, pickedFaces, sideFaces, stepEdges, threadEdge, toFc,
@@ -431,7 +431,16 @@ class PartWriter {
         if (f.flipSide && f.mode === 'cut') {
             return this.asSolids(f, index, 'cut away what is outside the profile (flip side to cut)');
         }
+        if ([end, f.second?.end].some((e) => e && !['blind', 'throughAll', 'upToNext'].includes(e))) {
+            return this.asSolids(f, index, 'keep an end condition that goes up to a picked vertex, edge, surface or body');
+        }
         const before = this.facts.before(index);
+        const boundsOf = (shape: NonNullable<typeof before>): [Vec3, Vec3] => {
+            const box = shape.boundingBox;
+            const ends = box.bounds as [Vec3, Vec3];
+            box.delete();
+            return ends;
+        };
         const notes: string[] = [];
         const profile = this.profile(f, f.regions, index, name, notes);
         const sketch = f.sketchRef ? this.sketches.get(f.sketchRef)!.sketch : this.concrete(f.sketch!, index);
@@ -440,9 +449,7 @@ class PartWriter {
         // How far the body reaches ahead of the sketch plane along `sign` (for a through all boss).
         const reach = (sign: number): number => {
             if (!before) return 0;
-            const box = before.boundingBox;
-            const [lo, hi] = box.bounds as [Vec3, Vec3];
-            box.delete();
+            const [lo, hi] = boundsOf(before);
             let r = -Infinity;
             for (const x of [lo[0], hi[0]]) for (const y of [lo[1], hi[1]]) for (const z of [lo[2], hi[2]]) {
                 r = Math.max(r, sign * dot([x - frameOrigin[0], y - frameOrigin[1], z - frameOrigin[2]], plane.normal));
@@ -472,7 +479,11 @@ class PartWriter {
                 // Up to next: a cut removes the first material it meets; FreeCAD's Up to first stops at the first face
                 // instead (on a sketch lying on a face, at once), so a cut goes as deep as that material reaches.
                 const depth = cut && !angle && before ? upToNextDepth(sketch, f.regions, before, sign > 0 ? 1 : -1) : null;
-                if (depth === Infinity) {
+                const edge = !cut && before ? upToNextEdge(sketch, f.regions, before, boundsOf(before), sign > 0 ? 1 : -1) : null;
+                if (edge !== null) {
+                    props.push(`Type${which} = 'Length'`, `Length${which} = ${num(edge)}`);
+                    notes.push(`up to next is a blind pad of ${mm(edge)}, level with the edge it stops at`);
+                } else if (depth === Infinity) {
                     props.push(`Type${which} = 'ThroughAll'`);
                     notes.push('up to next is through all (nothing else is ahead of the first material it meets)');
                 } else if (depth !== null) {

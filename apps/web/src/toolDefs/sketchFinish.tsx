@@ -13,9 +13,10 @@ import { axisOptions, axisValue, revolveStepFields, revolveValues } from '../rev
 import { askDiscard } from '../sketchBar';
 import { keepSketchUndo } from '../sketcher/undoKeep';
 import { followers } from '../sketchLinks';
+import { endName } from '../historyText';
 import { fmt, num, opts, attempt, fullPart, PLA_GREY, addPart } from './helpers';
 import {
-    cutsInward, type FinishChoice, isBlind, extrudeValues, extrudeFields, extrudeOptions, extrudeExtras, extrudeResets,
+    cutsInward, type FinishChoice, isBlind, extrudeValues, extrudeFields, extrudeOptions, extrudeExtras, extrudePatch, extrudeResets,
     revolveFields, revolveOptions,
 } from './profileOptions';
 import type { Values, Result, Ctx, PopupApi, ToolDef } from './types';
@@ -63,11 +64,11 @@ export function sketchOpFeature(op: FinishOp, source: { sketchRef: string } | { 
     stored?: Feature | null): Record<string, unknown> {
     if (op.op === 'extrude') {
         const verb = op.mode === 'cut' ? 'Cut' : 'Extrude';
-        const upToNext = op.end === 'upToNext';
-        const size = upToNext ? 'up to next' : op.through ? 'through all' : `${fmt(distance)} mm`;
+        const upTo = !isBlind(op.end) && !op.through;
+        const size = upTo ? endName(op.end) : op.through ? 'through all' : `${fmt(distance)} mm`;
         return {
             op: 'extrude', name: `${verb} ${size} · ${label}`, ...source, mode: op.mode === 'cut' ? 'cut' : 'add',
-            direction: op.direction, ...(op.through ? { through: true } : upToNext ? {} : { distance }),
+            direction: op.direction, ...(op.through ? { through: true } : upTo ? {} : { distance }),
             ...extrudeExtras(op, op.mode === 'cut'),
         };
     }
@@ -163,15 +164,13 @@ export const finishTool: ToolDef = {
         queueMicrotask(() => setTool('select'));
         return {
             op: choice, result: op.mode === 'new' ? 'new' : op.mode === 'cut' && op.op === 'revolve' ? 'cut' : 'add',
-            distance: fmt(op.distance), direction, axis: axisValue(op.axis), ...revolveValues(op), ...extrudeValues(op),
+            distance: fmt(op.distance), direction, axis: axisValue(op.axis), ...revolveValues(op), ...extrudeValues(op, useSketcher.getState().context),
         };
     },
     onChange: (key, v) => {
         // A cut from a sketch above the part origin goes down into it, and vice versa.
         const patch: Values = key === 'op' && v.op === 'cut' ? { direction: cutsInward() ? 'reverse' : 'normal' } : {};
-        if (key === 'end') {
-            patch.through = v.end === 'throughAll';
-        }
+        Object.assign(patch, extrudePatch(key, v));
         useSketcher.setState({ finishing: finishOp({ ...v, ...patch }) });
         return patch;
     },

@@ -31,8 +31,10 @@ Status key: [x] done, [~] partial or in progress, [ ] not started.
 
 Extrude / cut
 - [~] From: sketch plane, offset. To add: surface/face/plane, vertex.
-- [~] End conditions: blind, through all, up to next, mid plane. To add: through all both, up to vertex, up to
-  surface, offset from surface (with reverse offset and translate surface), up to body.
+- [~] End conditions: blind, through all, up to next (a boss that no face covers stops level with the nearest edge along
+  its walls), up to vertex or edge (an edge parallel to the sketch), up to surface (face or plane; flat, cylindrical
+  and spherical faces are extended, other curved faces are not), offset from surface (reverse offset, translate
+  surface), up to body, mid plane. To add: through all both.
 - [~] Direction 2 (own end condition), draft (angle, outward), flip side to cut. To add: direction of extrusion
   (vector other than the sketch normal), merge result (off = new body).
 - [ ] Thin feature: type one-direction, mid-plane, two-direction (two thicknesses); auto-fillet corners with

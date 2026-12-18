@@ -7,6 +7,11 @@ import { valueText } from './numberText';
 import { importSummary } from './importText';
 import { helixSummary } from '@jarvis/core/helix';
 
+/** An extrude's end condition in words ("up to surface"); blind and through all are said by the caller. */
+export const endName = (end: string | undefined): string => ({
+    upToNext: 'up to next', upToVertex: 'up to vertex', upToSurface: 'up to surface', offsetFromSurface: 'offset from surface', upToBody: 'up to body',
+} as Record<string, string>)[end ?? ''] ?? 'blind';
+
 /** Number in mm without trailing zeros: 4, 2.5, 0.25. */
 export function mm(value: number): string {
     return valueText(value);
@@ -378,7 +383,7 @@ export function featureSummary(feature: Feature, part?: Part, parts?: Part[]): s
         }
         case 'extrude': {
             const endText = (end: string | undefined, distance: number | undefined): string =>
-                end === 'upToNext' ? 'up to next' : end === 'throughAll' ? 'through' : `${mm(distance ?? 0)} mm`;
+                end === 'throughAll' ? 'through' : end && end !== 'blind' ? endName(end) : `${mm(distance ?? 0)} mm`;
             const draftText = (draft: number | undefined, outward: boolean | undefined): string[] =>
                 draft ? [`draft ${mm(draft)}°${outward ? ' outward' : ''}`] : [];
             const amount = endText(feature.end ?? (feature.through ? 'throughAll' : 'blind'), feature.distance);

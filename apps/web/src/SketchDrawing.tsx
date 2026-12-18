@@ -24,6 +24,7 @@ import {
     applyDimension, cancelDimension, dimensionAnchor, editDimension, endChain, isEditTool, moveLabel, openDimensionForm,
     selectConstraint, setDimText, sketchClick, sketchDown, sketchMove, sketchUp, useSketcher,
 } from './sketcher';
+import { activeEntities, usePickSession } from './pickField';
 import { useSketchMore } from './sketchMoreTools';
 import { zonedPreview } from './sketchTangentZones';
 import { MoreDrawing } from './sketchMoreDrawing';
@@ -892,6 +893,10 @@ export function Catcher({ frame }: { frame: RefObject<Group | null> }) {
                 }
             }}
             onClick={(e) => {
+                // The Extrude panel waits for a face, edge or body (Up to surface...): the click goes on to the model.
+                if (useSketcher.getState().finishing && activeEntities(usePickSession.getState()).length) {
+                    return;
+                }
                 const hit = toSketch(e);
                 // Alt + click on a curve: the piece of it between crossings (sketchPieces.ts).
                 if (hit && e.delta <= CLICK_SLOP_PX && pieceClick(hit.p, hit.tolerance, e.altKey, e.shiftKey)) {

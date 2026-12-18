@@ -188,7 +188,15 @@ const regionPicks = z.array(point2).optional()
     .describe('Sketcher-made sketches only: points in sketch (u, v); the step uses just the closed areas containing '
         + 'them, so one sketch can feed several extrudes and cuts. Leave out for the whole sketch');
 const extrudeDirection = z.enum(['normal', 'reverse', 'symmetric']);
-const extrudeEnd = z.enum(['blind', 'throughAll', 'upToNext']);
+const extrudeEnd = z.enum(['blind', 'throughAll', 'upToNext', 'upToVertex', 'upToSurface', 'offsetFromSurface', 'upToBody']);
+const extrudeStop = {
+    to: z.union([z.object({ face: facePick }), edgePick, vertexPick, z.object({ plane: refPlane }), z.object({ point: refPoint })]).optional()
+        .describe('What an upTo... or offsetFromSurface end goes up to. upToVertex: { vertex: [x, y, z] }, { edge: a point on an edge parallel to the sketch } or '
+            + '{ point }; upToSurface and offsetFromSurface: { face: { at, normal } } or { plane }; upToBody: { face } of that body'),
+    offset: z.number().min(0).optional().describe('offsetFromSurface: mm short of the surface'),
+    offsetReverse: z.boolean().optional().describe('offsetFromSurface: past the surface instead'),
+    translateSurface: z.boolean().optional().describe('offsetFromSurface: move the surface along the extrusion instead of a true offset'),
+};
 /** Give exactly one: an inline sketch, or the id of an earlier sketch step of the same part. */
 const sketchSource = {
     sketch: sketch.optional(),
@@ -351,7 +359,9 @@ const feature = z.discriminatedUnion('op', [
         direction: extrudeDirection.optional(),
         mode: z.enum(['add', 'cut']),
         end: extrudeEnd.optional().describe('Where direction 1 stops: blind (distance, default), throughAll, or upToNext '
-            + '(a boss grows until it meets the body ahead; a cut goes through the first wall of material it meets)'),
+            + '(a boss grows until it meets the body ahead; a cut goes through the first wall of material it meets), '
+            + 'or at what `to` names: upToVertex, upToSurface, offsetFromSurface, upToBody'),
+        ...extrudeStop,
         from: z.number().optional().describe('Start this far from the sketch plane along direction 1, mm (default 0)'),
         draft: z.number().min(0).max(89).optional().describe('Taper of the side walls in degrees, narrowing along the extrusion'),
         draftOutward: z.boolean().optional().describe('The draft widens instead'),
@@ -359,6 +369,7 @@ const feature = z.discriminatedUnion('op', [
         second: z.object({
             end: extrudeEnd,
             distance: z.number().positive().optional().describe('For end blind'),
+            ...extrudeStop,
             draft: z.number().min(0).max(89).optional(),
             draftOutward: z.boolean().optional(),
         }).nullable().optional().describe('Also extrude the opposite way from the same start (not with direction symmetric); null removes it'),

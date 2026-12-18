@@ -731,12 +731,27 @@ export type ExtrudeDirection = 'normal' | 'reverse' | 'symmetric';
 
 /**
  * Where an extrusion stops: after its distance, through the whole body, or up to next (until it reaches the body
- * ahead, for a boss; through the first wall of material it meets, for a cut).
+ * ahead, for a boss; through the first wall of material it meets, for a cut). The others stop at what `to` names: level
+ * with a vertex or an edge parallel to the sketch, at a face or plane (extended as needed when flat, cylindrical or
+ * spherical), `offset` mm short of one, or at a body (a face of it).
  */
-export type ExtrudeEnd = 'blind' | 'throughAll' | 'upToNext';
+export type ExtrudeEnd = 'blind' | 'throughAll' | 'upToNext' | 'upToVertex' | 'upToSurface' | 'offsetFromSurface' | 'upToBody';
+
+/** What an extrude goes up to: something picked on the model, a plane (a base plane or plane step) or a point step. */
+export type ExtrudeTarget = ModelEntityPick | { plane: PlaneRef } | { point: PointRef };
+
+/** The options of an end condition that goes up to something. */
+export interface ExtrudeStop {
+    to?: ExtrudeTarget;
+    /** offsetFromSurface: mm short of the surface (offsetReverse: past it). */
+    offset?: number;
+    offsetReverse?: boolean;
+    /** offsetFromSurface: the end is the surface itself moved along the extrusion, not a true offset of it. */
+    translateSurface?: boolean;
+}
 
 /** The second direction of an extrude: opposite to the first, from the same start. */
-export interface ExtrudeSide {
+export interface ExtrudeSide extends ExtrudeStop {
     end: ExtrudeEnd;
     distance?: number;
     draft?: number;
@@ -876,7 +891,7 @@ export type Feature = FeatureBase & (
     | ({
         op: 'extrude'; distance?: number; through?: boolean; direction?: ExtrudeDirection; mode: 'add' | 'cut';
         end?: ExtrudeEnd; from?: number; draft?: number; draftOutward?: boolean; flipSide?: boolean; second?: ExtrudeSide | null;
-    } & SketchSource & RegionPicks)
+    } & ExtrudeStop & SketchSource & RegionPicks)
     /**
      * Sketch revolved about `axis`. Direction 1: `angle` degrees (default 360) one way (`reverse`: the other way), or
      * with type midPlane split evenly to both sides of the sketch plane. `angle2` (blind only): also revolve that many

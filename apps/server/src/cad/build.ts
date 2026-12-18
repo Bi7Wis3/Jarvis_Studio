@@ -1228,7 +1228,7 @@ function stepTool(shape: Shape3D | null, f: Feature, state: BuildState, index: n
             const sketch = resolveSketch(f, state, index);
             if (!isPlainExtrude(f)) {
                 if (f.mode === 'cut') needBody(shape);
-                const tool = extrudeTool(sketch, f, f.regions, shape, shape ? shapeBounds(shape) : null);
+                const tool = extrudeTool(sketch, f, f.regions, shape, shape ? shapeBounds(shape) : null, before(state, index));
                 return { tool, mode: f.mode, what: 'extrude' };
             }
             let range: [number, number];

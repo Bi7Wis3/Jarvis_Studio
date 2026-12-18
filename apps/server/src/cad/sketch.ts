@@ -7,7 +7,7 @@ import {
     type Shape3D, type Wire,
 } from 'replicad';
 import type {
-    ExtrudeDirection, ExtrudeEnd, ExtrudeSide, Feature, RevolveAxis, RevolveType, Sketch, SketchPlaneName, SketchProfile, SketchRegion, SketchSegment, Vec3,
+    ExtrudeDirection, ExtrudeEnd, ExtrudeSide, ExtrudeStop, Feature, RevolveAxis, RevolveType, Sketch, SketchPlaneName, SketchProfile, SketchRegion, SketchSegment, Vec3,
 } from '@jarvis/core';
 import { resolvePlane, resolveRevolveAxis } from '@jarvis/core/reference';
 import {
@@ -16,6 +16,7 @@ import {
 } from '@jarvis/core/curves';
 import { knotMultiplicities, knotVector, nurbsAt, solveSpline } from '@jarvis/core/splines';
 import { profileRegionLoops } from '@jarvis/core';
+import { cutOff, edgeAhead, END_NAMES, resolveStop, type Stop } from './extrudeEnds.js';
 
 type SplineSegment = Extract<SketchSegment, { kind: 'spline' }>;
 
@@ -785,7 +786,7 @@ export function throughRange(sketch: Sketch, bounds: [Vec3, Vec3], direction: Ex
 // ---- Extrude options: end conditions, start offset, draft, flip side, second direction ---------------------
 
 /** The options of an extrude step (see the `extrude` feature in @jarvis/core). */
-export interface ExtrudeOptions {
+export interface ExtrudeOptions extends ExtrudeStop {
     distance?: number;
     through?: boolean;
     direction?: ExtrudeDirection;
@@ -811,10 +812,12 @@ interface Leg {
     /** Degrees; negative widens. */
     draft: number;
     what: string;
+    /** What an up to end condition goes up to. */
+    stop: ExtrudeStop;
 }
 
-const NOTHING_AHEAD = 'Up to next: there is nothing ahead of the sketch to stop at';
-const ENDS: ExtrudeEnd[] = ['blind', 'throughAll', 'upToNext'];
+const NOTHING_AHEAD = 'Up to next: there is nothing ahead of the sketch to stop at, no face and no edge along the way';
+const ENDS: ExtrudeEnd[] = ['blind', 'throughAll', 'upToNext', 'upToVertex', 'upToSurface', 'offsetFromSurface', 'upToBody'];
 
 function draftAngle(draft: number | undefined, outward: boolean | undefined, what: string): number {
     const angle = draft ?? 0;
@@ -828,7 +831,7 @@ function legsOf(f: ExtrudeOptions): Leg[] {
     const direction = f.direction ?? 'normal';
     const end = f.end ?? (f.through ? 'throughAll' : 'blind');
     if (!ENDS.includes(end) || (f.second && !ENDS.includes(f.second.end))) {
-        throw new Error('extrude end must be blind, throughAll or upToNext');
+        throw new Error(`extrude end must be one of ${ENDS.join(', ')}`);
     }
     const depth = (distance: number | undefined, what: string): number => {
         if (!Number.isFinite(distance) || Math.abs(distance!) < 1e-9) {
@@ -841,20 +844,20 @@ function legsOf(f: ExtrudeOptions): Leg[] {
         if (f.second) {
             throw new Error('a second direction cannot be used with mid plane (symmetric): use one or the other');
         }
-        if (end === 'upToNext') {
-            throw new Error('mid plane (symmetric) works with blind or through all, not up to next');
+        if (end !== 'blind' && end !== 'throughAll') {
+            throw new Error(`mid plane (symmetric) works with blind or through all, not ${(END_NAMES[end] ?? 'up to next').toLowerCase()}`);
         }
         const half = end === 'blind' ? depth(f.distance, 'extrude') / 2 : 0;
-        return [1, -1].map((sign) => ({ sign: sign as 1 | -1, end, distance: half, draft, what: 'extrude' }));
+        return [1, -1].map((sign) => ({ sign: sign as 1 | -1, end, distance: half, draft, what: 'extrude', stop: f }));
     }
     // A negative distance reverses the direction, as it always has.
     const sign = (direction === 'reverse') !== ((f.distance ?? 0) < 0) ? -1 : 1;
-    const legs: Leg[] = [{ sign, end, distance: end === 'blind' ? depth(f.distance, 'direction 1') : 0, draft, what: 'direction 1' }];
+    const legs: Leg[] = [{ sign, end, distance: end === 'blind' ? depth(f.distance, 'direction 1') : 0, draft, what: 'direction 1', stop: f }];
     if (f.second) {
         const s = f.second;
         legs.push({
             sign: -sign as 1 | -1, end: s.end, distance: s.end === 'blind' ? depth(s.distance, 'direction 2') : 0,
-            draft: draftAngle(s.draft, s.draftOutward, 'direction 2'), what: 'direction 2',
+            draft: draftAngle(s.draft, s.draftOutward, 'direction 2'), what: 'direction 2', stop: s,
         });
     }
     return legs;
@@ -928,25 +931,34 @@ function capPlane(frame: SketchFrame, bounds: [Vec3, Vec3], t: number): Face {
  * Up to next, from the long prism `tool` (start `t0`, far end `far`). A boss keeps the part of the prism before
  * the body: the pieces of prism minus body that touch the start. A cut removes the first material the prism
  * meets: the piece of prism and body nearest the start (and any that begin before that one ends).
+ * A boss whose profile no face covers stops level with the nearest edge along the `straight` (undrafted) prism.
  */
 function upToNext(tool: Shape3D, body: Shape3D, mode: 'add' | 'cut', frame: SketchFrame, bounds: [Vec3, Vec3],
-    t0: number, far: number): Shape3D {
+    t0: number, far: number, straight: () => Shape3D): Shape3D {
     const tol = 1e-3;
     const length = Math.abs(far - t0);
     const start = capPlane(frame, bounds, t0);
     const end = capPlane(frame, bounds, far);
+    const toEdge = (otherwise: string): Shape3D => {
+        const run = { origin: frame.origin, normal: frame.normal, t0, sign: far > t0 ? 1 as const : -1 as const };
+        const t = edgeAhead(straight(), body, run);
+        if (t === null) {
+            throw new Error(otherwise);
+        }
+        return fuseRegions((cutOff(tool, run, t).cut(body).solids as Shape3D[]).filter((p) => measureDistanceBetween(p, start) < tol));
+    };
     if (mode === 'add') {
         const pieces = tool.cut(body).solids as Shape3D[];
         const kept = pieces.filter((p) => measureDistanceBetween(p, start) < tol);
         const total = pieces.reduce((a, p) => a + measureVolume(p), 0);
         if (Math.abs(total - measureVolume(tool)) < 1e-6 * Math.max(1, total)) {
-            throw new Error(NOTHING_AHEAD);
+            return toEdge(NOTHING_AHEAD);
         }
         if (!kept.length) {
             throw new Error('Up to next: the sketch starts inside the body, so there is no gap to fill');
         }
         if (kept.some((p) => measureDistanceBetween(p, end) < tol)) {
-            throw new Error('Up to next: part of the profile meets nothing ahead; use blind or through all');
+            return toEdge('Up to next: part of the profile meets nothing ahead; use blind or through all');
         }
         return fuseRegions(kept);
     }
@@ -960,12 +972,27 @@ function upToNext(tool: Shape3D, body: Shape3D, mode: 'add' | 'cut', frame: Sket
     return fuseRegions(pieces.filter((q) => q.min < first.max - tol).map((q) => q.p));
 }
 
+/** How far an up to next boss goes when it stops at an edge, or null when faces stop it (for the export). */
+export function upToNextEdge(sketch: Sketch, regions: P2[] | undefined, body: Shape3D, bounds: [Vec3, Vec3], sign: 1 | -1): number | null {
+    const frame = sketchFrame(sketch);
+    const reach = reachAhead(frame, bounds, 0, sign);
+    if (reach < 1e-6) {
+        return null;
+    }
+    const far = sign * (reach + 1);
+    const prism = extrudeSketch(sketch, [Math.min(0, far), Math.max(0, far)], regions);
+    const [start, end] = [capPlane(frame, bounds, 0), capPlane(frame, bounds, far)];
+    const open = (prism.cut(body).solids as Shape3D[]).some((p) => measureDistanceBetween(p, start) < 1e-3 && measureDistanceBetween(p, end) < 1e-3);
+    const t = open ? edgeAhead(prism, body, { origin: frame.origin, normal: frame.normal, t0: 0, sign }) : null;
+    return t === null ? null : Math.abs(t);
+}
+
 /**
  * The material an extrude step adds or removes, with all its options. `body` is the part so far (null when there
  * is none) and `bounds` its bounding box. Plain extrudes (see isPlainExtrude) are built by the caller as before.
  */
 export function extrudeTool(sketch: Sketch, f: ExtrudeOptions, regions: P2[] | undefined, body: Shape3D | null,
-    bounds: [Vec3, Vec3] | null): Shape3D {
+    bounds: [Vec3, Vec3] | null, features: Feature[] = []): Shape3D {
     const legs = legsOf(f);
     const frame = sketchFrame(sketch);
     const from = f.from ?? 0;
@@ -976,8 +1003,22 @@ export function extrudeTool(sketch: Sketch, f: ExtrudeOptions, regions: P2[] | u
     if (f.flipSide && f.mode === 'cut' && legs.some((l) => l.end === 'upToNext')) {
         throw new Error('flip side to cut works with blind and through all, not up to next');
     }
+    const outline = legs.some((l) => l.end in END_NAMES) ? selectedRegions(sketch, regions).flatMap((part) => sketchFaces(part).outlines.flat()) : [];
+    const stops = legs.map((leg): Stop | null => {
+        if (!(leg.end in END_NAMES)) return null;
+        const stop = resolveStop(leg.end, leg.stop, {
+            ...frame, t0, sign: leg.sign, outline, widen: leg.draft < 0 ? Math.tan((-leg.draft * Math.PI) / 180) : 0,
+            reach: bounds ? reachAhead(frame, bounds, t0, leg.sign) : 0,
+        }, body, features);
+        if (f.flipSide && f.mode === 'cut' && stop.kind === 'trim') {
+            throw new Error('flip side to cut needs a flat end parallel to the sketch; pick another end condition');
+        }
+        return stop;
+    });
     // Far end of each leg along the normal.
-    const fars = legs.map((leg) => {
+    const fars = legs.map((leg, i) => {
+        const stop = stops[i];
+        if (stop) return stop.kind === 'depth' ? stop.t : stop.far;
         if (leg.end === 'blind') return t0 + leg.sign * leg.distance;
         if (!body || !bounds) {
             throw new Error(leg.end === 'upToNext' ? NOTHING_AHEAD
@@ -991,18 +1032,24 @@ export function extrudeTool(sketch: Sketch, f: ExtrudeOptions, regions: P2[] | u
     });
     const parts: Shape3D[] = [];
     // Straight legs that end at a depth share one prism (they run from the same start in opposite ways).
-    const plain = legs.map((leg, i) => (!leg.draft && leg.end !== 'upToNext' ? i : -1)).filter((i) => i >= 0);
+    const plain = legs.map((leg, i) => (!leg.draft && leg.end !== 'upToNext' && stops[i]?.kind !== 'trim' ? i : -1)).filter((i) => i >= 0);
     if (plain.length) {
         const ts = [t0, ...plain.map((i) => fars[i])];
         parts.push(extrudeSketch(sketch, [Math.min(...ts), Math.max(...ts)], regions));
     }
     legs.forEach((leg, i) => {
         if (plain.includes(i)) return;
-        let prism = extrudeSketch(sketch, [Math.min(t0, fars[i]), Math.max(t0, fars[i])], regions);
+        const straight = () => extrudeSketch(sketch, [Math.min(t0, fars[i]), Math.max(t0, fars[i])], regions);
+        let prism = straight();
         if (leg.draft) {
             prism = draftWalls(prism, frame, t0, leg.sign, leg.draft);
         }
-        parts.push(leg.end === 'upToNext' ? upToNext(prism, body!, f.mode, frame, bounds!, t0, fars[i]) : prism);
+        const stop = stops[i];
+        if (stop?.kind === 'trim') {
+            parts.push(stop.trim(prism));
+            return;
+        }
+        parts.push(leg.end === 'upToNext' ? upToNext(prism, body!, f.mode, frame, bounds!, t0, fars[i], straight) : prism);
     });
     const tool = fuseRegions(parts);
     if (!(f.flipSide && f.mode === 'cut')) {
