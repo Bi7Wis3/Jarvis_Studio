@@ -111,6 +111,25 @@ describe('smart dimension picks', () => {
         expect(dimensionFromPicks(line.g, [point(l.b), curve('axis-v')], [20, 2], 'v')).toBeNull();
     });
 
+    it('dimensions the angle of two lines clicked anywhere along them and placed anywhere', () => {
+        // A narrow block: from the owner's sketch, where nearly every place is near a line.
+        const right = addLine(EMPTY_GEOMETRY, { at: [18, 0] }, { at: [12.5, -20.5] });
+        const left = addLine(right.g, { at: [10, 0] }, { at: [10, -20.5] });
+        const top = addLine(left.g, { at: [10, 0] }, { at: [18, 0] });
+        const g = top.g;
+        for (const [first, second, other] of [[[15.25, -10.25], [10, -10.25], left.id], [[15.25, -10.25], [14, 0], top.id], [[16.4, -6], [10, -6], left.id]] as [[number, number], [number, number], string][]) {
+            for (const place of [[12, -4], [11, -15], [15.5, -8], [13, -1], [25, 10]] as [number, number][]) {
+                useSketcher.setState({ active: true, stage: 'draw', geometry: g, undo: [], redo: [], selection: [], picks: [], labels: {}, conflicting: [], redundant: [], dimDraft: null });
+                setDimensionTool(null);
+                [first, second, place].forEach((p) => sketchClick(p, 1));
+                expect(useSketcher.getState().dimDraft?.constraint).toMatchObject({ kind: 'angle', a: right.id, b: other });
+            }
+        }
+        // Midpoints still count with a point or a parallel line, and for the Horizontal Dimension tool.
+        expect(dimensionFromPicks(g, [midPick(right.id), point(left.g.points[2].id)], [0, 0])).toMatchObject({ kind: 'distance', aMid: true });
+        expect(dimensionFromPicks(g, [midPick(right.id), midPick(left.id)], [12, 5], 'u')).toMatchObject({ kind: 'distance', aMid: true, bMid: true });
+    });
+
     it('collects the third pick in the view', () => {
         const arc = addArc(EMPTY_GEOMETRY, { at: [10, 0] }, { at: [-10, 0] }, [0, 10]);
         const c = arc.g.curves[0] as Extract<SketchGeometry['curves'][number], { kind: 'arc' }>;

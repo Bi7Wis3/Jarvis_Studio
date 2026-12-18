@@ -1074,10 +1074,32 @@ function furtherDimension(g: SketchGeometry, picks: Pick[], place: Pt, lock: 'u'
 }
 
 /**
+ * Two lines at an angle, one or both clicked at the middle: the lines themselves, for the angle between them (a line
+ * is clicked near its middle more often than its midpoint is meant). Null: anything else.
+ */
+function angledLines(g: SketchGeometry, picks: Pick[]): Pick[] | null {
+    if (picks.length !== 2 || !picks.some(midOfPick)) {
+        return null;
+    }
+    const lines = picks.map((p): Pick => ({ type: 'curve', id: midOfPick(p) ?? p.id }));
+    if (lines[0].id === lines[1].id || picks.some((p, i) => (p.type === 'point' && !midOfPick(p)) || kindOf(g, lines[i]) !== 'line')) {
+        return null;
+    }
+    const [a, b] = lines.map(({ id }): Pt => {
+        const c = curveOf(g, id);
+        const [p, q] = c?.kind === 'line' ? [pointOf(g, c.a)!, pointOf(g, c.b)!] : [];
+        return p && q ? [q.u - p.u, q.v - p.v] : id === AXIS_V ? [0, 1] : [1, 0];
+    });
+    // The same limit as for two plain line picks: nearer to parallel it is a distance.
+    return Math.abs(a[0] * b[1] - a[1] * b[0]) >= Math.sin((0.5 * Math.PI) / 180) * Math.hypot(...a) * Math.hypot(...b) ? lines : null;
+}
+
+/**
  * Where a dimension's value applies, from the picks and the placement point (Fusion style). `lock` is the
  * Horizontal or Vertical Dimension tool: the distance is measured along that axis only.
  */
-export function dimensionFromPicks(g: SketchGeometry, picks: Pick[], place: Pt, lock: 'u' | 'v' | null = null): NewConstraint | null {
+export function dimensionFromPicks(g: SketchGeometry, picked: Pick[], place: Pt, lock: 'u' | 'v' | null = null): NewConstraint | null {
+    const picks = lock ? picked : angledLines(g, picked) ?? picked;
     // A spline's tangency handle: its length, or its angle to a line (sketchDimGroups.ts).
     const handle = lock ? undefined : handleDimension(g, picks);
     if (handle !== undefined) {

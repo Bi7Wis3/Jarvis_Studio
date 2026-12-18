@@ -82,6 +82,15 @@ function takesThird(g: SketchGeometry, picks: Pick[], pick: Pick): boolean {
     return picks.every((p) => p.type === 'point' && !midOfPick(p));
 }
 
+/**
+ * What a click of the dimension tool picks at `raw`; null when it places. With two picks the next click places the
+ * dimension wherever it is, also over or near other geometry; only a pick that goes on from the two is taken.
+ */
+export function nextDimensionPick(s: SketcherState, raw: Pt, tolerance: number, shift = false): Pick | null {
+    const pick = dimensionPick(s.geometry, raw, tolerance, shift);
+    return pick && (s.dimSpecial || s.picks.length < 2 || takesThird(s.geometry, s.picks, pick)) ? pick : null;
+}
+
 /** Opens the value input for a dimension of `picks`, with its label at `at`. */
 export function placeDimension(picks: Pick[], at: Pt): void {
     const s = get();
@@ -151,11 +160,7 @@ export function dimensionClick(raw: Pt, tolerance: number, shift = false): void 
         specialDimensionClick(raw, tolerance);
         return;
     }
-    let pick = dimensionPick(s.geometry, raw, tolerance, shift);
-    // With two picks already, a click on an axis is the placement, not a third pick.
-    if (pick && s.picks.length >= 2 && pick.id.startsWith('axis-')) {
-        pick = null;
-    }
+    const pick = nextDimensionPick(s, raw, tolerance, shift);
     const [only] = s.picks;
     if (pick && s.picks.length === 1 && only.id === pick.id && pick.type === 'curve' && pick.edge && !(only.type === 'curve' && only.edge)) {
         // Shift-click on the arc or circle already picked: it is taken by its edge instead.
@@ -163,8 +168,7 @@ export function dimensionClick(raw: Pt, tolerance: number, shift = false): void 
         return;
     }
     if (pick && !(s.picks.length === 1 && s.picks[0].id === pick.id)) {
-        const picks = s.picks.length >= 2 && !takesThird(s.geometry, s.picks, pick) ? [pick] : [...s.picks, pick];
-        set({ picks, message: null });
+        set({ picks: [...s.picks, pick], message: null });
         return;
     }
     if (!s.picks.length) {

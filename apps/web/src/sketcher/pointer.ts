@@ -18,7 +18,7 @@ import { alignedLabels } from '../sketchDimGroups';
 import { noSolveDrag, noSolveDrop } from '../sketchNoSolve';
 import { refreshOffsets } from '../sketchCurveOffset';
 import { blockDrag, grabbedTarget } from '../sketchBlocks';
-import { placeDimension, dimensionPlacing, dimensionClick, dimensionAnchor } from './dimensions';
+import { placeDimension, dimensionPlacing, dimensionClick, dimensionAnchor, nextDimensionPick } from './dimensions';
 import { place, pendingInsert, insertAt } from './drawing';
 import { editHover, editClick } from './editTools';
 import { dimensionPick, modelRefUnder, modelEdgeUse, fitsUse, bringModelUnder } from './picks';
@@ -108,10 +108,11 @@ export function sketchMove(raw: Pt, tolerance: number, screenX?: number, keys?: 
         ? { p: raw, kind: null, ref: { at: raw }, guides: [], hints: [] }
         : snapAt(raw, tolerance);
     const hover = !picking || s.dimDrag || s.dimDraft ? null
-        : s.tool === 'dimension' ? dimensionPick(s.geometry, raw, tolerance) : pickAt(s.geometry, raw, tolerance);
+        : s.tool === 'dimension' ? nextDimensionPick(s, raw, tolerance) : pickAt(s.geometry, raw, tolerance);
     set({ cursor: snapped.p, snapKind: snapped.kind, snapRef: snapped.ref, snapGuides: snapped.guides, snapHints: snapped.hints, hover });
     // Model edges and corners can be picked by these tools too: light up the one under the cursor.
-    const model = (picking || s.tool === 'select') && !hover && !s.dimDrag && !s.dimDraft && !s.drag ? modelRefUnder(get(), raw, tolerance) : null;
+    const places = s.tool === 'dimension' && dimensionPlacing(s);
+    const model = (picking || s.tool === 'select') && !places && !hover && !s.dimDrag && !s.dimDraft && !s.drag ? modelRefUnder(get(), raw, tolerance) : null;
     if (model || useSketchModel.getState().hover) {
         useSketchModel.setState({ hover: modelRefEntity(model, tolerance * 0.35) });
     }
@@ -237,12 +238,12 @@ export function sketchDown(raw: Pt, tolerance: number, screenX?: number): boolea
     if (s.tool === 'dimension') {
         // Ordinate and path length dimensions are placed by clicks only.
         // Shift takes an arc or circle by its edge, here as on a click: a press that moves drags the dimension out.
-        const pick = s.dimDraft || s.dimSpecial ? null : dimensionPick(s.geometry, raw, tolerance, modifiers.shift);
+        const pick = s.dimDraft || s.dimSpecial ? null : nextDimensionPick(s, raw, tolerance, modifiers.shift);
         if (!pick) {
             return false;
         }
-        // With one pick waiting, this is the second; otherwise it starts over.
-        const picks = s.picks.length === 1 && s.picks[0].id !== pick.id ? [...s.picks, pick] : [pick];
+        // With picks waiting, this is the next one.
+        const picks = s.picks.length && !s.picks.some((p) => p.id === pick.id) ? [...s.picks, pick] : [pick];
         if (!dimensionFromPicks(s.geometry, picks, raw, s.dimLock)) {
             return false;
         }

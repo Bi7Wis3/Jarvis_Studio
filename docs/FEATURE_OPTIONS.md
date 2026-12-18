@@ -319,7 +319,8 @@ Reference geometry
 - [x] A sketch is left as a plain sketch step unless it was started from Extrude, Cut or Revolve; New part makes
   an empty part. A press on locked geometry, or anywhere while something is selected, does not turn the view.
 - [~] Entities and tools already in the app: see `docs/ROADMAP.md`; the list below is what the reference adds.
-- [x] Smart dimension: dimension type follows the pick (line length; two lines angle; parallel lines distance;
+- [x] Smart dimension: dimension type follows the pick (line length; two lines angle, wherever along them they are
+  clicked, and the next click places it, also close to other lines; parallel lines distance;
   point to line; two points horizontal, vertical or aligned by cursor; radius; diameter; arc length; line and arc
   midpoint pick; doubled distance to a centerline); driven dimension when it would over-define; value box accepts
   expressions; right-click locks the type; zero and negative position dimensions, Reverse direction; tolerance
