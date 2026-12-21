@@ -471,6 +471,11 @@ export type SketchConstraint = { id: string; suppressed?: boolean } & (
  */
 interface Driven {
     driven?: boolean;
+    /**
+     * The equation that gives the value, starting with "=" (@jarvis/core/equations); `value` holds what it last
+     * came to. Angles in degrees.
+     */
+    expression?: string;
     /** Tolerance and precision the value is shown with (Dimension PropertyManager); they change nothing in the sketch. */
     tolerance?: DimensionTolerance;
 }
@@ -853,6 +858,11 @@ interface FeatureBase {
     name?: string;
     /** Suppressed features stay in the history but are skipped when the solid is built. */
     suppressed?: boolean;
+    /**
+     * Equations typed into the number fields of this step's form, by field key, each starting with "=" (see
+     * @jarvis/core/equations). The step's own numbers hold the values they last gave.
+     */
+    equations?: Record<string, string>;
 }
 
 /** One step of a part's history. Applied in order to the part's body, in its local frame. */
@@ -1064,6 +1074,8 @@ export interface Part {
     decals?: Decal[];
     /** Folders of the feature tree, nested ones too (folders.ts). They group steps only: the model does not change. */
     folders?: FeatureFolder[];
+    /** Equations typed into the number fields of the base body's form, by field key (see FeatureBase.equations). */
+    equations?: Record<string, string>;
 }
 
 /**
@@ -1143,6 +1155,8 @@ export interface Project {
      * the file's bytes then. It belongs to this machine: it is never written into a file.
      */
     jarvisFile?: { path: string; sha256: string };
+    /** Named parameters (SolidWorks global variables) that equations in number fields use (@jarvis/core/equations). */
+    variables?: import('./equations').GlobalVariable[];
     /** Mates of imported SolidWorks assemblies, kept as exported until the studio has mates. */
     importedMates?: ImportedMates[];
     /** Mates between the parts, their folders and the fixed parts (@jarvis/core/mates). */

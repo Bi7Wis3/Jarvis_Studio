@@ -21,9 +21,37 @@ export type Compiled = (vars: Record<string, number>) => number;
 
 type Node = (v: Record<string, number>) => number;
 
-/** The expression as a function of its variables, or an error saying where it went wrong. */
-export function compileExpression(source: string, variables: readonly string[]): { f: Compiled } | { error: string } {
+/** Lengths in mm and angles in degrees per unit a number may carry (100in + 3mm). */
+export const EXPRESSION_UNITS: Record<string, number> = {
+    mm: 1, cm: 10, m: 1000, um: 0.001, in: 25.4, ft: 304.8, deg: 1, rad: 180 / Math.PI,
+};
+
+const TRIG_IN = new Set(['sin', 'cos', 'tan', 'sec', 'cosec', 'cotan']);
+const TRIG_OUT = new Set(['arcsin', 'arccos', 'atn', 'arcsec', 'arccosec', 'arccotan', 'asin', 'acos', 'atan', 'arctan']);
+
+export interface ExpressionOptions {
+    /** Trigonometric functions take and give degrees (equations of the model); else radians (equation curves). */
+    degrees?: boolean;
+    /** A number may carry a unit, written against it: 3mm, 100in, 45deg. The value is then in mm or degrees. */
+    units?: boolean;
+}
+
+/**
+ * The expression as a function of its variables, or an error saying where it went wrong. A variable may be written
+ * bare or in double quotes ("wall"), in any case; `variables` are given in lower case.
+ */
+export function compileExpression(
+    source: string, variables: readonly string[], options: ExpressionOptions = {},
+): { f: Compiled } | { error: string } {
     const text = source.replace(/\s+/g, ' ').trim();
+    const toRad = Math.PI / 180;
+    const fnOf = (word: string): Fn => {
+        const fn = FUNCTIONS[word];
+        if (!options.degrees) {
+            return fn;
+        }
+        return TRIG_IN.has(word) ? (a) => fn(a * toRad) : TRIG_OUT.has(word) ? (a) => fn(a) / toRad : fn;
+    };
     let i = 0;
     const fail = (what: string): never => {
         throw new Error(i < text.length ? `${what} at “${text.slice(i, i + 8)}”` : `${what} at the end`);
@@ -51,12 +79,30 @@ export function compileExpression(source: string, variables: readonly string[]):
         const num = /^(\d+\.?\d*|\.\d+)(e[+-]?\d+)?/i.exec(text.slice(i));
         if (num) {
             i += num[0].length;
-            const value = Number(num[0]);
+            let value = Number(num[0]);
+            const unit = options.units ? /^[a-z]+/i.exec(text.slice(i))?.[0].toLowerCase() : undefined;
+            if (unit && unit in EXPRESSION_UNITS) {
+                i += unit.length;
+                value *= EXPRESSION_UNITS[unit];
+            }
             return () => value;
+        }
+        if (c === '"') {
+            const end = text.indexOf('"', i + 1);
+            if (end < 0) {
+                fail('A closing quote is missing');
+            }
+            const quoted = text.slice(i + 1, end).trim().toLowerCase();
+            if (!variables.includes(quoted)) {
+                fail(`Unknown name “${text.slice(i + 1, end)}”`);
+            }
+            i = end + 1;
+            return (v) => v[quoted];
         }
         const name = /^[a-z_][a-z0-9_]*/i.exec(text.slice(i));
         if (name) {
             const word = name[0].toLowerCase();
+            const start = i;
             i += name[0].length;
             if (peek() === '(' && FUNCTIONS[word]) {
                 i += 1;
@@ -65,7 +111,7 @@ export function compileExpression(source: string, variables: readonly string[]):
                     fail('A closing bracket is missing');
                 }
                 i += 1;
-                const fn = FUNCTIONS[word];
+                const fn = fnOf(word);
                 return (v) => fn(arg(v));
             }
             if (variables.includes(word)) {
@@ -75,8 +121,9 @@ export function compileExpression(source: string, variables: readonly string[]):
                 const value = CONSTANTS[word];
                 return () => value;
             }
-            i -= name[0].length;
-            fail(FUNCTIONS[word] ? `${word} needs its argument in brackets` : `Unknown name “${name[0]}” (use ${variables.join(' or ')})`);
+            i = start;
+            fail(FUNCTIONS[word] ? `${word} needs its argument in brackets`
+                : variables.length && variables.length <= 3 ? `Unknown name “${name[0]}” (use ${variables.join(' or ')})` : `Unknown name “${name[0]}”`);
         }
         return fail(c === undefined ? 'Something is missing' : 'Unexpected text');
     };
@@ -131,6 +178,12 @@ export function compileExpression(source: string, variables: readonly string[]):
     } catch (e) {
         return { error: e instanceof Error ? e.message : String(e) };
     }
+}
+
+/** Names an expression keeps for itself: its functions, constants and units. */
+export function reservedName(word: string): boolean {
+    const w = word.toLowerCase();
+    return w in FUNCTIONS || w in CONSTANTS || w in EXPRESSION_UNITS;
 }
 
 /** A constant expression (a range end such as "2*pi"), or null. */

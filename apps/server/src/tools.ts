@@ -5,6 +5,7 @@ import {
 import { hideConsumed } from '@jarvis/core/visibility';
 import { slug, type ProjectStore } from './store.js';
 import { folderTools } from './folders.js';
+import { equationTools } from './equations.js';
 import { componentFolderTools } from './componentFolders.js';
 import { importStepSchema } from './import/schema.js';
 import { checkHelixStep, curveNormalSchema, curvePointDefinitionSchemas, curvePointSchema, helixStepSchema } from './helixSchema.js';
@@ -310,6 +311,8 @@ const featureBase = {
     id: z.string().optional().describe('Omit when adding; ids are assigned'),
     name: z.string().optional().describe('Engineer-style name shown in the project tree, e.g. "Lid screw counterbores"'),
     suppressed: z.boolean().optional(),
+    equations: z.record(z.string(), z.string()).optional()
+        .describe('Equations typed into the number fields of the step\'s form, by field key; set with equations_set'),
 };
 const feature = z.discriminatedUnion('op', [
     z.object({
@@ -726,6 +729,8 @@ const partFields = {
     })).optional().describe('Pictures on the surface; usually added with decals_add'),
     folders: z.array(z.object({ id: z.string(), name: z.string(), items: z.array(z.string()), before: z.string().optional() }))
         .optional().describe('Feature tree folders; usually made with folders_add'),
+    equations: z.record(z.string(), z.string()).optional()
+        .describe('Equations of the base body\'s form fields; set with equations_set'),
 };
 
 /** Gives every decal an id, keeping ones already set (copies of a part keep their decal ids). */
@@ -1255,6 +1260,7 @@ export function createTools(store: ProjectStore): StudioTool[] {
             run: () => (store.redo() ? 'Redone.' : 'Nothing to redo.'),
         },
         ...folderTools(store),
+        ...equationTools(store),
         ...componentFolderTools(store),
     ];
 }
