@@ -18,6 +18,7 @@ import { alignedLabels } from '../sketchDimGroups';
 import { noSolveDrag, noSolveDrop } from '../sketchNoSolve';
 import { refreshOffsets } from '../sketchCurveOffset';
 import { blockDrag, grabbedTarget } from '../sketchBlocks';
+import { resizeCircle } from '../sketchCircleResize';
 import { placeDimension, dimensionPlacing, dimensionClick, dimensionAnchor, nextDimensionPick } from './dimensions';
 import { place, pendingInsert, insertAt } from './drawing';
 import { editHover, editClick } from './editTools';
@@ -59,12 +60,13 @@ export function sketchMove(raw: Pt, tolerance: number, screenX?: number, keys?: 
         if (s.drag.slop && !s.drag.moved && dist(s.drag.grab, raw) <= s.drag.slop) {
             return;
         }
-        if (s.settings.noSolveMove) {
+        if (s.settings.noSolveMove && !s.drag.resize) {
             noSolveDrag(raw);
             return;
         }
         if (solverReady()) {
-            const result = dragTo(s.geometry, s.drag, raw, s.settings.overrideDims);
+            const result = s.drag.resize ? resizeCircle(s.geometry, s.drag.resize, raw, s.settings.overrideDims)
+                : dragTo(s.geometry, s.drag, raw, s.settings.overrideDims);
             if (result) {
                 set({ geometry: refreshOffsets(result.geometry, true), dof: result.dof, cursor: raw, ...(s.drag.moved ? {} : { drag: { ...s.drag, moved: true } }) });
             }
@@ -272,8 +274,13 @@ export function sketchDown(raw: Pt, tolerance: number, screenX?: number): boolea
     if (!drawing && (modifiers.ctrl || modifiers.shift) && dragCopyStart(raw, tolerance, pick.id, modifiers.ctrl)) {
         return true;
     }
-    // A point moves alone; a line moves as a whole (both ends); a circle or arc by its centre.
+    // A point moves alone; a line moves as a whole (both ends); an arc by its centre. A circle taken by its edge is
+    // resized, and moved by its centre point (sketchCircleResize.ts).
     const curve = pick.type === 'curve' ? curveOf(s.geometry, pick.id) : null;
+    if (curve?.kind === 'circle' && !blockDrag(s.geometry, pick.id, raw)) {
+        set({ drag: { points: [], grab: raw, resize: curve.id, ...(drawing ? { slop: tolerance * 0.4 } : {}) }, dragFrom: s.geometry });
+        return true;
+    }
     // A block instance moves as one rigid body (sketchBlocks.ts).
     const rigid = blockDrag(s.geometry, pick.id, raw);
     // Detach segment on drag: an end shared with other curves comes away with the selected (else the newest) curve.
@@ -345,7 +352,7 @@ export function sketchUp(mods: { shift?: boolean; ctrl?: boolean } = {}): void {
         }
         return;
     }
-    if (s.drag && s.settings.noSolveMove && noSolveDrop()) {
+    if (s.drag && !s.drag.resize && s.settings.noSolveMove && noSolveDrop()) {
         return;
     }
     if (s.drag) {

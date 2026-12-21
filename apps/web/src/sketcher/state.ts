@@ -194,9 +194,10 @@ export interface SketcherState {
     /**
      * The points being dragged, where each started, and where the pointer grabbed them; detached: the end was split
      * off what it joined for this drag (Detach segment on drag); slop: how far the pointer must go before anything
-     * moves (a draw tool, where a press without a drag is the tool's click).
+     * moves (a draw tool, where a press without a drag is the tool's click); resize: the circle taken by its edge,
+     * whose radius follows the pointer (no points are dragged then).
      */
-    drag: { points: { id: string; from: Pt }[]; grab: Pt; detached?: boolean; moved?: boolean; slop?: number; rigid?: string } | null;
+    drag: { points: { id: string; from: Pt }[]; grab: Pt; detached?: boolean; moved?: boolean; slop?: number; rigid?: string; resize?: string } | null;
     grid: number;
     snap: boolean;
     sides: number;
