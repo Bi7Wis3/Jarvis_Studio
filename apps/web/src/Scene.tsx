@@ -49,6 +49,7 @@ import { useSectionClip } from './section';
 import { InterferenceRegions } from './interferenceTool';
 import { AnalysisOverlay, useAnalysisDisplay, useAnalysisFor } from './analysisView';
 import { SectionCapPlanes, SectionClipping, SectionStencil } from './sectionCaps';
+import { openingSide } from './sketchOpeningSide';
 
 export { anim };
 
@@ -990,12 +991,20 @@ function Rig({ project, offsets }: { project: Project; offsets: Record<string, V
         }
         const part = project.parts.find((p) => p.id === sketch.partId) ?? null;
         const { centre, normal, radius } = sketchView(part);
-        // Straight down (or up) has no azimuth: tilt a hair toward +Z so screen up is -Z, i.e. sketch +v.
-        if (Math.abs(normal.y) > 0.999) {
+        if (sketch.lookKeep) {
+            // Opening a sketch: face the plane from the side the view is on already, so it never swings round to
+            // the other side.
+            const [side, tilt] = openingSide(normal, camera.getWorldDirection(new Vector3()), new Vector3(0, 1, 0).applyQuaternion(camera.quaternion));
+            normal.multiplyScalar(side);
+            if (tilt) {
+                normal.set(0, Math.sign(normal.y), tilt).normalize();
+            }
+        } else if (Math.abs(normal.y) > 0.999) {
+            // Straight down (or up) has no azimuth: tilt a hair toward +Z so screen up is -Z, i.e. sketch +v.
             normal.set(0, Math.sign(normal.y), 0.002).normalize();
         }
         if (sketch.lookKeep) {
-            // Opening a sketch: only turn to face it, from as far as now, looking at the same place on its plane.
+            // Only turn to face it, from as far as now, looking at the same place on its plane.
             useSketcher.setState({ lookKeep: false });
             const target = controls.getTarget(new Vector3());
             const far = camera.position.distanceTo(target);
