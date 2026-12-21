@@ -9,7 +9,7 @@
 .var-head,
 .var-row {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr) minmax(0, 0.8fr) minmax(0, 1fr) 16px;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.8fr) minmax(0, 0.9fr) minmax(0, 1fr) 16px;
     gap: 3px;
     align-items: center;
 }
@@ -72,4 +72,10 @@
 
 .ft-row .ft-var-value.bad {
     color: #ff6b6b;
+}
+
+/* The table needs more room than a form: the left panel is wider while it is open. */
+.br:has(.var-table) {
+    width: 430px;
+    max-width: calc(100vw - 48px);
 }

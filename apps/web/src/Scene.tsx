@@ -32,7 +32,8 @@ import { drawFlat, drawPerspective, flatHeight, liveView, rayFromCamera } from '
 import { offerTarget, RightClickGate } from './viewMenu';
 import { SketchViewMode, sketchCanvas, usePlainSketchView, useSketchView } from './sketchViewMode';
 import { CosmeticMarks, SEE_THROUGH, useBodyDisplay } from './bodyView';
-import { easeOnce, SceneLook, transitionTimes, useDisplay } from './sceneLook';
+import { easeOnce, SceneLook, SMOOTH_TIME, transitionTimes, useDisplay } from './sceneLook';
+import { installFreeOrbit, levelView, stepRoll } from './freeOrbit';
 import { useOptions } from './options';
 import { GhostPart } from './previewGhost';
 import { useToolSession } from './toolSession';
@@ -867,6 +868,8 @@ function Rig({ project, offsets }: { project: Project; offsets: Record<string, V
             return;
         }
         const smooth = eased && transition.smooth;
+        // The views are defined with world Y up: undo any roll a free rotation left.
+        levelView(controls, camera, smooth, transition.smoothTime);
         if (smooth) {
             easeOnce(controls, transition.smoothTime);
         }
@@ -1016,10 +1019,18 @@ function Rig({ project, offsets }: { project: Project; offsets: Record<string, V
         moveTo(centre.clone().addScaledVector(normal, distance), centre, true);
     }, [look, controls]);
 
+    // Before camera-controls updates (priority -1): ease out a roll left by levelView.
+    useFrame((state, delta) => {
+        if (stepRoll(camera, delta)) {
+            state.invalidate();
+        }
+    }, -2);
+
     useFrame((_, delta) => {
         anim.explode = MathUtils.damp(anim.explode, view.explode, 3.5, delta);
         if (controls && view.autoRotate && !controls.active) {
-            // The same turntable speed OrbitControls had at autoRotateSpeed 1.4.
+            // A turntable about world Y; the same speed OrbitControls had at autoRotateSpeed 1.4.
+            levelView(controls, camera, true, SMOOTH_TIME);
             void controls.rotate((2 * Math.PI / 60) * 1.4 * delta, 0, false);
         }
     });
@@ -1092,6 +1103,8 @@ function Pivot({ project, offsets }: { project: Project; offsets: Record<string,
                 }
             }
         };
+        // Rotate drags turn the view freely about the screen's axes (freeOrbit.ts), not as a turntable.
+        const freeOrbit = installFreeOrbit(controls, element, camera, CameraControlsImpl.ACTION);
         // The middle button is the view's: no auto-scroll.
         const noScroll = (event: MouseEvent) => {
             if (event.button === 1) {
@@ -1104,6 +1117,7 @@ function Pivot({ project, offsets }: { project: Project; offsets: Record<string,
         return () => {
             element.removeEventListener('pointerdown', down, { capture: true });
             element.removeEventListener('mousedown', noScroll);
+            freeOrbit();
         };
     }, [controls, gl, connected, camera, scene]);
     return null;

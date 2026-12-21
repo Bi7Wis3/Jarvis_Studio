@@ -33,7 +33,7 @@ export function variableNameError(name: string, others: readonly string[] = []):
         return 'A name starts with a letter and has only letters, digits and underscores.';
     }
     if (reservedName(n)) {
-        return `“${n}” is a function, constant or unit of equations; choose another name.`;
+        return `“${n}” is a function or constant of equations; choose another name.`;
     }
     if (others.some((o) => variableKey(o) === variableKey(n))) {
         return `There is a variable “${n}” already.`;

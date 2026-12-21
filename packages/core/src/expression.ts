@@ -180,10 +180,13 @@ export function compileExpression(
     }
 }
 
-/** Names an expression keeps for itself: its functions, constants and units. */
+/**
+ * Names an expression keeps for itself: its functions and constants. A unit is no such name: it only counts written
+ * against a number (2m is two metres, 2 * m twice the variable m).
+ */
 export function reservedName(word: string): boolean {
     const w = word.toLowerCase();
-    return w in FUNCTIONS || w in CONSTANTS || w in EXPRESSION_UNITS;
+    return w in FUNCTIONS || w in CONSTANTS;
 }
 
 /** A constant expression (a range end such as "2*pi"), or null. */

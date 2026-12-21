@@ -11,6 +11,8 @@ import type { Vec3 } from '@jarvis/core';
 import type { CameraControlsImpl } from '@react-three/drei';
 import { pixelSizeAt, rayFromCamera } from './viewProjection';
 import { anim } from './Scene';
+import { levelView } from './freeOrbit';
+import { SMOOTH_TIME } from './sceneLook';
 import { useRegionPick } from './regionPick';
 import { openSketchRegions, usePlaneFaces } from './sketchModelContours';
 import { useSketcher } from './sketcher';
@@ -282,6 +284,8 @@ export function Manipulators({ offsets }: { offsets: Record<string, Vec3> }) {
         if (Math.abs(view.dot(new Vector3(...arrow.direction))) < 0.9) {
             return;
         }
+        // The tip is measured from world Y up: undo any roll a free rotation left first.
+        levelView(viewControls, camera, true, SMOOTH_TIME);
         const polar = viewControls.polarAngle;
         const tipped = MathUtils.clamp(polar, MathUtils.degToRad(50), MathUtils.degToRad(65));
         void viewControls.rotate(MathUtils.degToRad(-35), tipped - polar, true);

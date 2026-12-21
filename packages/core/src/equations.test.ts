@@ -33,7 +33,10 @@ describe('global variables', () => {
         expect(variableNameError('wall')).toBeNull();
         expect(variableNameError('2wall')).not.toBeNull();
         expect(variableNameError('sin')).not.toBeNull();
-        expect(variableNameError('mm')).not.toBeNull();
+        expect(variableNameError('pi')).not.toBeNull();
+        // A unit only counts against a number: m is a fine name (a gear's module).
+        expect(variableNameError('m')).toBeNull();
+        expect(evaluateEquation('=2m + 2 * m', evaluateVariables([{ name: 'm', expression: '1.5' }]))).toEqual({ value: 2003 });
         expect(variableNameError('Wall', ['wall'])).not.toBeNull();
     });
     it('finds and renames the variables of an equation', () => {

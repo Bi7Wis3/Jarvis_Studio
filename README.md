@@ -59,6 +59,8 @@ and speech input, install Python 3 and run **Set up voice and speech** from the 
   `=` (`=width / 2 + 3mm`). Equations take units (`1in`, `45deg`), brackets and functions such as `sin` and `sqr`;
   change a variable and every step and sketch that uses it is worked out again. The variables are listed in the
   tree's Equations folder. A circle is resized by dragging its edge and moved by its centre.
+- **View:** a drag turns the model freely in every direction, over the top and upside down; the standard views
+  bring it level again.
 - **Features:**
   - from sketches: extrude, revolve, loft, sweep, hole and thread, each with the options a professional CAD program
     gives it. A helix or spiral is a step of its own, defined by pitch, height or turns, with variable pitch and

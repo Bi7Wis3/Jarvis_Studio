@@ -663,6 +663,9 @@ Not started unless marked; each item is described in `docs/SOLIDWORKS_REFERENCE.
   degrees, zoom to area/selection.
 - [x] Normal To on a face, plane or sketch, and inside an open 2D sketch (Views list, right-click on empty space);
   a second time it looks from the other side.
+- [x] Rotate view: a drag turns the view freely about the screen's axes through the orbit point, past straight up and
+  down and upside down (no turntable stop); standard views, Normal to, fit and the turntable bring it level again.
+  Opening a sketch faces its plane from the side the view is on.
 - [x] Standard views: front, back, left, right, top, bottom, isometric, trimetric, dimetric.
 - [ ] Orientation, still open: Normal To with two faces, view selector cube, named views, Space bar orientation
   dialog.
