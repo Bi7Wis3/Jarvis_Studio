@@ -467,9 +467,9 @@ function reversedStart(g: SketchGeometry, c: NewConstraint | SketchConstraint, e
  * The sketch a typed dimension value applies to and the value: a negative value of a position dimension reverses
  * it (the point goes to the other side), and the first dimension of a sketch scales the sketch to it.
  */
-export function typedDimension(g: SketchGeometry, c: NewConstraint, editing: string | null, text: string):
+export function typedDimension(g: SketchGeometry, c: NewConstraint, editing: string | null, text: string | number):
     { g: SketchGeometry; value: number; reverse: boolean } | { error: string } {
-    const typed = typedValue(g, c, evaluate(text));
+    const typed = typedValue(g, c, typeof text === 'number' ? text : evaluate(text));
     if ('error' in typed) {
         return typed;
     }

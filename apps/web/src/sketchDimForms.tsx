@@ -9,6 +9,7 @@ import type { Field, Result, ToolDef, Values } from './toolDefs';
 import { curveOf, isDimension, measure, pointOf } from './solver';
 import { describe, replaceConstraint, useSketcher } from './sketcher';
 import { evaluate } from './sketchGeometry';
+import { dimensionInput } from './sketcher/dimensions';
 import { valueText } from './numberText';
 import type { Dimension } from './sketchDimensions';
 import { ordinateFrame, positionDimension, runningFrame, typedValue } from './sketchDimGroups';
@@ -56,7 +57,7 @@ const grouped = (g: SketchGeometry, c: Dimension) => !!ordinateFrame(g, c) || !!
 
 function valuesOf(g: SketchGeometry, c: Dimension): Values {
     return {
-        value: valueText(c.value),
+        value: c.expression && !c.driven ? c.expression : valueText(c.value),
         driven: !!c.driven,
         aCond: arcEnd(g, c, 'a')?.cond ?? 'centre',
         bCond: arcEnd(g, c, 'b')?.cond ?? 'centre',
@@ -120,11 +121,18 @@ function apply(v: Values): Result {
     const driven = !!v.driven;
     let next: Dimension;
     if (driven) {
-        next = { ...conds, driven: true };
+        const { expression: _e, ...free } = conds;
+        next = { ...free, driven: true } as Dimension;
         next = { ...next, value: measure(g1, next as SketchConstraint) ?? next.value };
     } else {
-        const { driven: _d, ...rest } = conds;
-        const raw = evaluate(String(v.value ?? ''));
+        const { driven: _d, expression: _e, ...rest0 } = conds;
+        // An equation (=wall*10) is kept with the dimension; a plain number drops the one it had.
+        const input = dimensionInput(String(v.value ?? ''));
+        if ('error' in input) {
+            return { text: input.error, isError: true };
+        }
+        const rest = input.expression ? { ...rest0, expression: input.expression } : rest0;
+        const raw = typeof input.value === 'number' ? input.value : evaluate(input.value);
         // A changed arc condition, or a dimension that was driven, keeps the size the geometry has unless a value was typed.
         const now = measure(g1, rest as SketchConstraint) ?? now0.value;
         const keepNow = (changedConds || now0.driven) && raw !== null && Math.abs(raw - now0.value) < 1e-12;

@@ -388,7 +388,8 @@ const DimensionLabel = memo(function DimensionLabel({ c, u, v, className, title,
                 }}
                 onDoubleClick={() => editDimension(id)}
             >
-                <DimensionValue c={c} text={dimensionText(c)} />
+                {/* Σ: driven by an equation (SolidWorks marks such dimensions so). */}
+                <DimensionValue c={c} text={`${c.expression && !c.driven ? 'Σ' : ''}${dimensionText(c)}`} />
             </button>
         </Html>
     );
@@ -420,7 +421,8 @@ const Dimensions = memo(function Dimensions({ size }: { size: number }) {
             return [{
                 c, u: at[0], v: at[1],
                 className: `sk-dim ${selected ? 'selected' : ''} ${bad ? 'bad' : over ? 'over' : ''} ${c.driven ? 'driven' : ''} ${c.suppressed ? 'suppressed' : ''}`,
-                title: c.driven ? 'Driven: follows the geometry · drag to move' : 'Drag to move · double-click to edit',
+                title: c.driven ? 'Driven: follows the geometry · drag to move'
+                    : `${c.expression ? `Equation ${c.expression} · ` : ''}Drag to move · double-click to edit`,
             }];
         });
         return { lines, values };
@@ -511,6 +513,8 @@ const DimensionInput = memo(function DimensionInput({ size }: { size: number }) 
                             }
                         }}
                         aria-label="Dimension value"
+                        title="Enter a value, or start with = for an equation: =wall*10"
+                        spellCheck={false}
                     />
                     <em>{kind === 'angle' || kind === 'pointAngle' ? 'deg' : kind === 'rho' ? '' : 'mm'}</em>
                     {draft.error && <small>{draft.error}</small>}

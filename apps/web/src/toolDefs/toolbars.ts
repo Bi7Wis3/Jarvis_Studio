@@ -20,6 +20,7 @@ import { primitiveEditor, primitiveFeatureTools } from '../primitiveToolDefs';
 import { displayStyleTools } from '../displayStyleTools';
 import { importTool } from '../importTool';
 import { mateTool } from '../mates/MateForm';
+import { equationsTool } from '../variablesPanel';
 import { openFileTool, saveAsTool } from '../jarvisFileForms';
 import { patternTool, transformTools, materialTool } from './bodies';
 import { fastener, primitiveTools, scriptTool } from './create';
@@ -41,7 +42,7 @@ export const PART_GROUPS: ToolGroup[] = [
     { id: 'pattern', label: 'Pattern', icon: 'pattern', tools: [linearPatternTool, circularPatternTool] },
     { id: 'material', label: 'Material', icon: 'material', tools: [materialTool, pictureTool] },
     { id: 'view', label: 'View', icon: 'views', collapse: 3, tools: [viewsTool, fitTool, gridTool, ...displayStyleTools, sectionTool, perspectiveTool, othersTool, sketchesTool, sketchVisibilityTool] },
-    { id: 'inspect', label: 'Inspect', icon: 'check', collapse: 1, tools: [checkTool, ...evaluateTools, ...analysisTools] },
+    { id: 'inspect', label: 'Inspect', icon: 'check', collapse: 1, tools: [checkTool, equationsTool, ...evaluateTools, ...analysisTools] },
     { id: 'export', label: 'Export', icon: 'stl', collapse: 0.5, tools: exportTools.filter((t) => t.id !== 'check') },
     { id: 'history', label: 'History', icon: 'undo', tools: historyTools },
 ];

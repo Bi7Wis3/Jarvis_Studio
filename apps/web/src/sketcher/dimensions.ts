@@ -2,6 +2,8 @@
 // and where each label sits.
 
 import type { SketchConstraint, SketchGeometry } from '@jarvis/core';
+import { equationBody, evaluateEquation, isEquation } from '@jarvis/core/equations';
+import { currentVariableValues } from '../variables';
 import { AXIS_U, curveOf, isDimension, measure, pointOf } from '../solver';
 import { addConstraint, type NewConstraint, type Pick, midOfPick } from '../sketchGeometry';
 import { dist, round, type Pt } from '../sketchMath';
@@ -193,7 +195,9 @@ export function editDimension(id: string): void {
         return;
     }
     const { id: _id, ...constraint } = c;
-    set({ dimDraft: { constraint, at: s.labels[id] ?? dimensionAnchor(s.geometry, c), text: String(round(c.value)), editing: id, error: null } });
+    // An equation-driven dimension shows its equation, not the number it came to.
+    const text = c.expression ?? String(round(c.value));
+    set({ dimDraft: { constraint, at: s.labels[id] ?? dimensionAnchor(s.geometry, c), text, editing: id, error: null } });
 }
 
 export function setDimText(text: string): void {
@@ -204,6 +208,18 @@ export function cancelDimension(): void {
     set({ dimDraft: null, picks: [] });
 }
 
+/**
+ * What the value input holds: an equation ("=wall*10", worked out with the project's variables, kept as `expression`)
+ * or the typed text, checked by typedDimension like any number.
+ */
+export function dimensionInput(text: string): { value: number | string; expression?: string } | { error: string } {
+    if (!isEquation(text)) {
+        return { value: text };
+    }
+    const r = evaluateEquation(text, currentVariableValues());
+    return 'error' in r ? { error: r.error } : { value: r.value, expression: `=${equationBody(text)}` };
+}
+
 /** Applies the value input: solves with the new dimension, or reports the conflict and keeps the input open. */
 export function applyDimension(): void {
     const s = get();
@@ -211,15 +227,22 @@ export function applyDimension(): void {
     if (!draft) {
         return;
     }
+    const typed = dimensionInput(draft.text);
+    if ('error' in typed) {
+        set({ dimDraft: { ...draft, error: typed.error } });
+        return;
+    }
     // Zero and negative values for position dimensions (a negative one reverses), and the first dimension scaling the
     // sketch to it (maintain proportions): see sketchDimTools.ts.
-    const plan = typedDimension(s.geometry, draft.constraint, draft.editing, draft.text);
+    const plan = typedDimension(s.geometry, draft.constraint, draft.editing, typed.value);
     if ('error' in plan) {
         set({ dimDraft: { ...draft, error: plan.error } });
         return;
     }
     const { value } = plan;
-    const constraint = { ...draft.constraint, value } as NewConstraint;
+    // A plain number replaces an equation the dimension had.
+    const { expression: _e, ...plain } = draft.constraint as NewConstraint & { expression?: string };
+    const constraint = { ...plain, value, ...(typed.expression ? { expression: typed.expression } : {}) } as NewConstraint;
     let next: SketchGeometry;
     let id: string;
     if (draft.editing) {

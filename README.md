@@ -54,6 +54,11 @@ and speech input, install Python 3 and run **Set up voice and speech** from the 
   turned into sketch items, there is a trim tool, and points can snap to and be pierced by curves such as a helix
   (see [docs/SKETCH_TOOLS.md](docs/SKETCH_TOOLS.md)). Undo and redo in a sketch survive closing it: open the same
   sketch again and Undo steps back through the earlier session's changes.
+- **Named parameters and equations:** give values a name in the Global variables form (`wall = 2`,
+  `width = wall * 10`) and use them in any number field of a part form or in a sketch dimension by starting with
+  `=` (`=width / 2 + 3mm`). Equations take units (`1in`, `45deg`), brackets and functions such as `sin` and `sqr`;
+  change a variable and every step and sketch that uses it is worked out again. The variables are listed in the
+  tree's Equations folder. A circle is resized by dragging its edge and moved by its centre.
 - **Features:**
   - from sketches: extrude, revolve, loft, sweep, hole and thread, each with the options a professional CAD program
     gives it. A helix or spiral is a step of its own, defined by pitch, height or turns, with variable pitch and

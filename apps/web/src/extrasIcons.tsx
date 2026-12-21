@@ -16,6 +16,11 @@ export const EXTRAS_ICONS: Record<string, ReactNode> = {
             <circle cx="16" cy="9" r="1.5" />
         </>
     ),
+    equations: (
+        <>
+            <path d="M17 5H6l6 7-6 7h11" />
+        </>
+    ),
     'equation-curve': (
         <>
             <path d="M3 17c3 0 3-10 6-10s3 10 6 10 3-10 6-10" />

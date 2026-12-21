@@ -698,5 +698,17 @@ Not started unless marked; each item is described in `docs/SOLIDWORKS_REFERENCE.
   features in the view (the kernel's mesh does not say which step made which face; sketches and reference
   geometry highlight), the (-) mark for missing references (the tree has no such check yet). Assembly folders: see
   Parts and assembly.
-- [ ] Values and equations: "=" in any number field to type an expression with units and variables, global
-  variables, equations folder, linked values, configurations (design table) per feature value.
+- [ ] Values and equations: global variables (Global variables form in the left panel: name, value or equation,
+  evaluates to, comment; a rename follows through the other variables; any order, a variable that refers to itself
+  is an error), "=" in the number fields of the part forms (PropertyManager) and in a sketch dimension's value (box
+  and Dimension form) for an equation with variables, units (mm, cm, m, um, in, ft, deg, rad), + - * / ^, brackets,
+  pi and the functions of equation curves, angles in degrees; the field shows the equation with its value, a
+  dimension shows Σ; equations are kept with the step or dimension and worked out again when a variable changes
+  (steps re-applied through their own form, sketches solved again and saved, the open sketch in place); Equations
+  folder in the tree; assistant tools variables_get / variables_set / equations_set. Not yet: dimension names in
+  equations ("D1@Sketch1"), file properties and Measure in an equation, the if function, the equations dialog's
+  views and its Angular equation units and Automatic solve order options, equations in the Finish sketch panel's
+  fields (they are used but not kept: edit the step to keep one) and in the CAM, drawing and options fields, a
+  disabled equation, link to an external file, linked values, configurations (design table) per feature value.
+  Limits: a variable change that moves a value by less than 0.000001 is not applied; a sketch saved after a
+  variable change rebuilds its regions from its own curves only.

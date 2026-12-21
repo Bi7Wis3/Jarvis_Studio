@@ -33,7 +33,9 @@ export function overDefines(g: SketchGeometry, c: NewConstraint): boolean {
 export function withDriven(g: SketchGeometry, c: Dimension, driven: boolean): Dimension {
     const now = measure(g, c) ?? c.value;
     if (driven) {
-        return { ...c, driven: true, value: now };
+        // A driven dimension follows the geometry: an equation it had no longer applies.
+        const { expression: _e, ...rest } = c;
+        return { ...rest, driven: true, value: now } as Dimension;
     }
     const { driven: _d, ...rest } = c;
     return { ...rest, value: now } as Dimension;

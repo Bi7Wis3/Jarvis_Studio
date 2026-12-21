@@ -51,7 +51,9 @@ Tree
   sketch curve (topological naming).
 - [~] **Selection in the viewport:** faces and edges picked and hovered; vertices in pick boxes, mates and Measure.
   Missing: a selection filter.
-- [ ] **Named parameters and equations** (`wall = 2`, `width = wall * 10`) usable in any numeric field.
+- [~] **Named parameters and equations** (`wall = 2`, `width = wall * 10`): global variables, `=` equations in the
+  number fields of the part forms and in sketch dimensions, worked out again when a variable changes. Missing: see
+  Values and equations in FEATURE_OPTIONS.md.
 - [x] **Sketch snapping that behaves:** snap grid matches the drawn grid, snap onto curves and intersections,
   alignment with any sketch point, quadrants and arc midpoints.
 

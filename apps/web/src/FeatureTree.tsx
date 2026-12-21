@@ -42,6 +42,8 @@ import { useHiddenSteps } from './stepVisibility';
 import { bodiesLabel, bodyRows, pickBody, type BodyRow } from './bodyView';
 import { useKernelMesh } from './meshes';
 import { useBusyStep } from './kernelActivity';
+import { equationValueText, variableKey } from '@jarvis/core/equations';
+import { useVariableValues } from './variables';
 
 /** Stands for "no expand state saved yet" for a part. */
 const UNSAVED = '\u0000';
@@ -54,6 +56,8 @@ const HISTORY = '__history';
 const RECENT = '__recent:';
 const BODIES = '__bodies';
 const SOLID = '__solid:';
+const EQUATIONS = '__equations';
+const VARIABLE = '__variable:';
 
 
 /** Tree geometry in px: left padding, width of one indent column; the box and lines sit at a column's centre. */
@@ -140,6 +144,8 @@ type Entry =
     | { kind: 'body'; key: string; depth: 1 }
     | { kind: 'bodies'; key: string; depth: 1 }
     | { kind: 'solid'; key: string; depth: 2; row: BodyRow }
+    | { kind: 'equations'; key: string; depth: 1 }
+    | { kind: 'variable'; key: string; depth: 2; name: string; value: string; error: string | null }
     | { kind: 'node'; key: string; depth: number; node: TreeNode }
     | { kind: 'gap'; key: string; gap: number; depth?: number }
     /** A folder of the feature tree (treeFolders.ts). */
@@ -161,6 +167,8 @@ export function PartHistory(props: { part: Part; parts: Part[]; onMinimise: () =
     const rollback = useStudio((s) => s.history?.view.rollback ?? null);
     const error = useStudio((s) => s.meshes.errors[part.id]);
     const editing = useStudio((s) => s.editing);
+    const variables = useStudio((s) => s.project?.variables);
+    const variableValues = useVariableValues();
     // The step the kernel is rebuilding for the part's shown result (kernelActivity.ts).
     const busyStep = useBusyStep(part.id);
     // Steps hidden in the view: one by one, and absorbed sketches not shown (stepVisibility.ts).
@@ -322,6 +330,20 @@ export function PartHistory(props: { part: Part; parts: Part[]; onMinimise: () =
             if (isOpen(BODIES)) {
                 entries.push(...(query && bodyMatches.length ? bodyMatches : bodies)
                     .map((row): Entry => ({ kind: 'solid', key: `${SOLID}${row.key}`, depth: 2, row })));
+            }
+        }
+        // Equations (SolidWorks: the folder appears with the first equation): each global variable and its value.
+        const variableRows = (variables ?? []).map((v): Entry => {
+            const key = variableKey(v.name);
+            const error = variableValues.errors[key] ?? null;
+            const value = key in variableValues.values ? equationValueText(variableValues.values[key]) : '';
+            return { kind: 'variable', key: `${VARIABLE}${key}`, depth: 2, name: v.name, value, error };
+        });
+        const variableMatches = variableRows.filter((e) => e.kind === 'variable' && e.name.toLowerCase().includes(query));
+        if (variableRows.length && (!query || variableMatches.length || 'equations'.includes(query))) {
+            entries.push({ kind: 'equations', key: EQUATIONS, depth: 1 });
+            if (isOpen(EQUATIONS)) {
+                entries.push(...(query && variableMatches.length ? variableMatches : variableRows));
             }
         }
         const material = materialText(part);
@@ -510,8 +532,12 @@ export function PartHistory(props: { part: Part; parts: Part[]; onMinimise: () =
     /** What double-click or Enter does on a line. */
     /** Opens the Material form for this part (the toolbar owns the form). */
     const editMaterial = () => window.dispatchEvent(new CustomEvent('jarvis:open-tool', { detail: 'material' }));
+    /** Opens the Global variables form (variablesPanel.tsx). */
+    const editEquations = () => window.dispatchEvent(new CustomEvent('jarvis:open-tool', { detail: 'equations' }));
     const activate = (key: string) => {
-        if (key === ROOT || key === HISTORY || key === BODIES || folderOf(key)) {
+        if (key === EQUATIONS || key.startsWith(VARIABLE)) {
+            editEquations();
+        } else if (key === ROOT || key === HISTORY || key === BODIES || folderOf(key)) {
             setOpen(key, !isOpen(key));
         } else if (key.startsWith(RECENT)) {
             if (key !== RECENT) {
@@ -684,6 +710,9 @@ export function PartHistory(props: { part: Part; parts: Part[]; onMinimise: () =
             case 'fixed':
                 return entry.plane ? [{ label: 'Sketch on this plane', onSelect: () => sketchOn(entry.plane!) }, ...basePlaneEntries(part, entry.plane, appActions)]
                     : entry.key === MATERIAL ? [{ label: 'Edit material', hint: 'double-click', onSelect: editMaterial }] : [];
+            case 'equations':
+            case 'variable':
+                return [{ label: 'Manage equations', hint: 'double-click', onSelect: editEquations }];
             case 'node':
                 return entry.node.parentId === null ? withFolderEntries(nodeMenu(entry.node), entry.key) : nodeMenu(entry.node);
             case 'ufolder':
@@ -1165,6 +1194,36 @@ export function PartHistory(props: { part: Part; parts: Part[]; onMinimise: () =
                         {lead(i, entry, true)}
                         <span className="ft-icon"><StepIcon name="bodies" /></span>
                         <span className="ft-name">{bodiesLabel(bodies.length)}</span>
+                    </li>
+                );
+            case 'equations':
+                return (
+                    <li
+                        key={entry.key}
+                        {...rowProps(entry)}
+                        className={`ft-row folder ${current === EQUATIONS ? 'current' : ''}`}
+                        aria-expanded={isOpen(EQUATIONS)}
+                        title="The project's global variables: double-click to manage them"
+                    >
+                        {lead(i, entry, true)}
+                        <span className="ft-icon"><Icon name="equations" size={14} /></span>
+                        <span className="ft-name">Equations</span>
+                        {Object.keys(variableValues.errors).length > 0 && <span className="ft-err" aria-label="Equation error">⚠</span>}
+                    </li>
+                );
+            case 'variable':
+                return (
+                    <li
+                        key={entry.key}
+                        {...rowProps(entry)}
+                        className={`ft-row fixed ${current === entry.key ? 'current' : ''}`}
+                        title={entry.error ? `${entry.name}: ${entry.error}` : `${entry.name} = ${entry.value}: double-click to manage the variables`}
+                    >
+                        {lead(i, entry, false)}
+                        <span className="ft-name">
+                            {entry.name} =
+                            <span className={`ft-var-value ${entry.error ? 'bad' : ''}`}>{entry.error ?? entry.value}</span>
+                        </span>
                     </li>
                 );
             case 'solid': {

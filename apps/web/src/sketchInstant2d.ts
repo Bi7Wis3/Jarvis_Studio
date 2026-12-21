@@ -186,7 +186,8 @@ export function withValue(g: SketchGeometry, h: Handle, value: number): SketchGe
     if (!(value > 1e-9) || !solverReady()) {
         return null;
     }
-    const next = { ...g, constraints: g.constraints.map((c) => (c.id === h.id ? { ...c, value } as SketchConstraint : c)) };
+    // A dragged value replaces an equation the dimension had.
+    const next = { ...g, constraints: g.constraints.map((c) => (c.id === h.id ? { ...c, value, expression: undefined } as SketchConstraint : c)) };
     for (const hold of [new Set(h.hold.filter(Boolean)), undefined]) {
         const r = solveGeometry(next, hold ? { targets: [], hold } : undefined);
         const c = r.ok ? r.geometry.constraints.find((k) => k.id === h.id) : null;

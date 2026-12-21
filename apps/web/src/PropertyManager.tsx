@@ -212,7 +212,7 @@ export function PropertyManager({ tool, ctx, onClose }: { tool: ToolDef; ctx: Ct
                         <>
                             {tool.top?.(api, ctx)}
                             {groupFields(fields).map((group, i) => {
-                                const inputs = group.fields.map((f) => <FieldInput key={f.key} field={f} values={values} change={change} spin />);
+                                const inputs = group.fields.map((f) => <FieldInput key={f.key} field={f} values={values} change={change} spin equations />);
                                 return group.title ? (
                                     <Section key={group.title} title={group.title} open={!closed.has(group.title)} onToggle={() => toggle(group.title!)}>
                                         {inputs}

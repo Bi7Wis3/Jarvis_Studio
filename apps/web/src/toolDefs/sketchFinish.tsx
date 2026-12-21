@@ -293,7 +293,7 @@ export const finishTool: ToolDef = {
 };
 
 /** The updates with those of the later sketches that are linked to this one (On edge), so one undo takes all back. */
-function withFollowers(partId: string, id: string, sketch: Sketch, updates: Record<string, unknown>[]): Record<string, unknown>[] {
+export function withFollowers(partId: string, id: string, sketch: Sketch, updates: Record<string, unknown>[]): Record<string, unknown>[] {
     const r = followers(fullPart(partId)?.features ?? [], id, sketch);
     if (r.failed.length) {
         showError(`${r.failed.join(', ')} could not follow this change (its relations or picked regions no longer fit): open it and check.`);

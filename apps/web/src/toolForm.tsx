@@ -1,14 +1,18 @@
 // The form behind a tool: its values, apply and result, shared by the floating popup and the property manager.
 
-import { useEffect, useRef, useState, type FormEvent, type InputHTMLAttributes } from 'react';
+import { useEffect, useMemo, useRef, useState, type FormEvent, type InputHTMLAttributes } from 'react';
+import { equationValueText, evaluateEquation, isEquation } from '@jarvis/core/equations';
+import { equationErrorsText, resolveValues, withoutEquationKeys, type ResolvedValues } from './formEquations';
 import { formShownText, stepText } from './numberText';
 import { withSavedDefaults } from './options';
 import { fetchPreview, LatestOnly, toPreview, type PreviewResponse, type ToolCall } from './preview';
 import { useRegionPick } from './regionPick';
-import { captureToolCalls, clearPreview, setPreview } from './state';
+import { captureToolCalls, clearPreview, setPreview, useStudio } from './state';
+import { keepStepEquations, preloadEditors, savedEquationsLater, withSavedEquations } from './stepEquations';
 import type { Ctx, Field, PopupApi, Result, ToolDef, Values } from './toolDefs';
 import { clearToolSession, publishToolSession, toolPreset } from './toolSession';
 import { PickList, PositionTarget, usePickBoxes } from './PickList';
+import { currentVariableValues, useVariableValues } from './variables';
 
 /**
  * How long a form waits after a change before it asks for a preview: next to nothing while the answers come quickly
@@ -29,12 +33,14 @@ export function previewDelay(lastAnswerMs: number | null): number {
  * calls its apply would make are captured instead of sent and shown in the 3D view as they would turn out.
  * Returns the reason the latest preview failed, if it did. The preview is cleared when the form closes.
  */
-function useToolPreview(tool: ToolDef, ctx: Ctx, values: Values, enabled: boolean, busy: boolean) {
+function useToolPreview(tool: ToolDef, ctx: Ctx, resolved: ResolvedValues, enabled: boolean, busy: boolean) {
+    const values = resolved.values;
+    const broken = Object.keys(resolved.errors).length > 0;
     const picks = useRegionPick((s) => s.picked);
     const [note, setNote] = useState<string | null>(null);
     const [said, setSaid] = useState<string | null>(null);
-    const latest = useRef({ values, ctx });
-    latest.current = { values, ctx };
+    const latest = useRef({ values, ctx, broken });
+    latest.current = { values, ctx, broken };
     const queue = useRef<LatestOnly<ToolCall[], PreviewResponse> | null>(null);
     const sent = useRef<{ calls: string; project: Ctx['project'] } | null>(null);
     const lastAnswerMs = useRef<number | null>(null);
@@ -83,10 +89,13 @@ function useToolPreview(tool: ToolDef, ctx: Ctx, values: Values, enabled: boolea
             return;
         }
         const timer = setTimeout(() => {
-            const { values: v, ctx: c } = latest.current;
+            const { values: v, ctx: c, broken: b } = latest.current;
             let calls: ToolCall[] = [];
             try {
-                if (tool.previewCalls) {
+                if (b) {
+                    // An equation that cannot be worked out: nothing new to show.
+                    calls = [];
+                } else if (tool.previewCalls) {
                     calls = tool.previewCalls(v, c);
                 } else {
                     const captured = captureToolCalls(() => tool.apply!(v, c));
@@ -124,50 +133,76 @@ function useToolPreview(tool: ToolDef, ctx: Ctx, values: Values, enabled: boolea
  * Publishes the open form to the tool session store (for the 3D drag handles) and clears it on close. The
  * session's setter applies a patch key by key through the tool's onChange, as typing each value would.
  */
-function useToolSessionPublish(tool: ToolDef, ctx: Ctx, values: Values, setValues: (v: Values) => void) {
+function useToolSessionPublish(tool: ToolDef, ctx: Ctx, values: Values, resolved: Values, setValues: (v: Values) => void,
+    resolve: (v: Values) => Values) {
     const [owner] = useState(() => Symbol(tool.id));
     const latest = useRef({ values, ctx });
     latest.current = { values, ctx };
     const [set] = useState(() => (patch: Values) => {
         let next = latest.current.values;
-        for (const [key, value] of Object.entries(patch)) {
+        // A drag handle does not replace an equation: the field keeps it.
+        for (const [key, value] of Object.entries(withoutEquationKeys(next, patch))) {
             next = { ...next, [key]: value };
-            next = { ...next, ...(tool.onChange?.(key, next, latest.current.ctx) ?? {}) };
+            next = { ...next, ...withoutEquationKeys(next, tool.onChange?.(key, resolve(next), latest.current.ctx)) };
         }
         // Several patches can arrive before React renders: each builds on the last.
         latest.current = { ...latest.current, values: next };
         setValues(next);
     });
+    // Code outside the form reads numbers: it gets the equations worked out.
     useEffect(() => {
-        publishToolSession(owner, { toolId: tool.id, values, ctx, set });
-    }, [values, ctx, tool.id]);
+        publishToolSession(owner, { toolId: tool.id, values: resolved, ctx, set });
+    }, [resolved, ctx, tool.id]);
     useEffect(() => () => clearToolSession(owner), []);
 }
 
 export function useToolForm(tool: ToolDef, ctx: Ctx, onClose: () => void) {
     // A new form starts from the tool's defaults with the saved ones (Options > Defaults) over them; an edit from the step.
-    const [values, setValues] = useState<Values>(() => {
+    // An edit also shows the equations kept with the step (stepEquations.ts).
+    const [opening] = useState(() => {
         const base = tool.defaults?.(ctx) ?? {};
-        return ctx.edit ? base : { ...withSavedDefaults(tool.id, base), ...toolPreset(tool.id) };
+        return { base, values: ctx.edit ? withSavedEquations(tool, ctx, base) : null };
+    });
+    const [values, setValues] = useState<Values>(() => {
+        return ctx.edit ? opening.values ?? opening.base : { ...withSavedDefaults(tool.id, opening.base), ...toolPreset(tool.id) };
     });
     const [result, setResult] = useState<Result | null>(null);
+    const [equationNote, setEquationNote] = useState<string | null>(null);
     const [busy, setBusy] = useState(false);
     const form = useRef<HTMLFormElement>(null);
     const missingPart = !!tool.needsPart && !ctx.part;
-    const fields = missingPart ? [] : (tool.fields?.(ctx) ?? []).filter((f) => !f.show || f.show(values));
+    const allFields = missingPart ? [] : tool.fields?.(ctx) ?? [];
+    const fields = allFields.filter((f) => !f.show || f.show(values));
+    // What the tool's code gets: the values with their equations worked out.
+    const variables = useVariableValues();
+    const resolved = useMemo(() => resolveValues(allFields, values, variables), [values, variables, ctx.part, ctx.project, ctx.edit?.feature]);
+    const resolve = (v: Values): Values => resolveValues(tool.fields?.(ctx) ?? [], v, currentVariableValues()).values;
     // The preview stays in view until the form closes after OK, by when the real state has arrived (the server
     // sends the new project and mesh keys before the tool's answer), so the view never falls back to the old model.
-    const preview = useToolPreview(tool, ctx, values, !!(tool.preview || tool.previewCalls) && !!tool.apply && !missingPart, busy);
+    const preview = useToolPreview(tool, ctx, resolved, !!(tool.preview || tool.previewCalls) && !!tool.apply && !missingPart, busy);
 
     useEffect(() => {
         form.current?.querySelector<HTMLElement>('input:not([type=checkbox]):not([type=color]), select, .tb-apply, .pm-ok')?.focus();
+        preloadEditors();
+        if (ctx.edit && !opening.values) {
+            // The tool list was still loading as the form opened: the equations follow, over values not yet changed.
+            void savedEquationsLater(tool, ctx).then((saved) => {
+                if (saved) {
+                    setValues((v) => ({
+                        ...v, ...Object.fromEntries(Object.entries(saved).filter(([key]) => key in v && v[key] === opening.base[key])),
+                    }));
+                }
+            });
+        }
     }, []);
 
     const change = (key: string, value: Values[string]) => {
         const next = { ...values, [key]: value };
-        setValues({ ...next, ...(tool.onChange?.(key, next, ctx) ?? {}) });
+        // A value the tool works out from this one does not replace an equation.
+        setValues({ ...next, ...withoutEquationKeys(next, tool.onChange?.(key, resolve(next), ctx)) });
+        setEquationNote(null);
     };
-    useToolSessionPublish(tool, ctx, values, setValues);
+    useToolSessionPublish(tool, ctx, values, resolved.values, setValues, resolve);
     usePickBoxes(tool, ctx, fields, values, setValues);
     const run = (call: () => Promise<Result>, close = true) => {
         preview.hold();
@@ -181,14 +216,35 @@ export function useToolForm(tool: ToolDef, ctx: Ctx, onClose: () => void) {
             }
         });
     };
-    const api: PopupApi = { values, set: (patch: Values) => setValues((v) => ({ ...v, ...patch })), run };
+    const api: PopupApi = { values: resolved.values, set: (patch: Values) => setValues((v) => ({ ...v, ...patch })), run };
     const submit = (event: FormEvent) => {
         event.preventDefault();
-        if (tool.apply && !busy && !missingPart) {
-            run(() => tool.apply!(values, ctx));
+        if (!tool.apply || busy || missingPart) {
+            return;
         }
+        const now = resolveValues(tool.fields?.(ctx) ?? [], values, currentVariableValues());
+        if (Object.keys(now.errors).length) {
+            setEquationNote(equationErrorsText(allFields, now.errors));
+            return;
+        }
+        const before = useStudio.getState().history;
+        run(async () => {
+            const answer = await tool.apply!(now.values, ctx);
+            if (!answer.isError) {
+                const refused = await keepStepEquations(tool, ctx, now.equations, before).catch((e: unknown) => String(e));
+                if (refused && ctx.edit) {
+                    // The step was changed; the form stays open to say its equations were not kept (OK again is safe).
+                    return { text: `The equations were not kept: ${refused}`, isError: true };
+                }
+                if (refused) {
+                    // A new step: OK again would make a second one, so the form closes as usual.
+                    console.warn(`Equations not kept: ${refused}`);
+                }
+            }
+            return answer;
+        });
     };
-    const shown = result ?? (preview.note ? { text: previewNote(preview.note, ctx), isError: true }
+    const shown = (equationNote ? { text: equationNote, isError: true } : null) ?? result ?? (preview.note ? { text: previewNote(preview.note, ctx), isError: true }
         : preview.said ? { text: preview.said, isError: false } : null);
     return { values, result: shown, busy, form, missingPart, fields, change, api, submit };
 }
@@ -207,10 +263,39 @@ function previewNote(note: string, ctx: Ctx): string {
 const increment = (field: Field, keys: { ctrlKey: boolean; altKey: boolean }): number =>
     (field.step ?? 1) * (keys.ctrlKey ? 10 : keys.altKey ? 0.1 : 1);
 
-export function FieldInput(props: { field: Field; values: Values; change: (key: string, value: Values[string]) => void; spin?: boolean }) {
-    const { field, values, change, spin } = props;
+const EQUATION_TIP = 'Enter a value or start with = to create an equation';
+const EQUATION_VALUE_STYLE = { padding: '0 5px 0 0', color: 'var(--muted)', fontSize: '10.5px', fontStyle: 'normal', whiteSpace: 'nowrap' } as const;
+
+/**
+ * A form field. With `equations` (forms of useToolForm) a number field also takes an equation (=wall*10): it shows
+ * the equation with its value beside it, and its error under it while the field is not being edited.
+ */
+export function FieldInput(props: {
+    field: Field; values: Values; change: (key: string, value: Values[string]) => void; spin?: boolean; equations?: boolean;
+}) {
+    const { field, values, change, spin, equations } = props;
     const value = values[field.key];
     const unit = field.unit && <em>{field.unit}</em>;
+    const variables = useVariableValues();
+    const [focused, setFocused] = useState<string | null>(null);
+    const worked = (key: string) => (equations && isEquation(values[key]) ? evaluateEquation(values[key] as string, variables) : null);
+    const valueNote = (key: string) => {
+        const w = worked(key);
+        return w && 'value' in w && focused !== key ? (
+            <em className="tb-eq-value" style={EQUATION_VALUE_STYLE} title={`${values[key]} = ${w.value}`}>= {equationValueText(w.value)}</em>
+        ) : null;
+    };
+    const errorNote = (keys: string[]) => {
+        const errors = keys.flatMap((key) => {
+            const w = focused === key ? null : worked(key);
+            return w && 'error' in w ? [w.error] : [];
+        });
+        return errors.length ? <p className="tb-result error">{errors.join('\n')}</p> : null;
+    };
+    const numberInput = (key: string) => (equations ? {
+        type: 'text', spellCheck: false, autoComplete: 'off', title: EQUATION_TIP,
+        onFocus: () => setFocused(key), onBlur: () => setFocused((f) => (f === key ? null : f)),
+    } : { type: 'number', step: 'any' });
     switch (field.kind) {
         case 'pick':
             return <PickList field={field} values={values} change={change} />;
@@ -290,6 +375,7 @@ export function FieldInput(props: { field: Field; values: Values; change: (key: 
             );
         case 'vec': {
             const axes = field.axes ?? ['X', 'Y', 'Z'];
+            const keys = axes.map((_, i) => `${field.key}${i}`);
             const inputs = (
                 <div className="tb-field">
                     <span>{field.label}{field.unit && <i>{field.unit}</i>}</span>
@@ -298,38 +384,44 @@ export function FieldInput(props: { field: Field; values: Values; change: (key: 
                             <label key={i} className={`axis-${'xyz'[i]}`}>
                                 <b>{axis}</b>
                                 <input
-                                    type="number"
-                                    step="any"
-                                    value={values[`${field.key}${i}`] as string}
-                                    onChange={(e) => change(`${field.key}${i}`, e.target.value)}
+                                    {...numberInput(keys[i])}
+                                    value={values[keys[i]] as string}
+                                    onChange={(e) => change(keys[i], e.target.value)}
                                     aria-label={`${field.label} ${axis}`}
                                 />
+                                {valueNote(keys[i])}
                             </label>
                         ))}
                     </span>
                 </div>
             );
-            return field.pickable ? <PositionTarget field={field}>{inputs}</PositionTarget> : inputs;
+            const errors = errorNote(keys.filter((_, i) => axes[i]));
+            const shown = field.pickable ? <PositionTarget field={field}>{inputs}</PositionTarget> : inputs;
+            return errors ? <>{shown}{errors}</> : shown;
         }
         default: {
             const number = field.kind !== 'text';
             // The step is only an increment: any value can be typed (a step on the input would refuse 0.123 on OK).
             const nudge = (sign: number, keys: { ctrlKey: boolean; altKey: boolean }) => {
+                if (isEquation(value)) {
+                    // The arrows do not replace an equation.
+                    return;
+                }
                 const next = stepText(String(value ?? ''), increment(field, keys), sign, field.min, field.max);
                 if (next !== null) {
                     change(field.key, next);
                 }
             };
-            return (
+            const errors = number ? errorNote([field.key]) : null;
+            const label = (
                 <label className="tb-field">
                     <span>{field.label}</span>
                     <span className="tb-input">
                         <NumberInput
-                            type={number ? 'number' : 'text'}
-                            step={number ? 'any' : undefined}
-                            min={field.min}
+                            {...(number ? numberInput(field.key) : { type: 'text' })}
+                            min={number && !equations ? field.min : undefined}
                             value={value as string}
-                            rounded={number}
+                            rounded={number && !isEquation(value)}
                             onChange={(e) => change(field.key, e.target.value)}
                             onKeyDown={number ? (e) => {
                                 if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
@@ -338,6 +430,7 @@ export function FieldInput(props: { field: Field; values: Values; change: (key: 
                                 }
                             } : undefined}
                         />
+                        {number && valueNote(field.key)}
                         {unit}
                         {spin && number && (
                             <span className="pm-spin">
@@ -352,6 +445,7 @@ export function FieldInput(props: { field: Field; values: Values; change: (key: 
                     </span>
                 </label>
             );
+            return errors ? <>{label}{errors}</> : label;
         }
     }
 }
