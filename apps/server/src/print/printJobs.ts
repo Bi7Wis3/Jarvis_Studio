@@ -9,7 +9,8 @@ import { join } from 'node:path';
 import { z } from 'zod';
 import type { Part, Project } from '@jarvis/core';
 import {
-    newPrintJob, packLayers, parseGcode, printJobProblem, PROFILE_KINDS, type PrinterProfile, type PrintJob, type PrintProfileKind, type SliceResult,
+    iniValueProblem, newPrintJob, overrideProblem, packLayers, parseGcode, printJobProblem, PROFILE_KINDS, resolveLayout, type PrinterProfile, type PrintJob,
+    type PrintProfileKind, type SliceResult,
 } from '@jarvis/core/print';
 import { exportStl } from '../exportStl.js';
 import type { MeshService } from '../meshes.js';
@@ -22,6 +23,7 @@ import type { FoundSlicer, Slicer } from './slicer.js';
 const n = z.number().finite();
 const overrides = z.object({
     layerHeight: n.positive().optional(), infill: n.min(0).max(100).optional(), supports: z.boolean().optional(), brim: n.min(0).optional(),
+    more: z.record(z.string(), z.string()).optional(),
 }).strict();
 const jobSchema = z.object({
     printer: z.string(), process: z.string(), filament: z.string(),
@@ -35,7 +37,10 @@ export interface PrintJobChange {
     process?: string;
     filament?: string;
     plate?: { partId: string; copies: number }[];
-    overrides?: { [K in keyof PrintJob['overrides']]?: PrintJob['overrides'][K] | null };
+    overrides?: { [K in Exclude<keyof PrintJob['overrides'], 'more'>]?: PrintJob['overrides'][K] | null } & {
+        /** Other settings: a key set to null goes back to the profile's value; keys left out stay. */
+        more?: Record<string, string | number | boolean | null> | null;
+    };
 }
 
 export interface SliceProgress {
@@ -101,11 +106,18 @@ export class PrintJobs {
     save(change: PrintJobChange): PrintJob {
         const base = this.job();
         const merged: Record<string, unknown> = { ...base.overrides };
-        for (const [key, value] of Object.entries(change.overrides ?? {})) {
+        const { more, ...typed } = change.overrides ?? {};
+        for (const [key, value] of Object.entries(typed)) {
             if (value === null || value === undefined) {
                 delete merged[key];
             } else {
                 merged[key] = value;
+            }
+        }
+        if (more !== undefined) {
+            merged.more = this.mergedMore(base.overrides.more ?? {}, more);
+            if (!Object.keys(merged.more as object).length) {
+                delete merged.more;
             }
         }
         const parsed = jobSchema.safeParse({
@@ -130,6 +142,33 @@ export class PrintJobs {
             draft.printJob = job;
         });
         return job;
+    }
+
+    /** The other per-print settings with a change applied, each checked against the slicer's catalogue. */
+    private mergedMore(base: Record<string, string>, change: Record<string, string | number | boolean | null> | null): Record<string, string> {
+        if (change === null) {
+            return {};
+        }
+        if (typeof change !== 'object' || Array.isArray(change)) {
+            throw new Error('Give the other settings as more: { key: value }');
+        }
+        const out = { ...base };
+        const catalogue = this.slicer.catalogue?.() ?? null;
+        const kindOf = catalogue ? resolveLayout(catalogue).kindOf : {};
+        for (const [key, raw] of Object.entries(change)) {
+            if (raw === null || raw === undefined) {
+                delete out[key];
+                continue;
+            }
+            const value = typeof raw === 'boolean' ? (raw ? '1' : '0') : String(raw);
+            // Without the slicer the setting cannot be checked beyond its form; nothing can be sliced then anyway.
+            const problem = catalogue ? overrideProblem(key, value, catalogue, kindOf) : iniValueProblem(key, value);
+            if (problem) {
+                throw new Error(problem);
+            }
+            out[key] = value;
+        }
+        return out;
     }
 
     /** A profile renamed: the open project's job follows it. */
@@ -263,6 +302,7 @@ const describeJob = (jobs: PrintJobs, project: Project): string => {
     const changed = [
         o.layerHeight !== undefined ? `layer height ${o.layerHeight} mm` : '', o.infill !== undefined ? `infill ${o.infill}%` : '',
         o.supports !== undefined ? `supports ${o.supports ? 'on' : 'off'}` : '', o.brim !== undefined ? `brim ${o.brim} mm` : '',
+        ...Object.entries(o.more ?? {}).map(([key, value]) => `${key} = ${value}`),
     ].filter(Boolean);
     const last = jobs.last();
     return [
@@ -288,13 +328,16 @@ export function printJobTools(jobs: PrintJobs, store: ProjectStore): AnyTool[] {
             description: 'Gets or sets the 3D print (FDM) job of the open project: the printer, process and filament profiles (by name; the '
                 + 'answer lists the profiles there are), the plate (parts to print, each [{partId, copies}]; replaces the whole plate), and '
                 + 'overrides of the process profile for this print: layerHeight (mm), infill (percent 0 to 100), supports (true/false), '
-                + 'brim (width in mm, 0 for none); null takes an override away. Parts print in their own frame, their up being the printer\'s up. '
+                + 'brim (width in mm, 0 for none); more: any other print-settings or filament setting by its PrusaSlicer key, value as in its '
+                + '.ini file ({"support_material_style": "organic", "perimeters": "5"}). null takes an override (or one key of more) away. '
+                + 'Parts print in their own frame, their up being the printer\'s up. '
                 + 'With no arguments it only answers the job.',
             schema: {
                 printer: z.string().optional(), process: z.string().optional(), filament: z.string().optional(),
                 plate: z.array(z.object({ partId: z.string(), copies: z.number().int().min(1) })).optional(),
                 overrides: z.object({
                     layerHeight: z.number().nullish(), infill: z.number().nullish(), supports: z.boolean().nullish(), brim: z.number().nullish(),
+                    more: z.record(z.string(), z.union([z.string(), z.number(), z.boolean(), z.null()])).nullish(),
                 }).optional(),
             },
             run: (args: PrintJobChange) => {

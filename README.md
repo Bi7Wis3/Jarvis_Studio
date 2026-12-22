@@ -145,7 +145,11 @@ and speech input, install Python 3 and run **Set up voice and speech** from the 
   computer (the panel says how to install it when it is missing). Its panel takes the tree's place: a printer, print
   settings and filament profile each, with a one-line summary; the parts on the plate with their number of copies
   (the slicer arranges them on the bed, each standing as designed, its up the printer's up); and layer height,
-  infill, supports and brim for this print only, each able to go back to the profile's value. The job is kept with the
+  infill, supports and brim for this print only, each able to go back to the profile's value, with the support style
+  (organic too), overhang angle, build-plate-only and interface layers right under Supports and any other print or
+  filament setting added by name. Edit beside each profile opens every setting the installed slicer offers, read from
+  the slicer itself with its own help, on familiar pages with a search, a mark on values changed from the default,
+  and Save as new, Duplicate and Delete. The job is kept with the
   project, so Undo covers it. Slicing shows the slicer's progress and can be cancelled; the result gives the print
   time, filament length, weight and cost, the layer count and the slicer's warnings, and the g-code can be saved. The
   layers then stand on the printer's bed in the view in place of the model, coloured by what they are (outer and

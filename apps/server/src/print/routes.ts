@@ -2,11 +2,13 @@
 
 import { existsSync, readFileSync } from 'node:fs';
 import type { FastifyInstance, FastifyReply } from 'fastify';
+import { registerPrintOptionRoutes } from './optionRoutes.js';
 import { isProfileKind, ProfileError } from './profileStore.js';
 import type { PrintJobChange, PrintJobs } from './printJobs.js';
 
 export function registerPrintRoutes(app: FastifyInstance, jobs: PrintJobs): void {
     const profiles = jobs.profiles;
+    registerPrintOptionRoutes(app, jobs);
     const explain = (reply: FastifyReply, error: unknown) => reply.code(400).send({ error: error instanceof Error ? error.message : String(error) });
     const answer = async (reply: FastifyReply, run: () => unknown) => {
         try {

@@ -1,4 +1,6 @@
 export * from './job';
+export * from './options';
+export * from './slicerHelp';
 export * from './ini';
 export * from './gcode';
 export * from './pack';

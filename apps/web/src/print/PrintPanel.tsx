@@ -3,7 +3,7 @@
 
 import { useEffect, useState, type ReactNode } from 'react';
 import type { Part } from '@jarvis/core';
-import type { PrintJob } from '@jarvis/core/print';
+import type { PrintJob, PrintProfileKind } from '@jarvis/core/print';
 import { Section } from '../cam/camForm';
 import { CheckField, SelectField } from '../cam/fields';
 import { useStudio } from '../state';
@@ -14,8 +14,13 @@ import {
 import {
     cancelSlice, changeJob, chosenProfile, reloadPrint, setLayer, setPrintMode, showPrint, slice, usePrint, type PrintJobChange,
 } from './printState';
+import { SUPPORT_QUICK } from './optionModel';
+import { loadOptions, loadProfileValues, openEditor, useOptions } from './optionsState';
+import { ProfileEditor } from './ProfileEditor';
+import { MoreSettings, SupportChoices } from './PrintSettings';
 import '../cam/cam.css';
 import './print.css';
+import './options.css';
 
 const mm = (v: number): string => (Number.isFinite(v) ? String(Number(v.toFixed(4))) : '?');
 
@@ -62,6 +67,16 @@ function NumberInput({ value, onCommit, disabled, label, unit }: {
     );
 }
 
+/** A profile's summary line, with the button opening it in the editor. */
+function Summary({ kind, name, children }: { kind: PrintProfileKind; name: string; children: ReactNode }) {
+    return (
+        <div className="print-summary-row">
+            <p className="print-summary">{children}</p>
+            <button type="button" className="sk-small" disabled={!name} title={`Edit every setting of ${name}`} onClick={() => openEditor(kind, name)}>Edit</button>
+        </div>
+    );
+}
+
 /** A setting of this print: its own value, or (ticked) the profile's, shown greyed. */
 function Override({ label, ownValue, profileValue, children }: { label: string; ownValue: boolean; profileValue: (use: boolean) => void; children: ReactNode }) {
     return (
@@ -88,13 +103,29 @@ export function PrintPanel() {
     const slicing = usePrint((s) => s.slicing);
     const progress = usePrint((s) => s.progress);
     const error = usePrint((s) => s.error);
+    const editing = useOptions((s) => s.editing);
+    const chosen = saved ?? server?.job;
     // After Undo, Redo or opening another project, show what the server has now.
     useEffect(() => {
         usePrint.setState({ error: null });
         void reloadPrint();
     }, [projectName, savedKey]);
+    useEffect(() => {
+        void loadOptions();
+    }, [!!server?.slicer]);
+    // The chosen profiles' values, for the placeholders of per-print settings.
+    useEffect(() => {
+        if (!editing) {
+            for (const kind of ['printer', 'process', 'filament'] as const) {
+                void loadProfileValues(kind, chosen?.[kind] ?? '');
+            }
+        }
+    }, [chosen?.printer, chosen?.process, chosen?.filament, editing]);
     if (!history) {
         return null;
+    }
+    if (editing) {
+        return <ProfileEditor />;
     }
     const parts = history.parts.filter((p) => !p.instanceOf);
     const ids = parts.map((p) => p.id);
@@ -107,6 +138,7 @@ export function PrintPanel() {
     const process = chosenProfile(server, job, 'process');
     const filament = chosenProfile(server, job, 'filament');
     const o = job?.overrides ?? {};
+    const supportsOn = o.supports ?? process?.supports ?? false;
     const setOverride = <K extends OverrideKey>(key: K, value: PrintJob['overrides'][K] | null) => void change(overrideChange(key, value));
     const slicer = server?.slicer;
     const canSlice = !!slicer && !!job && plate.length > 0 && !busy && !running;
@@ -137,13 +169,13 @@ export function PrintPanel() {
                             <fieldset className="print-plain" disabled={running}>
                                 <SelectField label="Printer" value={job.printer} options={server.profiles.printer.map((p) => [p.name, p.name])}
                                     onChange={(printer) => void change({ printer })} />
-                                {printer && <p className="print-summary">Bed {mm(printer.bed[0])} x {mm(printer.bed[1])} x {mm(printer.bed[2])} mm, nozzle {mm(printer.nozzle)} mm</p>}
+                                <Summary kind="printer" name={job.printer}>{printer ? `Bed ${mm(printer.bed[0])} x ${mm(printer.bed[1])} x ${mm(printer.bed[2])} mm, nozzle ${mm(printer.nozzle)} mm` : ''}</Summary>
                                 <SelectField label="Print settings" value={job.process} options={server.profiles.process.map((p) => [p.name, p.name])}
                                     onChange={(process) => void change({ process })} />
-                                {process && <p className="print-summary">Layer height {mm(process.layerHeight)} mm, infill {mm(process.infill)} %</p>}
+                                <Summary kind="process" name={job.process}>{process ? `Layer height ${mm(process.layerHeight)} mm, infill ${mm(process.infill)}\u00a0%` : ''}</Summary>
                                 <SelectField label="Filament" value={job.filament} options={server.profiles.filament.map((p) => [p.name, p.name])}
                                     onChange={(filament) => void change({ filament })} />
-                                {filament && <p className="print-summary">{filament.type}, nozzle {mm(filament.nozzleTemperature)} °C, bed {mm(filament.bedTemperature)} °C</p>}
+                                <Summary kind="filament" name={job.filament}>{filament ? `${filament.type}, nozzle ${mm(filament.nozzleTemperature)} °C, bed ${mm(filament.bedTemperature)} °C` : ''}</Summary>
                             </fieldset>
                         </Section>
                         <Section title="Plate">
@@ -174,12 +206,14 @@ export function PrintPanel() {
                                             onChange={(v) => setOverride('supports', v)} />
                                     </fieldset>
                                 </Override>
+                                {supportsOn && <SupportChoices job={job} change={(c) => void change(c)} />}
                                 <Override label="Brim" ownValue={o.brim !== undefined}
                                     profileValue={(use) => setOverride('brim', use ? null : process?.brim ?? 0)}>
                                     <NumberInput label="Brim width" unit="mm" value={o.brim ?? process?.brim ?? NaN}
                                         disabled={o.brim === undefined} onCommit={(v) => setOverride('brim', v)} />
                                 </Override>
                                 <p className="tb-note">Brim width 0 is no brim.</p>
+                                <MoreSettings job={job} change={(c) => void change(c)} shownElsewhere={supportsOn ? SUPPORT_QUICK.map(([k]) => k) : []} />
                             </fieldset>
                         </Section>
                     </>

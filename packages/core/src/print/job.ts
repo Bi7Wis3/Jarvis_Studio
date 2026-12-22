@@ -18,6 +18,8 @@ export interface PrintOverrides {
     supports?: boolean;
     /** Brim width in mm, 0 for none. */
     brim?: number;
+    /** Any other print or filament setting for this print: slicer key to value in .ini form ("support_material_style": "organic"). */
+    more?: Record<string, string>;
 }
 
 export interface PrintJob {

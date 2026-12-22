@@ -61,8 +61,10 @@ relative (`M83`) with `G92 E0` at layer changes. Totals at the end: `; filament 
 
 - `PrintJob { printer, process, filament: string; plate: PlateItem[]; overrides: PrintOverrides }`, saved in the
   project as `project.printJob` (optional; absent in old projects). `PlateItem { partId, copies }`.
-  `PrintOverrides { layerHeight?, infill? (percent), supports?, brim? (mm, 0 none) }`. `newPrintJob()`,
-  `printJobProblem(job)`.
+  `PrintOverrides { layerHeight?, infill? (percent), supports?, brim? (mm, 0 none), more?: Record<key, value> }`
+  (`more`: any other print or filament setting, see `docs/PRINT_OPTIONS.md`). `newPrintJob()`, `printJobProblem(job)`.
+- Every setting of the slicer: `parseSlicerHelp`, `buildCatalogue` (`slicerHelp.ts`); `PRINT_LAYOUT`, `LEFT_OUT`,
+  `resolveLayout`, `optionValueProblem`, `overrideProblem` (`options.ts`). See `docs/PRINT_OPTIONS.md`.
 - `PrintProfile` = `PrinterProfile { kind: 'printer', name, bed: [x, y, z], bedOrigin: [x, y], nozzle }` |
   `ProcessProfile { kind: 'process', name, layerHeight, firstLayerHeight, infill, supports, brim }` |
   `FilamentProfile { kind: 'filament', name, type, nozzleTemperature, bedTemperature, diameter }`.
@@ -88,7 +90,8 @@ Errors answer status 400 with `{ error: string }` in plain words (404 where note
 | Route | Request | Answer |
 | --- | --- | --- |
 | `GET /api/print` | | `{ slicer: { id, name, path, version } \| null, install: string, profiles: { printer: PrintProfile[], process: [...], filament: [...] }, job: PrintJob, result: SliceResult \| null, progress: SliceProgress \| null }` |
-| `PUT /api/print/job` | `{ printer?, process?, filament?, plate?: PlateItem[], overrides?: { layerHeight?, infill?, supports?, brim? } }`; keys left out stay, an override set to `null` goes back to the profile's value; `plate` replaces the whole plate | `{ job }` |
+| `PUT /api/print/job` | `{ printer?, process?, filament?, plate?: PlateItem[], overrides?: { layerHeight?, infill?, supports?, brim?, more?: { key: value \| null } } }`; keys left out stay, an override set to `null` goes back to the profile's value; `plate` replaces the whole plate | `{ job }` |
+| `GET /api/print/options` | | every setting of the installed slicer and the editor's layout (`docs/PRINT_OPTIONS.md`) |
 | `GET /api/print/profiles/:kind/:name` | kind `printer`, `process` or `filament`; name URL-encoded | `{ profile: PrintProfile, values: Record<string, string> }` (every key of the file) |
 | `PUT /api/print/profiles/:kind/:name` | `{ values: Record<string, string \| number \| boolean> }`; makes the profile if there is none of that name, else changes only these keys | `{ profile, values, profiles }` |
 | `POST /api/print/profiles/:kind/:name/rename` | `{ to }` | `{ name, profiles, job }` (the open project's job follows the new name) |

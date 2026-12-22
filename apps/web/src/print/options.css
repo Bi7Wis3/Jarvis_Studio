@@ -1,0 +1,343 @@
+/* The profile editor and the per-print settings: label on the left, control on the right, a reset at the end. */
+
+/* As with a tool's form, the panel is wider while the editor is open: long setting names need the room. */
+.br.cam-br:has(.po-editor) {
+    width: 312px;
+}
+
+.print-summary-row {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 6px;
+    margin-top: -3px;
+}
+
+.print-summary-row .print-summary {
+    margin-top: 2px;
+}
+
+.print-summary-row .sk-small {
+    flex: none;
+    padding: 1px 7px;
+    font-size: 11px;
+}
+
+.po-head {
+    gap: 2px;
+}
+
+.po-head .po-name {
+    width: 100%;
+    box-sizing: border-box;
+    padding: 3px 5px;
+    border: 1px solid transparent;
+    border-radius: 5px;
+    background: transparent;
+    color: var(--text);
+    font: inherit;
+    font-size: 13px;
+    font-weight: 600;
+}
+
+.po-head .po-name:hover,
+.po-head .po-name:focus {
+    border-color: var(--line);
+    background: #07090f;
+    outline: none;
+}
+
+.po-head span {
+    padding-left: 6px;
+    font-size: 11px;
+}
+
+.po-count {
+    align-self: center;
+    margin-left: auto;
+    color: var(--muted);
+    font-size: 11px;
+}
+
+.po-tools {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+}
+
+.po-search,
+.po-add input {
+    box-sizing: border-box;
+    width: 100%;
+    padding: 4px 6px;
+    border: 1px solid var(--line);
+    border-radius: 5px;
+    background: #07090f;
+    color: var(--text);
+    font: inherit;
+}
+
+.po-tools .cam-input select {
+    flex: 1 1 0;
+    width: 0;
+    min-width: 0;
+    padding: 4px 6px;
+    border: 1px solid var(--line);
+    border-radius: 5px;
+    background: #07090f;
+    color: var(--text);
+    font: inherit;
+    font-weight: 600;
+}
+
+.po-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr) 14px;
+    align-items: center;
+    gap: 2px 5px;
+    min-height: 24px;
+    font-size: 12px;
+}
+
+.po-row.po-wide {
+    grid-template-columns: minmax(0, 1fr) 14px;
+}
+
+.po-row.po-wide .po-control {
+    grid-column: 1 / -1;
+    grid-row: 2;
+}
+
+.po-label {
+    display: flex;
+    align-items: baseline;
+    gap: 4px;
+    min-width: 0;
+    line-height: 1.25;
+    overflow-wrap: anywhere;
+}
+
+.po-mark {
+    flex: none;
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: #f0b44c;
+    transform: translateY(-1px);
+}
+
+.po-control {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+}
+
+.po-control .cam-input input,
+.po-control .cam-input select {
+    flex: 1 1 0;
+    width: 0;
+    min-width: 0;
+    padding: 3px 5px;
+}
+
+.po-control .cam-input em {
+    flex: none;
+    min-width: 34px;
+    max-width: 48%;
+    overflow: hidden;
+    color: var(--muted);
+    font-size: 11px;
+    font-style: normal;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.po-tick {
+    display: flex;
+    min-height: 22px;
+    align-items: center;
+}
+
+.po-nullable {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    min-width: 0;
+}
+
+.po-nullable > .cam-input {
+    flex: 1;
+    min-width: 0;
+}
+
+.po-from,
+.po-others {
+    color: var(--muted);
+    font-size: 11px;
+    font-style: normal;
+}
+
+.po-gcode {
+    box-sizing: border-box;
+    width: 100%;
+    min-height: 54px;
+    padding: 4px 6px;
+    border: 1px solid var(--line);
+    border-radius: 5px;
+    background: #07090f;
+    color: var(--text);
+    font-family: ui-monospace, 'SFMono-Regular', Menlo, Consolas, monospace;
+    font-size: 11px;
+    line-height: 1.35;
+    resize: vertical;
+}
+
+.po-bed {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    align-items: center;
+    gap: 3px 6px;
+}
+
+.po-bed > span:not(.cam-input) {
+    color: var(--muted);
+}
+
+.po-reset {
+    width: 14px;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: var(--muted);
+    font-size: 13px;
+    line-height: 1;
+    cursor: pointer;
+}
+
+.po-reset:hover {
+    color: var(--text);
+}
+
+.po-help,
+.po-problem {
+    grid-column: 1 / -1;
+    margin: 0;
+    font-size: 11px;
+    line-height: 1.35;
+}
+
+.po-help {
+    padding: 4px 6px;
+    border-left: 2px solid rgba(180, 107, 255, 0.55);
+    background: rgba(255, 255, 255, 0.03);
+    color: var(--muted);
+}
+
+.po-help code {
+    color: var(--text);
+    font-size: 10.5px;
+    opacity: 0.7;
+}
+
+.po-problem {
+    color: #ff8a8a;
+}
+
+.po-bad .cam-input input,
+.po-bad .po-gcode {
+    border-color: rgba(255, 110, 110, 0.7);
+}
+
+.po-confirm {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    font-size: 12px;
+}
+
+.po-sub {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    margin: -2px 0 2px 10px;
+    padding-left: 8px;
+    border-left: 1px solid var(--line);
+}
+
+.po-add {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    margin-top: 2px;
+}
+
+.po-found {
+    display: flex;
+    flex-direction: column;
+    max-height: 220px;
+    margin: 0;
+    padding: 0;
+    overflow-y: auto;
+    border: 1px solid var(--line);
+    border-radius: 5px;
+    list-style: none;
+}
+
+.po-found li > button {
+    display: flex;
+    flex-direction: column;
+    width: 100%;
+    padding: 3px 6px;
+    border: 0;
+    background: none;
+    color: var(--text);
+    font: inherit;
+    font-size: 12px;
+    text-align: left;
+    cursor: pointer;
+}
+
+.po-found li > button:hover,
+.po-found li > button:focus {
+    background: rgba(180, 107, 255, 0.16);
+    outline: none;
+}
+
+.po-found em {
+    color: var(--muted);
+    font-size: 10.5px;
+    font-style: normal;
+}
+
+.po-found .tb-note {
+    padding: 4px 6px;
+}
+
+.po-colour input[type='color'] {
+    flex: none;
+    width: 26px;
+    height: 24px;
+    padding: 1px;
+    border: 1px solid var(--line);
+    border-radius: 5px;
+    background: #07090f;
+}
+
+.po-colour > .cam-input {
+    flex: 1;
+    min-width: 0;
+}
+
+/* In the narrow Print panel the per-print rows give the control more of the width. */
+.print-panel:not(.po-editor) .po-row {
+    grid-template-columns: minmax(0, 0.8fr) minmax(0, 1.2fr) 14px;
+}
+
+.print-panel:not(.po-editor) .po-control .cam-input em {
+    min-width: 0;
+}
+
+.po-colour em {
+    display: none;
+}

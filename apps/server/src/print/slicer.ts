@@ -1,7 +1,7 @@
 // A slicing program run on this computer. PrusaSlicer is the one there is (prusaSlicer.ts); another can be added
 // beside it by implementing this.
 
-import type { PrintOverrides } from '@jarvis/core/print';
+import type { OptionCatalogue, PrintOverrides } from '@jarvis/core/print';
 
 export interface SliceRequest {
     /** The parts as binary STL (mm, Z up), each printed `copies` times; the slicer arranges them on the bed. */
@@ -40,5 +40,7 @@ export interface Slicer {
     /** How the owner installs it, for the message when it is not found. */
     install: string;
     find(): FoundSlicer | null;
+    /** Every setting the program offers (null when it is not found); throws when it cannot be read. */
+    catalogue?(): OptionCatalogue | null;
     slice(request: SliceRequest): Promise<SliceOutput>;
 }

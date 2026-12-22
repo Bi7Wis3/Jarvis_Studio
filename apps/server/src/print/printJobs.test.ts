@@ -126,6 +126,55 @@ describe('print jobs', () => {
         expect(existsSync(join(exports, result.file))).toBe(true);
     });
 
+    it('take any other print or filament setting for this print, checked against the slicer\'s settings', () => {
+        const option = (key: string, type: 'int' | 'enum' | 'list', extra = {}) => ({ key, type, unit: '', default: '', help: '', section: '', ...extra });
+        const knowing: Slicer = {
+            ...missing, find: () => ({ path: '/x', version: '2.9.2' }),
+            catalogue: () => ({
+                version: '2.9.2', options: [
+                    option('perimeters', 'int'), option('support_material_style', 'enum', { choices: ['grid', 'snug', 'organic'] }),
+                    option('temperature', 'list', { item: 'int' }), option('nozzle_diameter', 'list', { item: 'float' }),
+                ],
+            }),
+        };
+        const { store, jobs } = setup(knowing);
+        jobs.save({ overrides: { infill: 15, more: { perimeters: '5', support_material_style: 'organic' } } });
+        jobs.save({ overrides: { more: { temperature: 220, perimeters: null } } });
+        expect(store.get().printJob!.overrides).toEqual({ infill: 15, more: { support_material_style: 'organic', temperature: '220' } });
+        expect(() => jobs.save({ overrides: { more: { perimeters: 'many' } } })).toThrow('perimeters: "many" must be a whole number');
+        expect(() => jobs.save({ overrides: { more: { support_material_style: 'tree' } } })).toThrow(/one of grid, snug, organic/);
+        expect(() => jobs.save({ overrides: { more: { nozzle_diameter: '0.6' } } })).toThrow(/printer setting/);
+        expect(() => jobs.save({ overrides: { more: { warp_drive: '1' } } })).toThrow('There is no setting "warp_drive" in PrusaSlicer 2.9.2');
+        expect(() => jobs.save({ overrides: { more: { post_process: '/bin/true' } } })).toThrow(/runs other programs/);
+        // A refused change leaves the job as it was; null takes them all away.
+        expect(store.get().printJob!.overrides.more).toEqual({ support_material_style: 'organic', temperature: '220' });
+        jobs.save({ overrides: { more: null } });
+        expect(store.get().printJob!.overrides).toEqual({ infill: 15 });
+        // An old project's job, with only the four typed overrides, is taken as it is.
+        store.mutate((draft) => {
+            draft.printJob = { printer: 'Tronxy X5SA 400 Bowden 0.4', process: '0.20 mm Standard @Tronxy', filament: 'PLA @Tronxy', plate: [], overrides: { layerHeight: 0.15, supports: true } };
+        });
+        expect(jobs.save({ overrides: { brim: 2 } }).overrides).toEqual({ layerHeight: 0.15, supports: true, brim: 2 });
+    });
+
+    it.skipIf(!real)('slices with other settings for this print: perimeters, and organic supports', { timeout: 120000 }, async () => {
+        const { jobs, exports } = setup();
+        jobs.save({ plate: [{ partId: 'cube', copies: 1 }], overrides: { layerHeight: 0.3, more: { perimeters: '5', thin_walls: '1' } } });
+        const first = await jobs.slice();
+        const gcode = readFileSync(join(exports, first.file), 'utf8');
+        expect(gcode).toMatch(/^; perimeters = 5$/m);
+        expect(gcode).toMatch(/^; thin_walls = 1$/m);
+        jobs.save({ overrides: { supports: true, more: { perimeters: null, thin_walls: null, support_material_style: 'organic', support_material_threshold: '30' } } });
+        // Two results in the same second share a name: the second waits for the next.
+        await new Promise((r) => setTimeout(r, 1100));
+        const second = await jobs.slice();
+        const organic = readFileSync(join(exports, second.file), 'utf8');
+        expect(organic).toMatch(/^; support_material_style = organic$/m);
+        expect(organic).toMatch(/^; support_material = 1$/m);
+        expect(organic).toMatch(/^; support_material_threshold = 30$/m);
+        expect(organic).toMatch(/^; perimeters = 3$/m);
+    });
+
     it.skipIf(!real)('cancels a slice that is running', { timeout: 60000 }, async () => {
         const { jobs } = setup();
         jobs.save({ plate: [{ partId: 'cube', copies: 30 }], overrides: { layerHeight: 0.1 } });
