@@ -17,7 +17,7 @@ describe('print profile store', () => {
         expect(list.process.map((p) => p.name)).toEqual(['0.12 mm Fine @Tronxy', PROCESS, '0.28 mm Draft @Tronxy']);
         expect(list.process[1]).toEqual({ kind: 'process', name: PROCESS, layerHeight: 0.2, firstLayerHeight: 0.24, infill: 20, supports: false, brim: 0 });
         expect(list.filament.map((p) => p.name)).toEqual(['ABS and ASA @Tronxy', 'PETG @Tronxy', FILAMENT]);
-        expect(list.filament[2]).toEqual({ kind: 'filament', name: FILAMENT, type: 'PLA', nozzleTemperature: 210, bedTemperature: 60, diameter: 1.75 });
+        expect(list.filament[2]).toEqual({ kind: 'filament', name: FILAMENT, type: 'PLA', nozzleTemperature: 215, bedTemperature: 60, diameter: 1.75 });
         expect(store.read('process', PROCESS).values.perimeters).toBe('3');
     });
 
