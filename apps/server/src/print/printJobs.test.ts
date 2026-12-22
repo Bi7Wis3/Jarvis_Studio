@@ -49,7 +49,7 @@ const real = new PrusaSlicer().find();
 describe('print jobs', () => {
     it('start from the first profiles with an empty plate, and are saved with the project', () => {
         const { store, jobs } = setup(missing);
-        expect(jobs.job()).toEqual({ printer: 'Tronxy X5SA 400 0.4 nozzle', process: '0.20mm Standard @Tronxy', filament: 'Generic PLA @Tronxy', plate: [], overrides: {} });
+        expect(jobs.job()).toEqual({ printer: 'Tronxy X5SA 400 Bowden 0.4', process: '0.20 mm Standard @Tronxy', filament: 'PLA @Tronxy', plate: [], overrides: {} });
         jobs.save({ plate: [{ partId: 'cube', copies: 2 }], overrides: { infill: 30, brim: 3 } });
         jobs.save({ overrides: { brim: null, supports: true } });
         expect(store.get().printJob).toMatchObject({ plate: [{ partId: 'cube', copies: 2 }], overrides: { infill: 30, supports: true } });
@@ -57,7 +57,7 @@ describe('print jobs', () => {
         expect(() => jobs.save({ overrides: { infill: 101 } })).toThrow(/infill/);
         expect(() => jobs.save({ plate: [{ partId: 'nope', copies: 1 }] })).toThrow(/no part nope/);
         expect(() => jobs.save({ plate: [{ partId: 'cube', copies: 0 }] })).toThrow();
-        jobs.renamed('process', '0.20mm Standard @Tronxy', 'Mine');
+        jobs.renamed('process', '0.20 mm Standard @Tronxy', 'Mine');
         expect(jobs.job().process).toBe('Mine');
     });
 
@@ -68,7 +68,7 @@ describe('print jobs', () => {
         const { jobs: other } = setup(ready);
         await expect(other.slice()).rejects.toThrow(/plate is empty/);
         other.save({ plate: [{ partId: 'big', copies: 1 }] });
-        await expect(other.slice()).rejects.toThrow('"Big" is 500 x 10 x 10 mm, larger than the bed of Tronxy X5SA 400 0.4 nozzle (400 x 400 x 400 mm)');
+        await expect(other.slice()).rejects.toThrow('"Big" is 500 x 10 x 10 mm, larger than the bed of Tronxy X5SA 400 Bowden 0.4 (400 x 400 x 400 mm)');
         other.save({ filament: 'Gone' });
         await expect(other.slice()).rejects.toThrow(/no filament profile "Gone"/);
         other.save({ filament: '' });
@@ -147,17 +147,17 @@ describe('print jobs', () => {
         const put = await app.inject({ method: 'PUT', url: '/api/print/job', payload: { overrides: { infill: -1 } } });
         expect(put.statusCode).toBe(400);
         expect(put.json().error).toMatch(/infill/);
-        const name = encodeURIComponent('0.20mm Standard @Tronxy');
+        const name = encodeURIComponent('0.20 mm Standard @Tronxy');
         expect((await app.inject({ method: 'GET', url: `/api/print/profiles/process/${name}` })).json().values.layer_height).toBe('0.2');
         const dup = (await app.inject({ method: 'POST', url: `/api/print/profiles/process/${name}/duplicate`, payload: {} })).json();
-        expect(dup.name).toBe('0.20mm Standard @Tronxy copy');
-        await app.inject({ method: 'PUT', url: '/api/print/job', payload: { process: '0.20mm Standard @Tronxy' } });
+        expect(dup.name).toBe('0.20 mm Standard @Tronxy copy');
+        await app.inject({ method: 'PUT', url: '/api/print/job', payload: { process: '0.20 mm Standard @Tronxy' } });
         const renamed = (await app.inject({ method: 'POST', url: `/api/print/profiles/process/${name}/rename`, payload: { to: 'Standard' } })).json();
         expect(renamed.job.process).toBe('Standard');
         const saved = await app.inject({ method: 'PUT', url: '/api/print/profiles/process/Fine', payload: { values: { layer_height: 0.1 } } });
         expect(saved.json().profile).toMatchObject({ name: 'Fine', layerHeight: 0.1 });
         expect((await app.inject({ method: 'DELETE', url: '/api/print/profiles/process/Fine' })).json().profiles.process.map((p: { name: string }) => p.name))
-            .toEqual(['0.20mm Standard @Tronxy copy', 'Standard']);
+            .toEqual(['0.12 mm Fine @Tronxy', '0.20 mm Standard @Tronxy copy', '0.28 mm Draft @Tronxy', 'Standard']);
         expect((await app.inject({ method: 'GET', url: '/api/print/profiles/resin/x' })).json().error).toMatch(/no kind of profile/);
         expect((await app.inject({ method: 'GET', url: '/api/print/layers' })).statusCode).toBe(404);
         expect((await app.inject({ method: 'POST', url: '/api/print/slice' })).json().error).toMatch(/not found/);

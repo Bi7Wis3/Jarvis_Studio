@@ -5,19 +5,20 @@ import { describe, expect, it } from 'vitest';
 import { PrintProfileStore } from './profileStore.js';
 
 const root = () => join(mkdtempSync(join(tmpdir(), 'print-profiles-')), 'print');
-const PRINTER = 'Tronxy X5SA 400 0.4 nozzle';
-const PROCESS = '0.20mm Standard @Tronxy';
-const FILAMENT = 'Generic PLA @Tronxy';
+const PRINTER = 'Tronxy X5SA 400 Bowden 0.4';
+const PROCESS = '0.20 mm Standard @Tronxy';
+const FILAMENT = 'PLA @Tronxy';
 
 describe('print profile store', () => {
     it('starts with the studio\'s profiles, summed up', () => {
         const store = new PrintProfileStore(root());
-        expect(store.list()).toEqual({
-            printer: [{ kind: 'printer', name: PRINTER, bed: [400, 400, 400], bedOrigin: [0, 0], nozzle: 0.4 }],
-            process: [{ kind: 'process', name: PROCESS, layerHeight: 0.2, firstLayerHeight: 0.2, infill: 15, supports: false, brim: 0 }],
-            filament: [{ kind: 'filament', name: FILAMENT, type: 'PLA', nozzleTemperature: 220, bedTemperature: 60, diameter: 1.75 }],
-        });
-        expect(store.read('process', PROCESS).values.perimeters).toBe('2');
+        const list = store.list();
+        expect(list.printer).toEqual([{ kind: 'printer', name: PRINTER, bed: [400, 400, 400], bedOrigin: [0, 0], nozzle: 0.4 }]);
+        expect(list.process.map((p) => p.name)).toEqual(['0.12 mm Fine @Tronxy', PROCESS, '0.28 mm Draft @Tronxy']);
+        expect(list.process[1]).toEqual({ kind: 'process', name: PROCESS, layerHeight: 0.2, firstLayerHeight: 0.24, infill: 20, supports: false, brim: 0 });
+        expect(list.filament.map((p) => p.name)).toEqual(['ABS and ASA @Tronxy', 'PETG @Tronxy', FILAMENT]);
+        expect(list.filament[2]).toEqual({ kind: 'filament', name: FILAMENT, type: 'PLA', nozzleTemperature: 210, bedTemperature: 60, diameter: 1.75 });
+        expect(store.read('process', PROCESS).values.perimeters).toBe('3');
     });
 
     it('copies a default in only once, and never over the owner\'s file', () => {
@@ -27,7 +28,7 @@ describe('print profile store', () => {
         store.remove('filament', FILAMENT);
         const again = new PrintProfileStore(dir);
         expect(again.read('process', PROCESS).profile).toMatchObject({ infill: 30 });
-        expect(again.names('filament')).toEqual([]);
+        expect(again.names('filament')).toEqual(['ABS and ASA @Tronxy', 'PETG @Tronxy']);
         // A file there before the first start is kept as it is.
         const other = join(mkdtempSync(join(tmpdir(), 'print-profiles-')), 'print');
         mkdirSync(join(other, 'printer'), { recursive: true });
@@ -54,7 +55,7 @@ describe('print profile store', () => {
         expect(store.rename('filament', 'PETG copy 2', 'PETG fast')).toBe('PETG fast');
         expect(() => store.rename('filament', 'PETG fast', 'PETG')).toThrow(/already/);
         store.remove('filament', 'PETG copy');
-        expect(store.names('filament')).toEqual([FILAMENT, 'PETG', 'PETG fast']);
+        expect(store.names('filament')).toEqual(['ABS and ASA @Tronxy', 'PETG', 'PETG @Tronxy', 'PETG fast', FILAMENT]);
         expect(() => store.read('filament', 'PETG copy')).toThrow(/no filament profile "PETG copy"/);
     });
 

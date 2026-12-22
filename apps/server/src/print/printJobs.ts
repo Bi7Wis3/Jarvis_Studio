@@ -66,6 +66,9 @@ export function stlSize(stl: Buffer): [number, number, number] {
     return count ? [max[0] - min[0], max[1] - min[1], max[2] - min[2]] : [0, 0, 0];
 }
 
+// The everyday choices a new job starts on, where there are such profiles.
+const STARTING: Partial<Record<PrintProfileKind, RegExp>> = { process: /standard/i, filament: /^pla\b/i };
+
 const mm = (v: number) => String(Number(v.toFixed(2)));
 const size = (s: readonly number[]) => s.map(mm).join(' x ');
 
@@ -81,7 +84,7 @@ export class PrintJobs {
     constructor(private store: ProjectStore, private meshes: MeshService, readonly profiles: PrintProfileStore, readonly slicer: Slicer,
         readonly exportsDir = EXPORTS_DIR) { }
 
-    /** The project's job; until one is saved, the first profile of each kind and an empty plate. */
+    /** The project's job; until one is saved, an everyday profile of each kind (else the first) and an empty plate. */
     job(): PrintJob {
         const saved = this.store.get().printJob;
         if (saved) {
@@ -89,7 +92,8 @@ export class PrintJobs {
         }
         const job = newPrintJob();
         for (const kind of PROFILE_KINDS) {
-            job[kind] = this.profiles.names(kind)[0] ?? '';
+            const names = this.profiles.names(kind);
+            job[kind] = names.find((name) => STARTING[kind]?.test(name)) ?? names[0] ?? '';
         }
         return job;
     }
