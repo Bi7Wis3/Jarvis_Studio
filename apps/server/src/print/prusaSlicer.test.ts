@@ -6,16 +6,19 @@ import type { OptionCatalogue } from '@jarvis/core/print';
 import { locatePrusaSlicer, overrideArgs, prusaArgs, settingArgs, slicerError } from './prusaSlicer.js';
 
 describe('PrusaSlicer command line', () => {
-    it('loads the three profiles, sets the overrides and arranges the plate around the bed\'s middle', () => {
+    it('loads the three profiles, sets the overrides and keeps the plate\'s places', () => {
         const args = prusaArgs({
             printer: '/p/printer.ini', process: '/p/process.ini', filament: '/p/filament.ini',
-            overrides: { layerHeight: 0.15, infill: 25, supports: true, brim: 5 }, center: [200, 200], output: '/out/a.gcode',
+            overrides: { layerHeight: 0.15, infill: 25, supports: true, brim: 5 }, output: '/out/a.gcode',
         }, '/t/plate.3mf');
         expect(args).toEqual([
             '--load', '/p/printer.ini', '--load', '/p/process.ini', '--load', '/p/filament.ini',
             '--layer-height', '0.15', '--fill-density', '25%', '--support-material', '--support-material-auto', '--brim-width', '5',
-            '--no-binary-gcode', '--duplicate', '1', '--center', '200,200', '--export-gcode', '--output', '/out/a.gcode', '/t/plate.3mf',
+            '--no-binary-gcode', '--dont-arrange', '--export-gcode', '--output', '/out/a.gcode', '/t/plate.3mf',
         ]);
+        // A copy lifted off the bed is not dropped onto it.
+        expect(prusaArgs({ printer: 'p', process: 'q', filament: 'f', overrides: {}, lifted: true, output: 'o' }, 'i').slice(-6))
+            .toEqual(['--dont-arrange', '--no-ensure-on-bed', '--export-gcode', '--output', 'o', 'i']);
         expect(overrideArgs({})).toEqual([]);
         expect(overrideArgs({ supports: false, brim: 0, infill: 0 })).toEqual(['--fill-density', '0%', '--no-support-material', '--brim-width', '0']);
     });

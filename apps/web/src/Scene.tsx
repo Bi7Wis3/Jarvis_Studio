@@ -1,5 +1,7 @@
 import { CamOverlay } from './cam/CamOverlay';
-import { PrintOverlay, usePrintLayersShown } from './print/PrintOverlay';
+import { PrintOverlay } from './print/PrintOverlay';
+import { PlateView, printFrame, usePrintFrameKey } from './print/PlateView';
+import { usePrint } from './print/printState';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { create } from 'zustand';
 import { Canvas, events as pointerEvents, useFrame, useThree, type ThreeEvent } from '@react-three/fiber';
@@ -859,7 +861,9 @@ function Rig({ project, offsets }: { project: Project; offsets: Record<string, V
     // The part workspace frames the part being edited; the assembly frames the focus or everything.
     const focus = workspace === 'part' && activePart && project.parts.some((p) => p.id === activePart) ? activePart : view.focus;
     // What asks for a new framing. Hidden parts are still counted, so hiding one does not move the camera.
-    const asked = JSON.stringify([refit, project.name, view.focus, view.explode, view.explodeSpacing, view.azimuth, view.elevation, view.labels]);
+    // In Print the bed is framed instead of the model (PlateView.tsx printFrame).
+    const printKey = usePrintFrameKey();
+    const asked = JSON.stringify([refit, project.name, view.focus, view.explode, view.explodeSpacing, view.azimuth, view.elevation, view.labels, printKey]);
     const ids = useStudio((s) => (s.history?.parts ?? []).map((p) => p.id).join());
 
     // Options > Display > View transition: how quickly the view moves to a new framing (off: at once).
@@ -880,7 +884,7 @@ function Rig({ project, offsets }: { project: Project; offsets: Record<string, V
     };
 
     useEffect(() => {
-        const sphere = boundsAt(project, offsets, focus);
+        const sphere = printFrame() ?? boundsAt(project, offsets, focus);
         if (!controls || !sphere) {
             return;
         }
@@ -1184,8 +1188,8 @@ export function Scene({ project }: { project: Project }) {
     const partView = useStudio((s) => s.partView);
     const sketchPart = useSketcher((s) => s.partId);
     const placingDecal = useStudio((s) => !!s.placingDecal);
-    // Print mode's layers take the model's place in the view while they are shown.
-    const printing = usePrintLayersShown();
+    // In Print the plate (or the sliced layers) takes the design's place in the view.
+    const printing = usePrint((s) => s.active);
     // While a sketch is drawn the view is drawn plainly and only on change (sketchViewMode.tsx), unless Options say Full.
     const plain = usePlainSketchView();
     const display = useDisplay();
@@ -1283,10 +1287,11 @@ export function Scene({ project }: { project: Project }) {
                 offset={(sketchPart && offsets[sketchPart]) || [0, 0, 0]}
             />
 
-            <InterferenceRegions />
-            <Manipulators offsets={offsets} />
-            <ComponentDrag />
+            {!printing && <InterferenceRegions />}
+            {!printing && <Manipulators offsets={offsets} />}
+            {!printing && <ComponentDrag />}
             <CamOverlay project={project} />
+            <PlateView />
             <PrintOverlay />
 
             {display.groundShadow && (
@@ -1300,7 +1305,7 @@ export function Scene({ project }: { project: Project }) {
             <Rig project={project} offsets={offsets} />
             <LabelDriver project={project} offsets={offsets} />
             <CursorTracker />
-            <GroundGrid />
+            {!printing && <GroundGrid />}
             <EffectComposer enabled={!plain} multisampling={display.antialias ? 8 : 0} stencilBuffer>
                 {display.bloom ? <Bloom mipmapBlur luminanceThreshold={1} intensity={display.bloomIntensity} radius={0.7} /> : <></>}
             </EffectComposer>

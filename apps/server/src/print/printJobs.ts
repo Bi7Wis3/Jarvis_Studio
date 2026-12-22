@@ -1,5 +1,7 @@
 // The open project's 3D print: its job (profiles, plate, overrides) is saved with the project, so Undo covers it.
-// Slicing turns the plate's parts into STL, lets the slicer write its input into a temporary folder and run, keeps
+// The plate says where every copy stands on the bed (core plate.ts); copies without a place yet are placed when the
+// plate is next used. Slicing turns the plate's parts into STL, lets the slicer write its input (each copy where it
+// stands) into a temporary folder and run, keeps
 // the g-code in the exports folder and the last result (totals and the packed layers for the preview) in memory, per
 // project.
 
@@ -9,8 +11,9 @@ import { join } from 'node:path';
 import { z } from 'zod';
 import type { Part, Project } from '@jarvis/core';
 import {
-    iniValueProblem, newPrintJob, overrideProblem, packLayers, parseGcode, printJobProblem, PROFILE_KINDS, resolveLayout, type PrinterProfile, type PrintJob,
-    type PrintProfileKind, type SliceResult,
+    arrangePlate, checkPlate, DEFAULT_GAP, footprintHull, iniValueProblem, newPrintJob, overrideProblem, packLayers, parseGcode, placedBox, placedHull,
+    placementOf, placePlate, PlateError, printJobProblem, PROFILE_KINDS, resolveLayout, threeMfTransform, turnedExtent, type BedVolume, type Extent,
+    type PlateItem, type PrinterProfile, type PrintJob, type PrintProfileKind, type ProcessProfile, type Quat, type SliceResult,
 } from '@jarvis/core/print';
 import { exportStl } from '../exportStl.js';
 import type { MeshService } from '../meshes.js';
@@ -25,9 +28,10 @@ const overrides = z.object({
     layerHeight: n.positive().optional(), infill: n.min(0).max(100).optional(), supports: z.boolean().optional(), brim: n.min(0).optional(),
     more: z.record(z.string(), z.string()).optional(),
 }).strict();
+const instance = z.object({ x: n, y: n, rotation: z.tuple([n, n, n, n]), lift: n.min(0).optional() }).strict();
 const jobSchema = z.object({
     printer: z.string(), process: z.string(), filament: z.string(),
-    plate: z.array(z.object({ partId: z.string().min(1), copies: n.int().min(1).max(1000) }).strict()),
+    plate: z.array(z.object({ partId: z.string().min(1), copies: n.int().min(1).max(1000), instances: z.array(instance).optional() }).strict()),
     overrides,
 }).strict();
 
@@ -36,7 +40,8 @@ export interface PrintJobChange {
     printer?: string;
     process?: string;
     filament?: string;
-    plate?: { partId: string; copies: number }[];
+    /** The whole plate; copies without instances (or fewer instances than copies) are placed by the server. */
+    plate?: PlateItem[];
     overrides?: { [K in Exclude<keyof PrintJob['overrides'], 'more'>]?: PrintJob['overrides'][K] | null } & {
         /** Other settings: a key set to null goes back to the profile's value; keys left out stay. */
         more?: Record<string, string | number | boolean | null> | null;
@@ -53,6 +58,19 @@ export interface SliceProgress {
 interface Kept {
     result: SliceResult;
     layers: Uint8Array;
+}
+
+/** The corners of an STL's triangles, x, y, z each (repeated where triangles share them). */
+export function stlPoints(stl: Uint8Array): Float32Array {
+    const view = new DataView(stl.buffer, stl.byteOffset, stl.byteLength);
+    const count = view.getUint32(80, true);
+    const out = new Float32Array(count * 9);
+    for (let t = 0; t < count; t++) {
+        for (let k = 0; k < 9; k++) {
+            out[t * 9 + k] = view.getFloat32(84 + t * 50 + 12 + k * 4, true);
+        }
+    }
+    return out;
 }
 
 /** Size of the box around an STL's triangles. */
@@ -103,7 +121,103 @@ export class PrintJobs {
         return job;
     }
 
+    /** Saves a change as it is (copies may stay unplaced): one step of Undo. */
     save(change: PrintJobChange): PrintJob {
+        const job = this.checked(change);
+        this.store.mutate((draft) => {
+            draft.printJob = job;
+        });
+        return job;
+    }
+
+    /** Saves a change with every copy on the plate placed: one step of Undo. */
+    async savePlaced(change: PrintJobChange): Promise<PrintJob> {
+        const job = this.checked(change);
+        const placed = { ...job, plate: await this.placedPlate(job) };
+        this.store.mutate((draft) => {
+            draft.printJob = placed;
+        });
+        return placed;
+    }
+
+    /** The job with every copy placed, as the plate shows it; not saved. */
+    async placedJob(): Promise<PrintJob> {
+        const job = this.job();
+        if (job.plate.every((item) => (item.instances?.length ?? 0) === item.copies)) {
+            return job;
+        }
+        return { ...job, plate: await this.placedPlate(job) };
+    }
+
+    /** Arranges every copy on the plate afresh (turns kept), `gap` mm apart, and saves it: one step of Undo. */
+    async arrange(gap = DEFAULT_GAP): Promise<PrintJob> {
+        if (!(gap >= 0) || !Number.isFinite(gap)) {
+            throw new Error('The gap between parts must be 0 mm or more');
+        }
+        const job = this.job();
+        if (!job.plate.length) {
+            throw new Error('The plate is empty: add the parts to print');
+        }
+        const shapes = await this.shapes(job.plate.map((p) => p.partId));
+        const plate = arrangePlate(job.plate, (id, q) => shapes.extent(id, q), this.bed(job), gap, (id) => shapes.name(id));
+        const arranged = { ...job, plate };
+        this.store.mutate((draft) => {
+            draft.printJob = arranged;
+        });
+        return arranged;
+    }
+
+    /** The printer's printable box (200 mm each way while no printer profile is chosen). */
+    private bed(job: PrintJob): BedVolume {
+        const printer = job.printer ? this.printerOf(job) : null;
+        return printer ? { origin: printer.bedOrigin, size: printer.bed } : { origin: [0, 0], size: [200, 200, 200] };
+    }
+
+    private printerOf(job: PrintJob): PrinterProfile | null {
+        try {
+            return this.profiles.read('printer', job.printer).profile as PrinterProfile;
+        } catch {
+            return null;
+        }
+    }
+
+    private async placedPlate(job: PrintJob): Promise<PlateItem[]> {
+        if (job.plate.every((item) => (item.instances?.length ?? 0) === item.copies)) {
+            return job.plate;
+        }
+        const shapes = await this.shapes(job.plate.map((p) => p.partId));
+        return placePlate(job.plate, (id, q) => shapes.extent(id, q), this.bed(job), DEFAULT_GAP, (id) => shapes.name(id));
+    }
+
+    /** The parts as they print (fine mesh, own frame, Z up): STL, and the extent after a turn. */
+    private async shapes(partIds: string[]) {
+        const project = this.store.get();
+        // Exports are meshed at fine, whatever the view uses.
+        await this.meshes.ready(project, 'fine', partIds);
+        const kept = new Map<string, { part: Part; stl: Buffer; points: Float32Array; fromPreview: boolean }>();
+        const get = (id: string) => {
+            let shape = kept.get(id);
+            if (!shape) {
+                const part = project.parts.find((p) => p.id === id);
+                if (!part) {
+                    throw new Error(`A part on the plate (${id}) is no longer in the project`);
+                }
+                // Each part in its own frame, as designed: its up is the printer's up until the plate turns it.
+                const stl = exportStl(project, (p: Part) => this.meshes.meshFor(p, project, 'fine'), [part.id], { ownFrame: true });
+                shape = { part, stl, points: stlPoints(stl), fromPreview: !this.meshes.meshFor(part, project, 'fine') };
+                kept.set(id, shape);
+            }
+            return shape;
+        };
+        return {
+            get,
+            name: (id: string) => project.parts.find((p) => p.id === id)?.name ?? id,
+            // A part with nothing to print has an empty box at its origin (slicing refuses it plainly).
+            extent: (id: string, q: Quat): Extent => (get(id).points.length ? turnedExtent(get(id).points, q) : { min: [0, 0, 0], max: [0, 0, 0] }),
+        };
+    }
+
+    private checked(change: PrintJobChange): PrintJob {
         const base = this.job();
         const merged: Record<string, unknown> = { ...base.overrides };
         const { more, ...typed } = change.overrides ?? {};
@@ -138,9 +252,6 @@ export class PrintJobs {
         if (missing) {
             throw new Error(`There is no part ${missing.partId} in the project`);
         }
-        this.store.mutate((draft) => {
-            draft.printJob = job;
-        });
         return job;
     }
 
@@ -221,41 +332,40 @@ export class PrintJobs {
             files[kind] = this.profiles.file(kind, job[kind]);
         }
         const printer = this.profiles.read('printer', job.printer).profile as PrinterProfile;
+        const process = this.profiles.read('process', job.process).profile as ProcessProfile;
         if (!job.plate.length) {
             throw new Error('The plate is empty: add the parts to print');
         }
         const project = this.store.get();
-        const parts = job.plate.map((item) => {
-            const part = project.parts.find((p) => p.id === item.partId);
-            if (!part) {
+        for (const item of job.plate) {
+            if (!project.parts.some((p) => p.id === item.partId)) {
                 throw new Error(`A part on the plate (${item.partId}) is no longer in the project`);
             }
-            return { part, copies: item.copies };
-        });
+        }
         const controller = new AbortController();
         const running = { controller, progress: { percent: 0, text: 'Preparing the parts', startedAt: Date.now() } };
         this.running = running;
         const temp = mkdtempSync(join(tmpdir(), 'jarvis-print-'));
         try {
-            // Exports are meshed at fine, whatever the view uses.
-            await this.meshes.ready(project, 'fine', parts.map((p) => p.part.id));
-            const warnings: string[] = [];
-            const models = parts.map(({ part, copies }) => {
-                const mesh = this.meshes.meshFor(part, project, 'fine');
-                if (!mesh) {
-                    warnings.push(`"${part.name}" had no CAD solid: its preview shape was printed`);
-                }
-                // Each part in its own frame, as designed: its up is the printer's up.
-                const stl = exportStl(project, (p: Part) => this.meshes.meshFor(p, project, 'fine'), [part.id], { ownFrame: true });
-                const extent = stlSize(stl);
-                if (extent[0] > printer.bed[0] || extent[1] > printer.bed[1] || extent[2] > printer.bed[2]) {
-                    throw new Error(`"${part.name}" is ${size(extent)} mm, larger than the bed of ${printer.name} (${size(printer.bed)} mm)`);
-                }
-                if (!extent.some((v) => v > 0)) {
+            const shapes = await this.shapes(job.plate.map((p) => p.partId));
+            for (const item of job.plate) {
+                const { part, stl } = shapes.get(item.partId);
+                if (!stlSize(stl).some((v) => v > 0)) {
                     throw new Error(`"${part.name}" has no solid to print`);
                 }
-                return { name: part.name, stl, copies };
+            }
+            const bed: BedVolume = { origin: printer.bedOrigin, size: printer.bed };
+            const plate = placePlate(job.plate, (id, q) => shapes.extent(id, q), bed, DEFAULT_GAP, (id) => shapes.name(id));
+            const warnings = plateWarnings(plate, shapes, bed, printer, job.overrides.supports ?? process.supports);
+            const models = plate.map((item) => {
+                const { part, stl, fromPreview } = shapes.get(item.partId);
+                if (fromPreview) {
+                    warnings.push(`"${part.name}" had no CAD solid: its preview shape was printed`);
+                }
+                const transforms = item.instances.map((instance) => threeMfTransform(placementOf(shapes.extent(item.partId, instance.rotation), instance)));
+                return { name: part.name, stl, transforms };
             });
+            const lifted = plate.some((item) => item.instances.some((i) => (i.lift ?? 0) > 0));
             if (controller.signal.aborted) {
                 throw new Error('Slicing was cancelled');
             }
@@ -267,7 +377,7 @@ export class PrintJobs {
             running.progress = { ...running.progress, text: 'Slicing' };
             const out = await this.slicer.slice({
                 parts: models, workDir: temp, printer: files.printer, process: files.process, filament: files.filament, overrides: job.overrides,
-                center: [printer.bedOrigin[0] + printer.bed[0] / 2, printer.bedOrigin[1] + printer.bed[1] / 2], output,
+                lifted, output,
                 signal: controller.signal,
                 onProgress: (percent, text) => {
                     running.progress = { ...running.progress, percent, text };
@@ -294,11 +404,42 @@ export class PrintJobs {
     }
 }
 
-const describeJob = (jobs: PrintJobs, project: Project): string => {
-    const job = jobs.job();
+/**
+ * Refuses a plate that cannot print (a copy off the bed, too tall, or lifted without supports) in plain words, and
+ * answers the warnings of one that can (copies overlapping).
+ */
+function plateWarnings(plate: { partId: string; instances: PlateItem['instances'] }[], shapes: { extent: (id: string, q: Quat) => Extent; name: (id: string) => string; get: (id: string) => { points: Float32Array } },
+    bed: BedVolume, printer: PrinterProfile, supports: boolean): string[] {
+    const named: { name: string; lift: number; box: Extent; hull: [number, number][] }[] = [];
+    for (const item of plate) {
+        (item.instances ?? []).forEach((instance, k) => {
+            const turned = shapes.extent(item.partId, instance.rotation);
+            named.push({
+                name: `${shapes.name(item.partId)} ${k + 1}`, lift: instance.lift ?? 0, box: placedBox(turned, instance),
+                hull: placedHull(footprintHull(shapes.get(item.partId).points, instance.rotation), turned, instance),
+            });
+        });
+    }
+    const check = checkPlate(named, bed);
+    const list = (indexes: number[]) => indexes.map((i) => `"${named[i].name}"`).join(', ');
+    if (check.outside.length) {
+        throw new PlateError(`${list(check.outside)} ${check.outside.length > 1 ? 'reach' : 'reaches'} past the bed of ${printer.name} (${size(bed.size.slice(0, 2))} mm): move ${check.outside.length > 1 ? 'them' : 'it'} onto the bed, turn ${check.outside.length > 1 ? 'them' : 'it'} or arrange the plate`);
+    }
+    if (check.tooTall.length) {
+        throw new PlateError(`${list(check.tooTall)} ${check.tooTall.length > 1 ? 'are' : 'is'} taller than ${printer.name} can print (${mm(bed.size[2])} mm): lay ${check.tooTall.length > 1 ? 'them' : 'it'} down or lower the lift`);
+    }
+    const lifted = named.filter((n) => n.lift > 0);
+    if (lifted.length && !supports) {
+        throw new PlateError(`${lifted.map((n) => `"${n.name}"`).join(', ')} ${lifted.length > 1 ? 'stand' : 'stands'} above the bed: that prints only on supports. Turn supports on or set the lift to 0`);
+    }
+    return check.overlaps.map(([a, b]) => `"${named[a].name}" and "${named[b].name}" overlap on the plate`);
+}
+
+const describeJob = (jobs: PrintJobs, project: Project, job: PrintJob): string => {
     const o = job.overrides;
     const names = jobs.profiles.list();
-    const plate = job.plate.map((p) => `${project.parts.find((part) => part.id === p.partId)?.name ?? '(missing part)'} (id ${p.partId}) x${p.copies}`);
+    const at = (p: PlateItem) => (p.instances?.length ? ` at ${p.instances.map((i) => `(${mm(i.x)}, ${mm(i.y)}${i.lift ? `, lift ${mm(i.lift)}` : ''})`).join(', ')}` : ' (not placed yet)');
+    const plate = job.plate.map((p) => `${project.parts.find((part) => part.id === p.partId)?.name ?? '(missing part)'} (id ${p.partId}) x${p.copies}${at(p)}`);
     const changed = [
         o.layerHeight !== undefined ? `layer height ${o.layerHeight} mm` : '', o.infill !== undefined ? `infill ${o.infill}%` : '',
         o.supports !== undefined ? `supports ${o.supports ? 'on' : 'off'}` : '', o.brim !== undefined ? `brim ${o.brim} mm` : '',
@@ -326,25 +467,36 @@ export function printJobTools(jobs: PrintJobs, store: ProjectStore): AnyTool[] {
         {
             name: 'print_job',
             description: 'Gets or sets the 3D print (FDM) job of the open project: the printer, process and filament profiles (by name; the '
-                + 'answer lists the profiles there are), the plate (parts to print, each [{partId, copies}]; replaces the whole plate), and '
+                + 'answer lists the profiles there are), the plate (parts to print, each [{partId, copies, instances?}]; replaces the whole plate; '
+                + 'instances, one per copy: {x, y (mm, the middle of the copy\'s footprint on the bed, printer coordinates), rotation (unit '
+                + 'quaternion [x, y, z, w] from the part\'s own frame, Z up), lift (mm above the bed, needs supports; default 0)}; copies '
+                + 'without instances are placed beside the others, or all arranged when none are placed; arrange: true arranges every copy '
+                + 'afresh), and '
                 + 'overrides of the process profile for this print: layerHeight (mm), infill (percent 0 to 100), supports (true/false), '
                 + 'brim (width in mm, 0 for none); more: any other print-settings or filament setting by its PrusaSlicer key, value as in its '
                 + '.ini file ({"support_material_style": "organic", "perimeters": "5"}). null takes an override (or one key of more) away. '
-                + 'Parts print in their own frame, their up being the printer\'s up. '
+                + 'A part\'s own frame has its design up (Y) as the printer\'s up (Z); each copy rests on the bed after its turn. '
                 + 'With no arguments it only answers the job.',
             schema: {
                 printer: z.string().optional(), process: z.string().optional(), filament: z.string().optional(),
-                plate: z.array(z.object({ partId: z.string(), copies: z.number().int().min(1) })).optional(),
+                plate: z.array(z.object({
+                    partId: z.string(), copies: z.number().int().min(1),
+                    instances: z.array(z.object({ x: z.number(), y: z.number(), rotation: z.array(z.number()).length(4), lift: z.number().optional() })).optional(),
+                })).optional(),
+                arrange: z.boolean().optional(),
                 overrides: z.object({
                     layerHeight: z.number().nullish(), infill: z.number().nullish(), supports: z.boolean().nullish(), brim: z.number().nullish(),
                     more: z.record(z.string(), z.union([z.string(), z.number(), z.boolean(), z.null()])).nullish(),
                 }).optional(),
             },
-            run: (args: PrintJobChange) => {
+            run: async ({ arrange, ...args }: PrintJobChange & { arrange?: boolean }) => {
                 if (Object.values(args).some((v) => v !== undefined)) {
-                    jobs.save(args);
+                    await jobs.savePlaced(args);
                 }
-                return describeJob(jobs, store.get());
+                if (arrange) {
+                    await jobs.arrange();
+                }
+                return { text: describeJob(jobs, store.get(), await jobs.placedJob()) };
             },
         },
         {

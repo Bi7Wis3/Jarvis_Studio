@@ -1,6 +1,7 @@
 // PrusaSlicer run headless from its command line: flat .ini profiles given with --load, the print's own settings as
 // --key value overrides, and the plate as one 3MF (several model files would each be sliced alone into the same output,
-// and --merge crashes it). --duplicate 1 makes it arrange the 3MF's copies on the bed. It writes progress as
+// and --merge crashes it). Each copy is a build item whose transform puts it where the plate has it; --dont-arrange keeps
+// those places (no --center, no --duplicate: either moves them). It writes progress as
 // "NN => text" lines and reports some failures on stdout with exit code 0 and no file written, so both are checked.
 
 import { spawn, spawnSync } from 'node:child_process';
@@ -18,12 +19,13 @@ const PROGRESS = /^\s*(\d+)\s*=>\s*(.*)$/;
 const LOG_LINE = /^\[[^\]]*\]\s*\[[^\]]*\]\s*\[(\w+)\]\s*(.*)$/;
 
 /** The command-line words of a slice of the plate in `input` (a 3MF), after the program's name. */
-export function prusaArgs(request: Pick<SliceRequest, 'printer' | 'process' | 'filament' | 'overrides' | 'center' | 'output'>, input: string,
+export function prusaArgs(request: Pick<SliceRequest, 'printer' | 'process' | 'filament' | 'overrides' | 'lifted' | 'output'>, input: string,
     catalogue?: OptionCatalogue | null): string[] {
     return ['--load', request.printer, '--load', request.process, '--load', request.filament, ...overrideArgs(request.overrides, catalogue),
         // Plain text g-code always: the preview reads it, and not every printer takes the binary form.
         '--no-binary-gcode',
-        '--duplicate', '1', '--center', `${request.center[0]},${request.center[1]}`, '--export-gcode', '--output', request.output, input];
+        // Every copy where the plate puts it; one lifted off the bed stays up (it prints on supports).
+        '--dont-arrange', ...(request.lifted ? ['--no-ensure-on-bed'] : []), '--export-gcode', '--output', request.output, input];
 }
 
 /**

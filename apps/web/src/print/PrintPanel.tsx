@@ -1,16 +1,15 @@
-// The left panel in Print mode: the slicer, the three profiles, the parts on the plate, the settings changed for this
-// print, slicing, the result and the layer preview's controls.
+// The left panel in Print mode: the slicer, the three profiles, the build plate (PlatePanel.tsx), the settings changed
+// for this print, slicing, the result and the layer preview's controls.
 
 import { useEffect, useState, type ReactNode } from 'react';
-import type { Part } from '@jarvis/core';
 import type { PrintJob, PrintProfileKind } from '@jarvis/core/print';
 import { Section } from '../cam/camForm';
 import { CheckField, SelectField } from '../cam/fields';
 import { useStudio } from '../state';
-import {
-    allOnPlate, clampCopies, formatCost, formatLength, formatTime, formatWeight, legend, MAX_COPIES, overrideChange, shownPlate, typedNumber,
-    withCopies, withPart, type OverrideKey,
-} from './printModel';
+import { formatCost, formatLength, formatTime, formatWeight, legend, overrideChange, typedNumber, type OverrideKey } from './printModel';
+import { PlateSection } from './PlatePanel';
+import { plateBlocker } from './plateModel';
+import { plateToSlice, useShownPlate } from './plateState';
 import {
     cancelSlice, changeJob, chosenProfile, reloadPrint, setLayer, setPrintMode, showPrint, slice, usePrint, type PrintJobChange,
 } from './printState';
@@ -25,7 +24,7 @@ import './options.css';
 const mm = (v: number): string => (Number.isFinite(v) ? String(Number(v.toFixed(4))) : '?');
 
 /** A number kept as typed until Enter or leaving the field: each change is one step of Undo. */
-function NumberInput({ value, onCommit, disabled, label, unit }: {
+export function NumberInput({ value, onCommit, disabled, label, unit }: {
     value: number;
     onCommit: (v: number) => void;
     disabled?: boolean;
@@ -93,8 +92,6 @@ function Override({ label, ownValue, profileValue, children }: { label: string; 
 
 export function PrintPanel() {
     const history = useStudio((s) => s.history);
-    const workspace = useStudio((s) => s.workspace);
-    const activePart = useStudio((s) => s.activePart);
     const saved = history?.printJob;
     const savedKey = JSON.stringify(saved ?? null);
     const projectName = history?.name;
@@ -104,6 +101,7 @@ export function PrintPanel() {
     const progress = usePrint((s) => s.progress);
     const error = usePrint((s) => s.error);
     const editing = useOptions((s) => s.editing);
+    const shown = useShownPlate();
     const chosen = saved ?? server?.job;
     // After Undo, Redo or opening another project, show what the server has now.
     useEffect(() => {
@@ -127,10 +125,9 @@ export function PrintPanel() {
     if (editing) {
         return <ProfileEditor />;
     }
-    const parts = history.parts.filter((p) => !p.instanceOf);
-    const ids = parts.map((p) => p.id);
     const job: PrintJob | null = saved ?? server?.job ?? null;
-    const plate = job ? shownPlate(saved, job, workspace, activePart, ids) : [];
+    // Every copy placed, as the view shows it.
+    const plate = shown.plate;
     // Until the project has a job of its own, the plate as shown goes with the first change.
     const change = (c: PrintJobChange) => changeJob(saved ? c : { plate, ...c });
     const running = slicing || !!progress;
@@ -141,8 +138,9 @@ export function PrintPanel() {
     const supportsOn = o.supports ?? process?.supports ?? false;
     const setOverride = <K extends OverrideKey>(key: K, value: PrintJob['overrides'][K] | null) => void change(overrideChange(key, value));
     const slicer = server?.slicer;
-    const canSlice = !!slicer && !!job && plate.length > 0 && !busy && !running;
-    const sliceTitle = !slicer ? 'The slicer is not installed' : !plate.length ? 'Tick the parts to print' : 'Slice the plate into layers and write the g-code';
+    const blocker = plateBlocker(shown.copies, shown.check);
+    const canSlice = !!slicer && !!job && plate.length > 0 && !busy && !running && !blocker;
+    const sliceTitle = !slicer ? 'The slicer is not installed' : !plate.length ? 'Tick the parts to print' : blocker ?? 'Slice the plate into layers and write the g-code';
     return (
         <div className="cam-form print-panel">
             <div className="print-head">
@@ -180,11 +178,7 @@ export function PrintPanel() {
                         </Section>
                         <Section title="Plate">
                             <fieldset className="print-plain" disabled={running}>
-                                <div className="cam-actions">
-                                    <button type="button" className="sk-small" onClick={() => void change({ plate: allOnPlate(plate, ids) })}>All</button>
-                                    <button type="button" className="sk-small" onClick={() => void change({ plate: [] })}>None</button>
-                                </div>
-                                <PlateList parts={parts} plate={plate} onPlate={(next) => void change({ plate: next })} />
+                                <PlateSection shown={shown} supports={supportsOn} />
                             </fieldset>
                         </Section>
                         <Section title="This print">
@@ -228,58 +222,13 @@ export function PrintPanel() {
                     </div>
                 ) : (
                     <button type="button" className="sk-small print-slice" disabled={!canSlice} title={sliceTitle}
-                        onClick={() => void slice(saved ? undefined : plate)}>Slice</button>
+                        onClick={() => void slice(plateToSlice(plate, saved))}>Slice</button>
                 )}
+                {!running && blocker && <p className="cam-warning print-flush" role="status">Cannot slice: {blocker}.</p>}
                 {server?.result && <ResultSection />}
                 <LayersSection />
             </div>
         </div>
-    );
-}
-
-function PlateList({ parts, plate, onPlate }: { parts: Part[]; plate: PrintJob['plate']; onPlate: (plate: PrintJob['plate']) => void }) {
-    const order = parts.map((p) => p.id);
-    if (!parts.length) {
-        return <p className="tb-note">The project has no parts yet.</p>;
-    }
-    return (
-        <ul className="print-plate" aria-label="Parts on the plate">
-            {parts.map((part) => {
-                const item = plate.find((p) => p.partId === part.id);
-                return (
-                    <li key={part.id}>
-                        <label className="cam-check" title={part.name}>
-                            <input type="checkbox" checked={!!item} onChange={(e) => onPlate(withPart(plate, part.id, e.target.checked, order))} />
-                            <span>{part.name}</span>
-                        </label>
-                        {item && (
-                            <CopiesInput value={item.copies} onCommit={(copies) => onPlate(withCopies(plate, part.id, copies))} name={part.name} />
-                        )}
-                    </li>
-                );
-            })}
-        </ul>
-    );
-}
-
-function CopiesInput({ value, onCommit, name }: { value: number; onCommit: (v: number) => void; name: string }) {
-    const [text, setText] = useState(String(value));
-    useEffect(() => setText(String(value)), [value]);
-    const commit = () => {
-        const n = typedNumber(text);
-        const copies = n === null ? value : clampCopies(n);
-        setText(String(copies));
-        if (copies !== value) {
-            onCommit(copies);
-        }
-    };
-    return (
-        <span className="cam-input print-copies" title="Copies">
-            <input type="number" min={1} max={MAX_COPIES} step={1} aria-label={`Copies of ${name}`} value={text}
-                onChange={(e) => setText(e.target.value)} onBlur={commit}
-                onKeyDown={(e) => { if (e.key === 'Enter') { e.currentTarget.blur(); } }} />
-            <em>x</em>
-        </span>
     );
 }
 
@@ -317,7 +266,7 @@ function LayersSection() {
         <Section title="Layers">
             <div className="cam-actions print-toggle" role="group" aria-label="What the view shows">
                 <button type="button" className={`sk-small ${show === 'layers' ? 'on' : ''}`} aria-pressed={show === 'layers'} onClick={() => showPrint('layers')}>Show layers</button>
-                <button type="button" className={`sk-small ${show === 'model' ? 'on' : ''}`} aria-pressed={show === 'model'} onClick={() => showPrint('model')}>Show model</button>
+                <button type="button" className={`sk-small ${show === 'model' ? 'on' : ''}`} aria-pressed={show === 'model'} onClick={() => showPrint('model')}>Show plate</button>
             </div>
             <fieldset className="print-plain" disabled={show !== 'layers'}>
                 <input type="range" className="print-slider" min={1} max={count} step={1} value={shown} aria-label="Layer shown"

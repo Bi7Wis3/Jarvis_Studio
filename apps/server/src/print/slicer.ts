@@ -4,8 +4,13 @@
 import type { OptionCatalogue, PrintOverrides } from '@jarvis/core/print';
 
 export interface SliceRequest {
-    /** The parts as binary STL (mm, Z up), each printed `copies` times; the slicer arranges them on the bed. */
-    parts: { name: string; stl: Uint8Array; copies: number }[];
+    /**
+     * The parts as binary STL (mm, Z up, their own frame), each printed once per transform: the 3MF build item
+     * transform (plate.ts threeMfTransform) putting that copy where it stands on the bed, printer coordinates.
+     */
+    parts: { name: string; stl: Uint8Array; transforms: number[][] }[];
+    /** A copy stands above the bed (on supports): the slicer must not drop it. */
+    lifted?: boolean;
     /** An empty folder of the caller's for the slicer's input files; the caller removes it. */
     workDir: string;
     /** The three profile files. */
@@ -13,8 +18,6 @@ export interface SliceRequest {
     process: string;
     filament: string;
     overrides: PrintOverrides;
-    /** Where the middle of the arranged parts goes, printer coordinates. */
-    center: [number, number];
     /** The g-code file to write. */
     output: string;
     onProgress?: (percent: number, text: string) => void;

@@ -1,6 +1,7 @@
 // The plate as one 3MF package for the slicer: one object per part (its STL's triangles, mm, Z up), one build item per
-// copy. PrusaSlicer slices every object of one 3MF together, where several model files would each be sliced on their
-// own into the same output.
+// copy with the transform that puts it where it stands on the bed. PrusaSlicer slices every object of one 3MF
+// together, where several model files would each be sliced on their own into the same output, and keeps each item
+// where its transform puts it (docs/PRINT_REFERENCE.md, "The plate").
 
 import { strToU8, zipSync } from 'fflate';
 
@@ -23,8 +24,15 @@ export interface PlateObject {
     name: string;
     /** Binary STL. */
     stl: Uint8Array;
-    copies: number;
+    /** One build item per entry: "m00 m01 m02 m10 m11 m12 m20 m21 m22 m30 m31 m32" (row vectors, 3MF order). */
+    transforms: number[][];
 }
+
+/** A number for the 3MF file: plain decimals, never an exponent. */
+const num = (v: number): string => {
+    const text = v.toFixed(9).replace(/\.?0+$/, '');
+    return text === '-0' ? '0' : text;
+};
 
 /** The mesh of a binary STL, its shared corners joined. */
 function stlMesh(stl: Uint8Array): { vertices: string[]; triangles: string[] } {
@@ -63,8 +71,8 @@ export function plate3mf(objects: PlateObject[]): Uint8Array {
         const id = k + 1;
         const { vertices, triangles } = stlMesh(object.stl);
         resources.push(`<object id="${id}" name="${escape(object.name)}" type="model"><mesh><vertices>${vertices.join('')}</vertices><triangles>${triangles.join('')}</triangles></mesh></object>`);
-        for (let i = 0; i < object.copies; i++) {
-            items.push(`<item objectid="${id}"/>`);
+        for (const transform of object.transforms) {
+            items.push(`<item objectid="${id}" transform="${transform.map(num).join(' ')}"/>`);
         }
     });
     const model = `<?xml version="1.0" encoding="UTF-8"?>

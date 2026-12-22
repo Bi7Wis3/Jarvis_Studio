@@ -47,11 +47,12 @@ interface PrintState {
     layersOf: string | null;
     /** The layer shown on top, 1-based. */
     layer: number;
+    /** What the view shows: the sliced layers, or the plate ('model'). */
     show: 'layers' | 'model';
 }
 
 export const usePrint = create<PrintState>(() => ({
-    active: false, server: null, busy: false, slicing: false, progress: null, error: null, layers: null, layersOf: null, layer: 0, show: 'layers',
+    active: false, server: null, busy: false, slicing: false, progress: null, error: null, layers: null, layersOf: null, layer: 0, show: 'model',
 }));
 
 /** Print and CAM are exclusive: entering one leaves the other. */
@@ -94,7 +95,8 @@ export async function reloadPrint(): Promise<void> {
     }
 }
 
-async function loadLayers(result: SliceResult | null): Promise<void> {
+/** `fresh`: a slice just made here, whose layers then take the plate's place in the view. */
+async function loadLayers(result: SliceResult | null, fresh = false): Promise<void> {
     if (!result) {
         usePrint.setState({ layers: null, layersOf: null, layer: 0 });
         return;
@@ -108,7 +110,7 @@ async function loadLayers(result: SliceResult | null): Promise<void> {
         return;
     }
     const layers = readPackedLayers(await response.arrayBuffer());
-    usePrint.setState({ layers, layersOf: result.file, layer: layers.z.length, show: 'layers' });
+    usePrint.setState({ layers, layersOf: result.file, layer: layers.z.length, ...(fresh ? { show: 'layers' as const } : {}) });
 }
 
 /** Saves a change to the job; the project (and so Undo) gets it from the server. */
@@ -167,7 +169,7 @@ export async function slice(plate?: PrintJob['plate']): Promise<void> {
     try {
         const result = await call<SliceResult>('POST', '/slice');
         usePrint.setState((s) => ({ server: s.server ? { ...s.server, result, progress: null } : s.server }));
-        await loadLayers(result);
+        await loadLayers(result, true);
     } catch (error) {
         usePrint.setState({ error: message(error) });
     } finally {
