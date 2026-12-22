@@ -116,7 +116,9 @@ Tree
 - [ ] 3D: parallel, scallop, waterline finishing; rest machining.
 - [ ] Toolpath simulation with stock removal and collision checks.
 - [ ] Post-processors (GRBL, LinuxCNC, Fanuc first), G-code export.
-- Also: laser/plasma (2D profiles) and FDM slicing hand-off.
+- [x] FDM slicing: the Print workspace slices the plate through PrusaSlicer (profiles, plate, per-print overrides, layer
+  preview, g-code file). Not yet: sending to a printer, a profile editor in the app.
+- Also: laser/plasma (2D profiles).
 
 CAM depends on Phase 0 (picked faces and contours that survive edits) and Phase 4's exact B-rep access, so those
 come first. The OpenCascade kernel already gives the exact geometry toolpaths need.

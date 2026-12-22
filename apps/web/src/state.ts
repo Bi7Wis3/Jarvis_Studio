@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import { reloadLibraries, setCamMode, useCam } from './cam/camState';
+import { setPrintMode } from './print/printState';
 import { partsAtTimeline } from '@jarvis/core';
 import type { ActivityEntry, AgentStatus, ClientMessage, ImageAttachment, MeshStatus, Project, ProjectEntry, ServerMessage, ViewAction } from '@jarvis/core';
 import { enqueue, onSpeech, silence, unlockAudio } from './audio';
@@ -424,6 +425,7 @@ export function setWorkspace(
     partView?: 'isolated' | 'inContext',
 ): void {
     setCamMode(false);
+    setPrintMode(false);
     useStudio.setState((s) => {
         const parts = s.history?.parts ?? [];
         const active = workspace === 'part'

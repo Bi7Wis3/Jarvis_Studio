@@ -2,6 +2,8 @@ import { CamPanel } from './cam/CamPanel';
 import { SimSide } from './cam/SimSide';
 import { useSim } from './cam/simState';
 import { useCam } from './cam/camState';
+import { PrintPanel } from './print/PrintPanel';
+import { usePrint } from './print/printState';
 import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent, type ReactNode } from 'react';
 import { effectivePart, type FeatureFolder, type Part } from '@jarvis/core';
 import { labelInsets } from './Labels';
@@ -30,6 +32,7 @@ export function Browser() {
     const workspace = useStudio((s) => s.workspace);
     const activePart = useStudio((s) => s.activePart);
     const cam = useCam((s) => s.active);
+    const print = usePrint((s) => s.active);
     const simulating = useSim((s) => s.open);
     const [open, setOpen] = useState(() => load(STORAGE_KEY, 'open') !== 'closed');
     const editingFeature = usePropertyManager((s) => s.open);
@@ -60,6 +63,14 @@ export function Browser() {
         return (
             <nav className="br cam-br" aria-label={`CAM jobs of ${part.name}`}>
                 {simulating ? <SimSide key={part.id} part={part} /> : <CamPanel key={part.id} part={part} />}
+            </nav>
+        );
+    }
+    // Print shows its job in place of the tree.
+    if (print && !editingFeature) {
+        return (
+            <nav className="br cam-br" aria-label={`Print of ${history.name}`}>
+                <PrintPanel />
             </nav>
         );
     }

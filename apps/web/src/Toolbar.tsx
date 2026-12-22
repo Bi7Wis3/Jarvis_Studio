@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { setCamMode, useCam } from './cam/camState';
+import { setPrintMode, usePrint } from './print/printState';
 import { useJobs } from './cam/camJobs';
 import { createPortal } from 'react-dom';
 import { useShallow } from 'zustand/react/shallow';
@@ -230,14 +231,16 @@ const SWITCH = [
     { value: 'assembly', label: 'Assembly', title: 'Assembly: place, fasten, pattern and export parts' },
     { value: 'drawing', label: 'Drawing', title: 'Drawing: 2D drawing sheets of the parts and the assembly' },
     { value: 'cam', label: 'CAM', title: 'CAM: machine the part being edited' },
+    { value: 'print', label: 'Print', title: 'Print: slice parts for a 3D printer' },
 ] as const;
 
 /** Part, Assembly, Drawing and CAM tabs at the toolbar's left end. */
 export function WorkspaceSwitch() {
     const workspace = useStudio((s) => s.workspace);
     const cam = useCam((s) => s.active);
+    const print = usePrint((s) => s.active);
     const sketching = useSketcher((s) => s.active);
-    const shown = cam ? 'cam' : workspace;
+    const shown = cam ? 'cam' : print ? 'print' : workspace;
     return (
         <div className="tb-switch" role="tablist" aria-label="Workspace">
             {SWITCH.map(({ value, label, title }) => (
@@ -247,11 +250,21 @@ export function WorkspaceSwitch() {
                     role="tab"
                     aria-selected={shown === value}
                     className={shown === value ? 'on' : ''}
-                    title={value === 'cam' && workspace !== 'part' ? 'CAM works on one part: open a part first' : title}
-                    disabled={value === 'cam' && workspace !== 'part'}
+                    title={value === 'cam' && workspace !== 'part' ? 'CAM works on one part: open a part first'
+                        : value === 'print' && workspace === 'drawing' ? 'Print works on the parts in view: open a part or the assembly first' : title}
+                    disabled={(value === 'cam' && workspace !== 'part') || (value === 'print' && workspace === 'drawing')}
                     onClick={() => {
-                        // CAM keeps the part in view as it is.
-                        const go = () => (value === 'cam' ? setCamMode(true) : setWorkspace(value));
+                        // CAM and Print keep the model in view as it is; each leaves the other.
+                        const go = () => {
+                            if (value === 'cam') {
+                                setPrintMode(false);
+                                setCamMode(true);
+                            } else if (value === 'print') {
+                                setPrintMode(true);
+                            } else {
+                                setWorkspace(value);
+                            }
+                        };
                         if (sketching) {
                             // Leaving mid-sketch would lose it: the sketch bar asks, and the switch waits for a yes.
                             discardSketch(go);
@@ -345,9 +358,10 @@ export function Toolbar() {
     const showOthers = useStudio((s) => s.partView === 'inContext');
     // The mode's toolbars as the user arranged them (toolbarLayout.ts); hidden and emptied ones are not drawn.
     const cam = useCam((c) => c.active);
+    const print = usePrint((p) => p.active);
     // CAM entries grey out by the kind of job in hand (milling or turning): follow the job chosen.
     useJobs((j) => j.jobId);
-    const mode = sketchActive ? 'sketch' : cam ? 'cam' : modelWorkspace(workspace);
+    const mode = sketchActive ? 'sketch' : cam ? 'cam' : print ? 'print' : modelWorkspace(workspace);
     const arrangement = useToolbarArrangement((s) => s.arrangement);
     const toolbars = useMemo(() => arrangeToolbars(mode, modeGroups(mode), arrangement), [mode, arrangement]);
     const groups = useMemo(() => toolbars.filter((t) => !t.hidden && t.tools.length > 0), [toolbars]);
@@ -705,13 +719,13 @@ export function Toolbar() {
             const view = VIEWS.find((v) => v.key === event.key);
             if (view) {
                 void setView(view.azimuth, view.elevation);
-            } else if (event.key === 'Delete' && latest.current.ctx.part && useStudio.getState().workspace === 'assembly' && !useCam.getState().active) {
+            } else if (event.key === 'Delete' && latest.current.ctx.part && useStudio.getState().workspace === 'assembly' && !useCam.getState().active && !usePrint.getState().active) {
                 openById('delete');
             } else if (key === 'f') {
                 void fitView();
             } else if (key === 'g') {
                 useStudio.setState((s) => ({ grid: !s.grid }));
-            } else if (key === 's' && useStudio.getState().workspace === 'part' && !useCam.getState().active) {
+            } else if (key === 's' && useStudio.getState().workspace === 'part' && !useCam.getState().active && !usePrint.getState().active) {
                 startSketch(latest.current.ctx.part?.id ?? null, 'sketch');
             } else {
                 return;
@@ -915,7 +929,7 @@ export function Toolbar() {
                     y={barMenu.y}
                     onClose={() => setBarMenu(null)}
                     items={[
-                        { header: mode === 'sketch' ? 'Sketch toolbars' : mode === 'part' ? 'Part toolbars' : mode === 'cam' ? 'CAM toolbars' : 'Assembly toolbars' },
+                        { header: mode === 'sketch' ? 'Sketch toolbars' : mode === 'part' ? 'Part toolbars' : mode === 'cam' ? 'CAM toolbars' : mode === 'print' ? 'Print toolbars' : 'Assembly toolbars' },
                         ...toolbars.map((t) => ({
                             label: t.label,
                             checked: !t.hidden,

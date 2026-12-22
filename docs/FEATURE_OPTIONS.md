@@ -715,3 +715,24 @@ Not started unless marked; each item is described in `docs/SOLIDWORKS_REFERENCE.
   disabled equation, link to an external file, linked values, configurations (design table) per feature value.
   Limits: a variable change that moves a value by less than 0.000001 is not applied; a sketch saved after a
   variable change rebuilds its regions from its own curves only.
+
+## Print (FDM slicing)
+
+Reference: `docs/PRINT_REFERENCE.md` (PrusaSlicer's command line and our API). A Print mode beside CAM, its panel in
+place of the tree, the sliced layers on the printer's bed in the view.
+
+- [x] Slicer: PrusaSlicer found on this computer (path, PATH or the studio's cache), its version shown, the install
+  command shown and Slice off when it is missing.
+- [x] Profiles: printer, print settings and filament chosen from the profiles folder, each with a summary (bed and
+  nozzle; layer height and infill; filament type and temperatures). Not yet: editing, renaming, duplicating or
+  deleting profiles in the panel (the server has the routes).
+- [x] Plate: the project's parts ticked on, copies 1 to 999, All / None; the part being edited starts on the plate.
+  Not yet: placing or turning parts on the bed by hand (the slicer arranges them, each standing as designed).
+- [x] This print: layer height, infill, supports (where overhangs need them), brim width, each with "Use profile
+  value".
+- [x] Slice with progress and Cancel; result: print time, filament length, weight and cost, layer count, warnings,
+  Save g-code.
+- [x] Layer preview: the bed with a 10 mm grid, toolpaths coloured by feature type with a legend, a layer slider with
+  Z, the top layer brighter, Show layers / Show model. Not yet: travel moves, a lower limit for the slider, colouring
+  by width, speed or tool, hiding single feature types.
+- [ ] Sending to a printer (USB or network), resin printers.

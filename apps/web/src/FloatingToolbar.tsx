@@ -3,6 +3,7 @@
 // toolbar's own button (Toolbar.tsx), so they look and work the same. Kept inside the window as it changes size.
 
 import { useCam } from './cam/camState';
+import { usePrint } from './print/printState';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
 import {
     estimatedSize, floatListEntries, lockEntry, LOCKED_TIP, moveFloating, openFloats, placeAt, resolvePlace, setFloating, toolbarsMenu,
@@ -205,7 +206,8 @@ export function FloatingToolbars({ toolbars, button }: { toolbars: readonly Arra
 
 /** The mode the toolbar is in now: sketching, else the workspace. */
 export function toolbarModeNow(): ToolbarMode {
-    return useSketcher.getState().active ? 'sketch' : useCam.getState().active ? 'cam' : modelWorkspace(useStudio.getState().workspace);
+    return useSketcher.getState().active ? 'sketch' : useCam.getState().active ? 'cam'
+        : usePrint.getState().active ? 'print' : modelWorkspace(useStudio.getState().workspace);
 }
 
 /** View > Toolbars for the mode the app is in now (the view's right-click menu). */

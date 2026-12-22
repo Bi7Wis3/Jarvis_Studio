@@ -1,4 +1,5 @@
 import { CamOverlay } from './cam/CamOverlay';
+import { PrintOverlay, usePrintLayersShown } from './print/PrintOverlay';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { create } from 'zustand';
 import { Canvas, events as pointerEvents, useFrame, useThree, type ThreeEvent } from '@react-three/fiber';
@@ -1183,6 +1184,8 @@ export function Scene({ project }: { project: Project }) {
     const partView = useStudio((s) => s.partView);
     const sketchPart = useSketcher((s) => s.partId);
     const placingDecal = useStudio((s) => !!s.placingDecal);
+    // Print mode's layers take the model's place in the view while they are shown.
+    const printing = usePrintLayersShown();
     // While a sketch is drawn the view is drawn plainly and only on change (sketchViewMode.tsx), unless Options say Full.
     const plain = usePlainSketchView();
     const display = useDisplay();
@@ -1248,7 +1251,7 @@ export function Scene({ project }: { project: Project }) {
             <SceneLook />
             <SectionClipping />
 
-            {parts.map((part) => {
+            {!printing && parts.map((part) => {
                 const look = partLook(part.id, { workspace: modelWorkspace(workspace), activePart: activeShown ? activePart : null, partView, focus });
                 if (look === 'hidden') {
                     return null;
@@ -1261,19 +1264,19 @@ export function Scene({ project }: { project: Project }) {
                     </group>
                 );
             })}
-            {ghosts.map((part) => (
+            {!printing && ghosts.map((part) => (
                 <GhostPart key={part.id} part={part} offset={offsets[part.id] ?? NO_OFFSET} />
             ))}
-            <SketchSteps
+            {!printing && <SketchSteps
                 part={(workspace === 'part' && project.parts.find((p) => p.id === activePart)) || null}
                 offset={(activePart && offsets[activePart]) || [0, 0, 0]}
-            />
+            />}
             {/* In the assembly every shown part draws its shown sketches, in its own placement. */}
-            {workspace === 'assembly' && parts.map((part) => <SketchSteps key={`sketches-${part.id}`} part={part} offset={offsets[part.id] ?? NO_OFFSET} />)}
-            <ReferenceGeometry
+            {!printing && workspace === 'assembly' && parts.map((part) => <SketchSteps key={`sketches-${part.id}`} part={part} offset={offsets[part.id] ?? NO_OFFSET} />)}
+            {!printing && <ReferenceGeometry
                 part={(workspace === 'part' && project.parts.find((p) => p.id === activePart)) || null}
                 offset={(activePart && offsets[activePart]) || [0, 0, 0]}
-            />
+            />}
             <SketchLayer
                 key={units}
                 part={project.parts.find((p) => p.id === sketchPart) ?? null}
@@ -1284,6 +1287,7 @@ export function Scene({ project }: { project: Project }) {
             <Manipulators offsets={offsets} />
             <ComponentDrag />
             <CamOverlay project={project} />
+            <PrintOverlay />
 
             {display.groundShadow && (
                 <ContactShadows position={[0, -0.5, 0]} scale={900} far={400} blur={2.4} opacity={display.groundShadowOpacity} resolution={1024} frames={plain ? 0 : Infinity} />

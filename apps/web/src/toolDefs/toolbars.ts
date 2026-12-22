@@ -170,6 +170,11 @@ export const CAM_GROUPS: ToolGroup[] = [
     { id: 'view', label: 'View', icon: 'views', collapse: 5, tools: [viewsTool, fitTool, gridTool, ...displayStyleTools, perspectiveTool, labelsTool] },
 ];
 
+/** Print mode: the view only; the rest is in its panel. */
+export const PRINT_GROUPS: ToolGroup[] = [
+    { id: 'view', label: 'View', icon: 'views', collapse: 5, tools: [viewsTool, fitTool, gridTool, ...displayStyleTools, perspectiveTool] },
+];
+
 /** Every tool, including those only reached by editing or by the sketcher (finish, plane). */
 export const ALL_TOOLS: ToolDef[] = [
     ...new Map([...PART_GROUPS, ...SKETCH_GROUPS, ...ASSEMBLY_GROUPS, ...CAM_GROUPS].flatMap((g) => g.tools).map((t) => [t.id, t])).values(),

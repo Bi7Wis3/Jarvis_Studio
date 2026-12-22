@@ -3,12 +3,13 @@
 // right-click on the toolbar (in the left panel) and from the options page. The arrangement is kept by toolbarStore.
 
 import { useCam } from './cam/camState';
+import { usePrint } from './print/printState';
 import { useMemo, useState, type DragEvent } from 'react';
 import { Icon } from './icons';
 import { useSketcher } from './sketcher';
 import { modelWorkspace, useStudio } from './state';
 import { familyOf } from './toolFamilies';
-import { ASSEMBLY_GROUPS, CAM_GROUPS, PART_GROUPS, SKETCH_GROUPS, type ToolDef, type ToolGroup } from './toolDefs';
+import { ASSEMBLY_GROUPS, CAM_GROUPS, PART_GROUPS, PRINT_GROUPS, SKETCH_GROUPS, type ToolDef, type ToolGroup } from './toolDefs';
 import {
     addedTool, arrangeToolbars, modeTools, movedTool, removedTool, TOOLBAR_MODES, withOption, withTools,
     type ArrangedToolbar, type FamilyStyle, type IconSize, type TipStyle, type ToolbarMode,
@@ -20,7 +21,7 @@ import './toolbarOptions.css';
 
 /** The toolbars of a mode, as toolDefs.tsx defines them. */
 export function modeGroups(mode: ToolbarMode): ToolGroup[] {
-    return mode === 'sketch' ? SKETCH_GROUPS : mode === 'part' ? PART_GROUPS : mode === 'cam' ? CAM_GROUPS : ASSEMBLY_GROUPS;
+    return mode === 'sketch' ? SKETCH_GROUPS : mode === 'part' ? PART_GROUPS : mode === 'cam' ? CAM_GROUPS : mode === 'print' ? PRINT_GROUPS : ASSEMBLY_GROUPS;
 }
 
 /** The mode the toolbar is in now: sketching, else the workspace. */
@@ -28,7 +29,8 @@ export function useToolbarMode(): ToolbarMode {
     const workspace = useStudio((s) => s.workspace);
     const sketching = useSketcher((s) => s.active);
     const cam = useCam((s) => s.active);
-    return sketching ? 'sketch' : cam ? 'cam' : modelWorkspace(workspace);
+    const print = usePrint((s) => s.active);
+    return sketching ? 'sketch' : cam ? 'cam' : print ? 'print' : modelWorkspace(workspace);
 }
 
 const SIZES: { value: IconSize; label: string }[] = [{ value: 'small', label: 'Small' }, { value: 'medium', label: 'Medium' }, { value: 'large', label: 'Large' }];
@@ -230,7 +232,7 @@ export function ToolbarOptions({ mode: initial }: { mode?: ToolbarMode }) {
                 ))}
             </div>
             <p className="tb-note tb-hint">
-                Tick the toolbars to show while {mode === 'sketch' ? 'sketching' : mode === 'cam' ? 'in CAM mode' : `in the ${mode} workspace`}; open one to choose its tools
+                Tick the toolbars to show while {mode === 'sketch' ? 'sketching' : mode === 'cam' ? 'in CAM mode' : mode === 'print' ? 'in Print mode' : `in the ${mode} workspace`}; open one to choose its tools
                 ({all.length} to pick from), their order, its look and whether it or a pulldown group of it floats.
             </p>
             {toolbars.map((toolbar) => (
