@@ -5,6 +5,10 @@ import { camTools } from './cam/tools.js';
 import { CamJobs, camJobTools, registerCamJobRoutes } from './cam/jobs.js';
 import { MachineStore } from './cam/machineStore.js';
 import { ToolStore } from './cam/toolStore.js';
+import { PrintJobs, printJobTools } from './print/printJobs.js';
+import { PrintProfileStore } from './print/profileStore.js';
+import { PrusaSlicer } from './print/prusaSlicer.js';
+import { registerPrintRoutes } from './print/routes.js';
 import { randomUUID } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -145,6 +149,8 @@ const toolLibrary = new ToolStore();
 const machines = new MachineStore();
 // Protected toolpaths are kept beside the projects, one file per operation.
 const camJobs = new CamJobs(store, meshes, toolLibrary, kernel, machines, () => settings.get().machining, join(PROJECTS_DIR, '.studio', 'cam-protected'));
+// Slicer profiles are kept apart from the projects; the print job is saved with the project.
+const printJobs = new PrintJobs(store, meshes, new PrintProfileStore(), new PrusaSlicer());
 const tools = [
     ...createTools(store),
     ...createHostTools(store, host),
@@ -153,6 +159,7 @@ const tools = [
     ...jarvisFileTools(store, { thumbnail: () => capture({ png: true }) }),
     ...camTools(toolLibrary, () => broadcast({ type: 'cam' })),
     ...camJobTools(camJobs),
+    ...printJobTools(printJobs, store),
 ];
 // Mates are solved again when the parts they join change behind them (a part's model, an undo).
 const mateService = new MateService(store, kernel);
@@ -540,6 +547,7 @@ registerMcpHttp(app, tools);
 registerSettingsRoutes(app, settings);
 registerCamRoutes(app, toolLibrary);
 registerCamJobRoutes(app, camJobs, machines);
+registerPrintRoutes(app, printJobs);
 registerImportRoutes(app, store, kernel, { importedPath: (path) => rememberImportFolder(settings, path) });
 registerMateRoutes(app, store, kernel);
 registerFileRoutes(app, settings);

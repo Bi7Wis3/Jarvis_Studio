@@ -1167,6 +1167,8 @@ export interface Project {
     drawings?: Drawing[];
     /** CAM jobs of this project (@jarvis/core/cam). */
     cam?: { jobs: CamJob[] };
+    /** The 3D print of this project's parts: profiles, plate and overrides (@jarvis/core/print). */
+    printJob?: import('./print/job').PrintJob;
 }
 
 /** Real geometry from the CAD kernel: mesh key per part (null while building) and build errors. */

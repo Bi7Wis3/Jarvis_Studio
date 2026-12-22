@@ -35,7 +35,8 @@
     "./drawingCompose": "./src/drawingCompose.ts",
     "./drawingText": "./src/drawingText.ts",
     "./drawingSvg": "./src/drawingSvg.ts",
-    "./cam": "./src/cam/index.ts"
+    "./cam": "./src/cam/index.ts",
+    "./print": "./src/print/index.ts"
   },
   "dependencies": {
     "clipper-lib": "^6.4.2",
