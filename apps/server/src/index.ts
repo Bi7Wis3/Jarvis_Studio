@@ -9,6 +9,9 @@ import { PrintJobs, printJobTools } from './print/printJobs.js';
 import { PrintProfileStore } from './print/profileStore.js';
 import { PrusaSlicer } from './print/prusaSlicer.js';
 import { registerPrintRoutes } from './print/routes.js';
+import { PrinterConnectionStore } from './print/printer/connectionStore.js';
+import { PrinterService } from './print/printer/printerService.js';
+import { printerTools, registerPrinterRoutes } from './print/printer/routes.js';
 import { randomUUID } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -69,8 +72,11 @@ const voice = new Voice();
 const ears = new Ears(settings.get().speech);
 // Options > Speech: the speech server restarts only when its engine, model or device changes.
 settings.subscribe((next) => ears.configure(next.speech));
+// The printer link is closed on the way out.
+let printer: PrinterService | null = null;
 // Set before the slow start-up, so a restart in the middle of it still stops the voice and speech processes.
 const shutdown = () => {
+    printer?.close();
     voice.close();
     ears.close();
     void kernel.close();
@@ -151,6 +157,8 @@ const machines = new MachineStore();
 const camJobs = new CamJobs(store, meshes, toolLibrary, kernel, machines, () => settings.get().machining, join(PROJECTS_DIR, '.studio', 'cam-protected'));
 // Slicer profiles are kept apart from the projects; the print job is saved with the project.
 const printJobs = new PrintJobs(store, meshes, new PrintProfileStore(), new PrusaSlicer());
+// The one printer connected at a time; connected only from the Print workspace.
+printer = new PrinterService({ gcodePath: (file) => printJobs.gcodePath(file), store: new PrinterConnectionStore() });
 const tools = [
     ...createTools(store),
     ...createHostTools(store, host),
@@ -160,6 +168,7 @@ const tools = [
     ...camTools(toolLibrary, () => broadcast({ type: 'cam' })),
     ...camJobTools(camJobs),
     ...printJobTools(printJobs, store),
+    ...printerTools(printer),
 ];
 // Mates are solved again when the parts they join change behind them (a part's model, an undo).
 const mateService = new MateService(store, kernel);
@@ -548,6 +557,7 @@ registerSettingsRoutes(app, settings);
 registerCamRoutes(app, toolLibrary);
 registerCamJobRoutes(app, camJobs, machines);
 registerPrintRoutes(app, printJobs);
+registerPrinterRoutes(app, printer);
 registerImportRoutes(app, store, kernel, { importedPath: (path) => rememberImportFolder(settings, path) });
 registerMateRoutes(app, store, kernel);
 registerFileRoutes(app, settings);

@@ -1,8 +1,8 @@
 # Print workspace: slicer and API reference
 
 The Print workspace slices the project's parts for FDM printing through PrusaSlicer, run headless on this computer.
-Nothing leaves the machine and nothing is sent to a printer: the result is a g-code file in the exports folder and a
-layer preview.
+Nothing leaves the machine: the result is a g-code file in the exports folder and a layer preview. A printer running
+Marlin can be connected over the local network (see Printer link) to control it and stream that file to it.
 
 ## PrusaSlicer command line (2.9.2)
 
@@ -112,3 +112,132 @@ to the exports folder as `<project>-<yyyymmdd-hhmmss>.gcode`; the last result of
 the server restarts.
 
 Assistant tools: `print_job` (get, or set any of printer, process, filament, plate, overrides) and `print_slice`.
+
+## Printer link
+
+One Marlin FDM printer at a time, reached over TCP: a serial-to-network bridge passes raw Marlin serial traffic on a
+host:port (no OctoPrint, no cloud). The server keeps the link (`apps/server/src/print/printer/`): `marlinLink.ts` the
+socket and protocol, `printerService.ts` the state and controls, `connectionStore.ts` the saved addresses, `routes.ts`
+the HTTP API and the assistant tool.
+
+### Protocol as implemented
+
+- Flow control: one command in flight; the next is written only after its `ok` (`ok` with temperatures, `ok N.. P.. B..`
+  all count). Lines received while a command is in flight are handed back with it.
+- Timeouts: 20 s for an `ok`; 15 min for commands that take long (`G4`, `G28`, `G29`, `G33`–`G35`, `M0`, `M1`, `M48`,
+  `M109`, `M190`, `M191`, `M303`, `M400`, `M600`). Each `busy:` line (`echo:busy: processing`, `busy: heating`;
+  Marlin's host keepalive) starts the wait again. A timeout closes the link with the error state ("The printer did not
+  answer ... within N s"): Marlin hosts that tickle with `M105` instead risk a second command in flight.
+- Numbering: printing starts with `N0 M110 N0*125`, then every streamed line is `N<n> <command>*<checksum>` (XOR of
+  the bytes before `*`). Manual commands go unnumbered, between print lines; Marlin accepts both. The last 200
+  numbered lines are kept.
+- `Resend: n` / `rs N n` (after `Error:checksum mismatch` or `Error:Line Number is not Last Line Number+1`): from line n
+  to the last written are written again, one per `ok` (Marlin follows `Resend` with an `ok`, the go-ahead). A line
+  no longer kept closes the link with an error.
+- Written at once, past the queue: `M112` (then the link closes; the printer halts and needs a reset), `M108` (ends a
+  heating wait; cancel sends it when `M109`/`M190`/`M191` is in flight) and `M410`. `M108` and `M410` get an `ok` of
+  their own, which is waited for (at most 20 s) before the next command, so the oks stay matched. With Marlin's
+  `EMERGENCY_PARSER` (`Cap:EMERGENCY_PARSER:1`) they act at once; without it they wait their turn in Marlin's buffer.
+- Unasked lines: temperature reports, `X: Y: Z: E:` position reports, `echo:` messages update the state and console.
+  `Error:` lines with halted / kill() / stopped / thermal runaway / MINTEMP / MAXTEMP (or `!!`) put the link in error
+  with "needs a reset" and close it. `start` after connecting means the board reset: the link closes with "The printer
+  restarted" (line numbers and homing are lost). `//action:pause`, `resume`, `cancel` do what they say during a print;
+  `//action:disconnect` closes the link. No reconnect is ever automatic.
+- Connect: open the socket (5 s), wait until the printer has been quiet for 1 s (at most 5 s: a board that resets on
+  connect says `start` and a greeting), `M115` (firmware line and `Cap:` lines), then `M155 S2` when
+  `Cap:AUTOREPORT_TEMP:1`, else `M105` every 2 s (skipped while one is already waiting; during a print it goes between
+  lines), then `M105` and `M114` once.
+- Console: the last 200 lines, `{ direction: 'sent' | 'received' | 'note', text, at }`; `note` is the studio's own
+  (connected, paused, the print is done ...). Streamed file lines, temperature polls and their oks, pure temperature
+  reports and `busy:` lines during a print are left out (the state shows them).
+
+### Commands per control
+
+Commands refuse plainly when the printer is not connected. Jog, home, motors off, extrude and level also refuse while
+a print is running (printing, paused or finishing); the rest are allowed during a print.
+
+| Control | Marlin commands | Bounds |
+| --- | --- | --- |
+| Jog | `G91`, `G1 X10 F3000`, `G90`, then `M114` | axis x/y/z; distance -1000 to 1000 mm, not 0; feed above 0 to 30000 mm/min (default 3000, Z 600) |
+| Home | `G28`, or `G28 X Y` for some axes; then `M114` | |
+| Motors off | `M84` (homing is then unknown) | |
+| Temperatures | `M104 S<t>` nozzle, `M140 S<t>` bed (0 = off) | nozzle 0 to 300 °C, bed 0 to 120 °C |
+| Cool down | `M104 S0`, `M140 S0`, `M107` | |
+| Fan | `M106 S<0..255>` (percent x 255 / 100, rounded), `M107` at 0 | 0 to 100 % |
+| Extrude / retract | `M83`, `G1 E<length> F<feed>`, then `M82` only if the mode was known to be absolute (else it stays relative; the state's `extrusion` says which) | length -200 to 200 mm, not 0; feed above 0 to 6000 mm/min (default 300) |
+| Speed | `M220 S<p>` | whole percent 10 to 500 |
+| Flow | `M221 S<p>` | whole percent 50 to 200 |
+| Baby-step Z | `M290 Z<mm>` (needs `BABYSTEPPING` in the firmware; otherwise Marlin answers "Unknown command") | -0.5 to 0.5 mm per call, not 0 |
+| Level | `G28` first unless X, Y and Z are homed, `G29`, `M114` | refused when M115 says `Cap:AUTOLEVEL:0` |
+| Console command | the line as typed (`M112` is the emergency stop; `M108`, `M410` are written at once) | one line, not empty; `M110` refused (numbering is the studio's) |
+| Emergency stop | `M112` at once, the link closed | |
+| Print | `N0 M110 N0`, then the file's lines numbered; at the end `M400` (state `finishing`) | a file name `PrintJobs.gcodePath` accepts, in the exports folder |
+| Pause | after the line in flight: `M83`, `G91`, `G1 E-2 F1800`, `G1 Z5 F600`, then the file's modes (`G90`/`G91`, `M82`/`M83`) | |
+| Resume | `M83`, `G91`, `G1 Z-5 F600`, `G1 E2 F1800`, then the file's modes | |
+| Cancel | stop feeding, then `M104 S0`, `M140 S0`, `M107`, `M83`, `G91`, `G1 E-2 F1800`, `G1 Z10 F600`, `G90`, `M84 X Y E` | |
+
+Streaming leaves out comments, blank lines and the file's own `M110`. It follows the file's `M82`/`M83` and
+`G90`/`G91` so pause and resume leave the modes as the file had them; the retract and prime are sent after `M83` so
+E moves relative whatever the file set (in Marlin 2, `G90` can also clear `M83`, so the file's E mode is sent again
+afterwards). A file that never sets the E mode is taken to be in the mode last sent, else absolute (Marlin's start-up
+mode). The pause and cancel sequences go before any command waiting. If the link drops during a print the state turns
+to error ("..., at line n of m: the print is over"); there is no resume after reconnecting.
+
+### Core (`@jarvis/core/print`, `printer.ts`)
+
+- `PrinterConnection { id, name, host, port }`.
+- `PrinterState { link: 'disconnected' | 'connecting' | 'connected' | 'error'; message: string | null; needsReset;
+  connection: { id: string | null, name, host, port } | null; firmware: string | null; machine: string | null;
+  firmwareFields: Record<string, string>; capabilities: Record<string, boolean>; position: { x, y, z, e } | null;
+  nozzle, bed: PrinterTemperature { current: number | null, target: number | null }; fan, speed, flow: number | null
+  (percent, as last set); babystep (mm since connecting); homed (X, Y and Z since connecting); extrusion: 'absolute'
+  | 'relative' | null; print: PrinterPrint | null; console: PrinterConsoleLine[] }`.
+- `PrinterPrint { file, line, lines, percent, startedAt, state: 'printing' | 'paused' | 'finishing', elapsed (ms,
+  pauses left out) }`. `PrinterConsoleLine { direction: 'sent' | 'received' | 'note', text, at }`.
+- `newPrinterState()`, `PRINTER_CONSOLE_LINES` (200).
+- Parsing: `parseMarlinLine(line) -> MarlinReply` (`ok` with temperatures or null, `temperature`, `position`,
+  `firmware { name, machine, fields }`, `capability { name, enabled }`, `resend { line }`, `error { message, fatal }`,
+  `busy { reason }`, `start`, `action { action, text }`, `echo`, `other`); `parseTemperatures`, `parsePosition`,
+  `parseFirmwareFields`.
+- Sending: `gcodeChecksum(text)`, `numberedLine(n, command)`, `cleanGcodeLine(line)`, `gcodeLinesToStream(text)`,
+  `gcodeCommand(line)` (`G1`, `M109`; leading zeros and numbering dropped), `gcodeParam(line, letter)`.
+
+### HTTP API (`/api/print/printer`)
+
+Errors answer 400 with `{ error: string }` in plain words. Command routes check their input, queue the commands and
+answer `{ state: PrinterState }` at once; what the printer does after shows in the state (poll `GET` about once a
+second).
+
+| Route | Request | Answer |
+| --- | --- | --- |
+| `GET /api/print/printer` | | `{ state: PrinterState, connections: PrinterConnection[] }` |
+| `GET /api/print/printer/console` | | `{ console: PrinterConsoleLine[] }` (also in the state) |
+| `PUT /api/print/printer/connections` | `{ id?, name?, host, port }`; with `id` changes that one; `name` defaults to "Printer" | `{ connection, connections }` |
+| `DELETE /api/print/printer/connections/:id` | | `{ connections }` |
+| `POST /api/print/printer/connect` | `{ id }` (a saved one) or `{ host, port, name? }`; answers when connected or failed | `{ state, connections }` |
+| `POST /api/print/printer/disconnect` | refused during a print | `{ state }` |
+| `POST /api/print/printer/emergency-stop` | | `{ state }` (link error, `needsReset`) |
+| `POST /api/print/printer/jog` | `{ axis: 'x' \| 'y' \| 'z', distance, feed? }` | `{ state }` |
+| `POST /api/print/printer/home` | `{ axes?: ('x' \| 'y' \| 'z')[] }` (none or all three: `G28`) | `{ state }` |
+| `POST /api/print/printer/motors-off` | | `{ state }` |
+| `POST /api/print/printer/temperature` | `{ nozzle?, bed? }` (°C, 0 off; at least one) | `{ state }` |
+| `POST /api/print/printer/cool-down` | | `{ state }` |
+| `POST /api/print/printer/fan` | `{ percent }` | `{ state }` |
+| `POST /api/print/printer/extrude` | `{ length, feed? }` (negative retracts) | `{ state }` |
+| `POST /api/print/printer/speed` | `{ percent }` | `{ state }` |
+| `POST /api/print/printer/flow` | `{ percent }` | `{ state }` |
+| `POST /api/print/printer/babystep` | `{ z }` | `{ state }` |
+| `POST /api/print/printer/level` | | `{ state }` |
+| `POST /api/print/printer/command` | `{ line }` | `{ state }`; the answer shows in the console |
+| `POST /api/print/printer/print` | `{ file }` (`SliceResult.file`) | `{ state }` |
+| `POST /api/print/printer/pause` | | `{ state }`; `print.state` turns `paused` once the line in flight and the lift are done |
+| `POST /api/print/printer/resume` | | `{ state }` |
+| `POST /api/print/printer/cancel` | | `{ state }`; `print` turns null once the cancel sequence is sent |
+
+Saved printers live in `projects/.studio/print/printers.json` (`JARVIS_PRINTERS_FILE` overrides it), apart from
+projects, written readable by the owner only. Nothing is seeded. The host must be a plain hostname or IP address (no
+scheme, port, path or spaces), the port a whole number from 1 to 65535. Addresses are private: the server never logs
+them; only the panel's console shows the name connected to.
+
+Assistant tool: `printer_status` (read only; not given to the part builders). The assistant cannot move, heat or
+start a print.
