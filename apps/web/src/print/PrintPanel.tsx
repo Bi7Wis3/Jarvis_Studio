@@ -14,6 +14,7 @@ import {
 import {
     cancelSlice, changeJob, chosenProfile, reloadPrint, setLayer, setPrintMode, showPrint, slice, usePrint, type PrintJobChange,
 } from './printState';
+import { PrinterToggle } from './printer/PrinterPanel';
 import '../cam/cam.css';
 import './print.css';
 
@@ -115,6 +116,7 @@ export function PrintPanel() {
         <div className="cam-form print-panel">
             <div className="print-head">
                 <div className="cam-pm-head"><b>Print</b><span>{history.name}</span></div>
+                <PrinterToggle />
                 <button type="button" className="sk-small" onClick={() => setPrintMode(false)} title="Leave Print and go back to the tree">Close</button>
             </div>
             <div className="cam-form-body">

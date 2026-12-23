@@ -1,0 +1,531 @@
+/* The printer panel on the right in Print mode: between the activity chip (top right) and the assistant orb (bottom
+   right), scrolling inside itself; folded, a narrow tab on the right edge. The rest of its look is CAM's (cam.css). */
+
+.printer-panel,
+.printer-tab {
+    position: absolute;
+    top: 62px;
+    right: 24px;
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    background: var(--panel);
+    backdrop-filter: blur(12px);
+    color: var(--text);
+    font-size: 12px;
+}
+
+.printer-panel {
+    display: flex;
+    flex-direction: column;
+    width: 292px;
+    /* Clear of the orb (bottom 84 px, 128 px high) and the status chip below it. */
+    max-height: calc(100% - 62px - 232px);
+    min-height: 120px;
+}
+
+.printer-panel:focus-within {
+    border-color: rgba(255, 255, 255, 0.18);
+}
+
+.printer-head {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 6px;
+}
+
+.printer-head .cam-pm-head {
+    min-width: 0;
+}
+
+.printer-link {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.printer-head-buttons {
+    display: flex;
+    flex: none;
+    gap: 4px;
+}
+
+.printer-dot {
+    flex: none;
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: #59606e;
+}
+
+.printer-dot.up {
+    background: #3ddc84;
+    box-shadow: 0 0 6px #3ddc84;
+}
+
+.printer-dot.wait {
+    background: #ffc233;
+}
+
+.printer-dot.bad {
+    background: #ff5d5d;
+}
+
+.printer-body {
+    padding-right: 2px;
+}
+
+button.printer-stop {
+    flex: none;
+    padding: 6px 9px;
+    border: 1px solid #ff5d5d;
+    border-radius: 6px;
+    background: rgba(220, 40, 50, 0.85);
+    color: #fff;
+    font: inherit;
+    font-size: 12.5px;
+    font-weight: 700;
+    letter-spacing: 0.02em;
+    cursor: pointer;
+}
+
+button.printer-stop:hover {
+    background: rgb(240, 50, 60);
+}
+
+.printer-error {
+    display: flex;
+    align-items: flex-start;
+    gap: 6px;
+    margin: 0;
+    font-size: 12px;
+}
+
+.printer-error span {
+    flex: 1;
+}
+
+fieldset.printer-plain {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    min-width: 0;
+    margin: 0;
+    padding: 0;
+    border: 0;
+}
+
+fieldset.printer-plain:disabled {
+    opacity: 0.55;
+}
+
+.printer-panel .cam-input input:disabled {
+    color: var(--muted);
+}
+
+.printer-address {
+    display: grid;
+    grid-template-columns: 1fr 70px;
+    gap: 6px;
+}
+
+.printer-panel .printer-main {
+    padding: 4px 12px;
+    border-color: rgba(180, 107, 255, 0.55);
+    background: rgba(180, 107, 255, 0.16);
+    font-size: 12px;
+    font-weight: 600;
+}
+
+.printer-panel .sk-small.on,
+.printer-toggle.on {
+    border-color: rgba(180, 107, 255, 0.55);
+    background: rgba(180, 107, 255, 0.2);
+}
+
+.printer-wrap {
+    flex-wrap: wrap;
+}
+
+.printer-why {
+    color: #c7a96b;
+}
+
+.printer-state {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    padding: 5px 7px;
+    border-radius: 5px;
+    background: rgba(255, 255, 255, 0.04);
+    font-size: 11.5px;
+}
+
+.printer-state.bad {
+    border: 1px solid rgba(255, 93, 93, 0.45);
+    background: rgba(90, 20, 26, 0.5);
+}
+
+.printer-state.bad b {
+    color: #ff9090;
+}
+
+.printer-facts {
+    display: grid;
+    grid-template-columns: auto 1fr;
+    gap: 2px 10px;
+    margin: 0;
+    font-size: 11.5px;
+}
+
+.printer-facts dt {
+    color: var(--muted);
+}
+
+.printer-facts dd {
+    margin: 0;
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
+/* Jog pad: Y+ at the top is away from the front of the plate, as the plate is drawn. */
+.printer-pad-row {
+    display: flex;
+    justify-content: center;
+    gap: 14px;
+}
+
+.printer-pad {
+    display: grid;
+    grid-template-columns: repeat(3, 44px);
+    grid-template-rows: repeat(3, 34px);
+    grid-template-areas:
+        '. up .'
+        'left home right'
+        '. down .';
+    gap: 4px;
+}
+
+.printer-zpad {
+    display: grid;
+    grid-template-rows: repeat(2, 53px);
+    gap: 4px;
+}
+
+.printer-jog {
+    padding: 0;
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    background: rgba(255, 255, 255, 0.05);
+    color: var(--text);
+    font: inherit;
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+}
+
+.printer-jog:hover:not(:disabled) {
+    border-color: rgba(53, 224, 255, 0.55);
+    background: rgba(53, 224, 255, 0.12);
+}
+
+.printer-jog:disabled {
+    opacity: 0.4;
+    cursor: default;
+}
+
+.printer-jog.up { grid-area: up; }
+.printer-jog.down { grid-area: down; }
+.printer-jog.left { grid-area: left; }
+.printer-jog.right { grid-area: right; }
+
+.printer-jog.home {
+    grid-area: home;
+    font-weight: 500;
+    font-size: 11px;
+}
+
+.printer-jog.zup,
+.printer-jog.zdown {
+    width: 44px;
+}
+
+.printer-babystep {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 4px;
+}
+
+.printer-babystep > span {
+    grid-column: 1 / 4;
+    color: var(--muted);
+}
+
+.printer-babystep b {
+    text-align: right;
+    font-weight: 500;
+    font-variant-numeric: tabular-nums;
+}
+
+.printer-steps {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    flex-wrap: wrap;
+}
+
+.printer-steps > span {
+    margin-right: 2px;
+    color: var(--muted);
+}
+
+.printer-steps em {
+    color: var(--muted);
+    font-style: normal;
+}
+
+.printer-feeds {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 6px;
+}
+
+.printer-num em {
+    font-size: 11px;
+}
+
+.printer-readout {
+    display: flex;
+    align-items: baseline;
+    gap: 10px;
+    padding: 4px 7px;
+    border-radius: 5px;
+    background: #07090f;
+    font: 11.5px ui-monospace, 'JetBrains Mono', Menlo, monospace;
+    font-variant-numeric: tabular-nums;
+}
+
+.printer-readout b {
+    font-weight: 500;
+}
+
+.printer-readout em {
+    margin-left: auto;
+    color: var(--muted);
+    font-style: normal;
+}
+
+.printer-readout.unsure b {
+    color: var(--muted);
+}
+
+.printer-heater {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+}
+
+.printer-heater + .printer-heater {
+    padding-top: 6px;
+    border-top: 1px solid var(--line);
+}
+
+.printer-heater-head {
+    display: flex;
+    justify-content: space-between;
+    gap: 6px;
+}
+
+.printer-heater-head span {
+    font-variant-numeric: tabular-nums;
+}
+
+.printer-heater-row {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+}
+
+.printer-heater-row .printer-num {
+    flex: 1;
+}
+
+.printer-chart {
+    margin: 0;
+}
+
+.printer-chart svg {
+    display: block;
+    width: 100%;
+    height: 46px;
+    border-radius: 4px;
+    background: #07090f;
+}
+
+.printer-chart line.grid {
+    stroke: rgba(255, 255, 255, 0.06);
+    stroke-width: 1;
+    vector-effect: non-scaling-stroke;
+}
+
+.printer-chart polyline {
+    fill: none;
+    stroke-width: 1.5;
+    vector-effect: non-scaling-stroke;
+}
+
+.printer-chart .current.nozzle {
+    stroke: #ff8a4d;
+}
+
+.printer-chart .current.bed {
+    stroke: #35e0ff;
+}
+
+.printer-chart .target {
+    stroke: rgba(255, 255, 255, 0.45);
+    stroke-dasharray: 3 3;
+}
+
+.printer-chart figcaption {
+    display: flex;
+    justify-content: space-between;
+    color: var(--muted);
+    font-size: 10px;
+}
+
+.printer-slider {
+    display: grid;
+    grid-template-columns: 42px 1fr 74px;
+    align-items: center;
+    gap: 6px;
+}
+
+.printer-slider input[type='range'] {
+    width: 100%;
+    min-width: 0;
+    accent-color: var(--accent);
+}
+
+.printer-slider-label {
+    color: var(--muted);
+}
+
+.printer-file {
+    margin: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.printer-bar {
+    height: 8px;
+}
+
+.printer-confirm {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+    padding: 5px 7px;
+    border: 1px solid rgba(255, 194, 51, 0.4);
+    border-radius: 5px;
+    background: rgba(255, 194, 51, 0.07);
+}
+
+.printer-confirm span {
+    flex: 1 1 100%;
+}
+
+.printer-console {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+}
+
+.printer-console-lines {
+    height: 150px;
+    padding: 4px 6px;
+    border: 1px solid var(--line);
+    border-radius: 5px;
+    background: #07090f;
+    overflow-y: auto;
+    font: 11px/1.35 ui-monospace, 'JetBrains Mono', Menlo, monospace;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+
+.printer-console-lines .sent {
+    color: #8fd3ff;
+}
+
+.printer-console-lines .received {
+    color: #d7dde8;
+}
+
+.printer-console-lines .note {
+    color: #b48cff;
+    font-style: italic;
+}
+
+.printer-latest {
+    align-self: flex-end;
+}
+
+.printer-console-input {
+    display: flex;
+    gap: 4px;
+}
+
+.printer-console-input .cam-input {
+    flex: 1;
+}
+
+.printer-console-input input {
+    font-family: ui-monospace, 'JetBrains Mono', Menlo, monospace !important;
+}
+
+/* Folded: a narrow tab on the right edge, with the emergency stop while connected. */
+.printer-tab {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 4px;
+    padding: 4px;
+}
+
+.printer-tab-open {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 7px;
+    padding: 8px 3px;
+    border: 0;
+    border-radius: 6px;
+    background: none;
+    color: var(--text);
+    font: inherit;
+    cursor: pointer;
+}
+
+.printer-tab-open:hover {
+    background: rgba(255, 255, 255, 0.08);
+}
+
+.printer-tab-open span {
+    writing-mode: vertical-rl;
+    transform: rotate(180deg);
+}
+
+button.printer-tab-stop {
+    padding: 6px 2px;
+    font-size: 10.5px;
+}
+
+/* In the Print panel's head, beside Close. */
+.print-head .printer-toggle {
+    margin-left: auto;
+}

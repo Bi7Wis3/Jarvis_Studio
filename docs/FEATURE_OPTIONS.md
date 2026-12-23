@@ -735,4 +735,20 @@ place of the tree, the sliced layers on the printer's bed in the view.
 - [x] Layer preview: the bed with a 10 mm grid, toolpaths coloured by feature type with a legend, a layer slider with
   Z, the top layer brighter, Show layers / Show model. Not yet: travel moves, a lower limit for the slider, colouring
   by width, speed or tool, hiding single feature types.
-- [ ] Sending to a printer (USB or network), resin printers.
+- [x] Printer panel (right side, folds to a tab, open or closed remembered): saved Marlin printers on the network
+  (name, address, port; save, remove), Connect / Disconnect only when pressed, the link in words with firmware and
+  machine; emergency stop at the top while connected, the halted state explained after it.
+- [x] Position: jog pad X+/X−/Y+/Y− around Home and Z+/Z− (Y+ away from the front), steps 0.1 / 1 / 10 / 100 mm, XY and
+  Z feeds, Home all / X / Y / Z, motors off, the X Y Z readout (marked as not known until homed), keyboard jog when
+  ticked and the focus is in the panel.
+- [x] Temperatures: nozzle and bed current / target, a target with Set and Off, a live chart of the last 5 minutes,
+  Preheat from the chosen filament, Cool down.
+- [x] Extruder and fan: extrude / retract a length at a feed (off below 170 °C), fan percent slider and Fan off.
+- [x] Print: the last slice sent to the printer after an inline "Bed clear and ready?"; progress bar, lines, percent,
+  elapsed time, Pause / Resume, Cancel with an inline confirm, speed 10–500 % and flow 50–200 %, baby-step Z
+  ±0.01 / ±0.05 mm with the summed offset.
+- [x] More: bed levelling (G29; off when the firmware has none), console with sent / received / notes, auto-scroll
+  that pauses when scrolled up, a command line with history.
+- [ ] Printer: USB serial, several printers at once, a print queue, a time-left estimate during a print, webcam,
+  saving firmware settings (M500).
+- [ ] Resin printers.

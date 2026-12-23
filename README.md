@@ -150,7 +150,11 @@ and speech input, install Python 3 and run **Set up voice and speech** from the 
   time, filament length, weight and cost, the layer count and the slicer's warnings, and the g-code can be saved. The
   layers then stand on the printer's bed in the view in place of the model, coloured by what they are (outer and
   inner perimeters, infill, solid and top layers, bridges, supports, skirt and brim), with a slider that builds the
-  print up layer by layer, and one click brings the model back. Nothing is sent to a printer yet.
+  print up layer by layer, and one click brings the model back. A printer panel on the right drives a Marlin printer
+  reached over the local network, connecting only when asked: a jog pad with homing and the position, nozzle and bed
+  temperatures with live charts and a preheat from the chosen filament, extruding, the fan, and the sliced file sent
+  line by line with its progress, pause, cancel, speed, flow and baby-stepped Z, plus bed levelling, a console and an
+  emergency stop that stays at the top while connected.
 
 What each tool has and still lacks is in [docs/FEATURE_OPTIONS.md](docs/FEATURE_OPTIONS.md).
 

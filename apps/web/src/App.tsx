@@ -21,6 +21,7 @@ import { qualityTitle } from './aiModels';
 import { DrawingWorkspace } from './drawing/DrawingWorkspace';
 import { DrawingPanel } from './drawing/DrawingPanel';
 import { DrawingToolbar } from './drawing/DrawingToolbar';
+import { PrinterPanel } from './print/printer/PrinterPanel';
 
 const QUICK_ACTIONS: { label: string; action: ViewAction }[] = [
     { label: 'Undo', action: 'undo' },
@@ -256,6 +257,7 @@ export function App() {
                 <FileMenu />
             </header>
             {drawing ? <DrawingPanel /> : <Browser />}
+            {!drawing && <PrinterPanel />}
             <Orb />
             <StatusChip />
             <Activity />
