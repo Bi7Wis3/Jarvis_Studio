@@ -1,13 +1,20 @@
 // A 3D print (FDM) of the project's parts: the printer, process and filament profiles chosen, the parts on the plate,
 // and the few settings changed for this print only. Lengths are millimetres. The slicer itself runs on the server.
 
+import { instanceProblem, type PlateInstance } from './plate';
+
 export const PROFILE_KINDS = ['printer', 'process', 'filament'] as const;
 export type PrintProfileKind = (typeof PROFILE_KINDS)[number];
 
-/** A part on the plate, and how many of it. */
+/**
+ * A part on the plate, how many of it, and where each copy stands (plate.ts). Copies without a place (old jobs, or
+ * the assistant's `{ partId, copies }`) are placed when the plate is next used.
+ */
 export interface PlateItem {
     partId: string;
     copies: number;
+    /** One per copy, at most `copies`. */
+    instances?: PlateInstance[];
 }
 
 /** Settings of this print that replace the process profile's; absent keys keep the profile's value. */
@@ -18,6 +25,8 @@ export interface PrintOverrides {
     supports?: boolean;
     /** Brim width in mm, 0 for none. */
     brim?: number;
+    /** Any other print or filament setting for this print: slicer key to value in .ini form ("support_material_style": "organic"). */
+    more?: Record<string, string>;
 }
 
 export interface PrintJob {
@@ -149,6 +158,17 @@ export function printJobProblem(job: PrintJob): string | null {
     }
     if (new Set(job.plate.map((p) => p.partId)).size !== job.plate.length) {
         return 'A part is on the plate twice: give it more copies instead';
+    }
+    for (const item of job.plate) {
+        if ((item.instances?.length ?? 0) > item.copies) {
+            return 'A part on the plate has more placed copies than copies';
+        }
+        for (const instance of item.instances ?? []) {
+            const problem = instanceProblem(instance);
+            if (problem) {
+                return problem;
+            }
+        }
     }
     return null;
 }

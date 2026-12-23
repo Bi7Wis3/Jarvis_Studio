@@ -718,22 +718,50 @@ Not started unless marked; each item is described in `docs/SOLIDWORKS_REFERENCE.
 
 ## Print (FDM slicing)
 
-Reference: `docs/PRINT_REFERENCE.md` (PrusaSlicer's command line and our API). A Print mode beside CAM, its panel in
-place of the tree, the sliced layers on the printer's bed in the view.
+Reference: `docs/PRINT_REFERENCE.md` (PrusaSlicer's command line, the plate and our API). A Print mode beside CAM, its
+panel in place of the tree, the build plate and the sliced layers on the printer's bed in the view.
 
 - [x] Slicer: PrusaSlicer found on this computer (path, PATH or the studio's cache), its version shown, the install
   command shown and Slice off when it is missing.
 - [x] Profiles: printer, print settings and filament chosen from the profiles folder, each with a summary (bed and
-  nozzle; layer height and infill; filament type and temperatures). Not yet: editing, renaming, duplicating or
-  deleting profiles in the panel (the server has the routes).
+  nozzle; layer height and infill; filament type and temperatures).
+- [x] Profile editor (Edit beside each summary, in place of the panel; `docs/PRINT_OPTIONS.md`): every setting the
+  installed slicer offers (344 in PrusaSlicer 2.9.2), read from the slicer itself with its help text, on the slicer's
+  familiar pages and collapsible groups (print settings: layers and perimeters, infill, skirt and brim, support
+  material with organic supports, speed, multiple extruders, advanced, output, notes; filament: filament and
+  temperatures, cooling, advanced, filament overrides, custom g-code, notes; printer: general with the bed as size and
+  origin, machine limits, extruder 1, single extruder multi-material, custom g-code, notes). Search by label or key
+  across pages; a control per type (tick box, number with unit, percent, number or percent, choices, text, monospaced
+  g-code box); a mark and reset on values not at the slicer's default; help of the focused setting under it. Rename
+  (the name at the top), OK / Cancel, Save as new, Duplicate, Delete with a confirm line. Per-extruder lists are edited
+  by their first value. Left out on purpose: printer host and network settings, post-processing scripts, binary
+  g-code (the preview reads text), g-code thumbnails (the slicer makes none from the command line), resin settings,
+  the slicer's own profile-library names.
+- [x] This print, any setting: "Add an option" finds any print settings or filament setting and keeps it for this
+  print only, with the profile's value shown and × to take it away; checked against the slicer's settings.
 - [x] Plate: the project's parts ticked on, copies 1 to 999, All / None; the part being edited starts on the plate.
-  Not yet: placing or turning parts on the bed by hand (the slicer arranges them, each standing as designed).
+- [x] Build plate in the view (in place of the design scene): the bed with a 10 mm grid (bolder every 50 mm), outline,
+  origin and far-corner coordinates, X and Y arrows, the build volume as a faint box; every copy as its part's mesh
+  in its colour, standing where the job puts it; red when off the bed or too tall, amber when overlapping. Fit and
+  the standard views frame the bed.
+- [x] Placing copies: each copy keeps X, Y (footprint middle on the bed), a turn and a lift; it always rests on the
+  bed (or the lift above it, which needs supports). Select in the view or the list ("Block 1", "Block 2"); drag the
+  copy or its move grip on the bed (1 mm steps, Shift 10 mm, Alt or Ctrl free) or round its turning ring (15° steps,
+  Shift 90°, Alt or Ctrl free), a see-through ghost while dragging, saved on release (one Undo step, Esc cancels);
+  X, Y, lift (mm) and rotation X / Y / Z (degrees) typed exactly; Turn 90° about X / Y / Z, Lay on face (click a
+  face), Reset rotation, Centre on bed, Remove from plate, Add copy.
+- [x] Arrange (gap, default 6 mm): every copy afresh, largest first in rows around the bed's middle, turns kept;
+  refuses plainly what does not fit. New copies and old jobs are placed beside the others automatically.
+- [x] Plate status line (items; outside the bed, too tall, overlapping, by name); Slice off with the reason while a
+  copy is outside the bed or too tall; the slicer prints every copy exactly where it stands (`docs/PRINT_REFERENCE.md`,
+  "The plate"). Not yet: scaling, mirroring, cutting, per-object settings, several plates, support painting.
 - [x] This print: layer height, infill, supports (where overhangs need them), brim width, each with "Use profile
-  value".
+  value"; with supports on, their style (grid, snug, organic), overhang threshold, build plate only and top
+  interface layers right under them.
 - [x] Slice with progress and Cancel; result: print time, filament length, weight and cost, layer count, warnings,
   Save g-code.
 - [x] Layer preview: the bed with a 10 mm grid, toolpaths coloured by feature type with a legend, a layer slider with
-  Z, the top layer brighter, Show layers / Show model. Not yet: travel moves, a lower limit for the slider, colouring
+  Z, the top layer brighter, Show layers / Show plate. Not yet: travel moves, a lower limit for the slider, colouring
   by width, speed or tool, hiding single feature types.
 - [x] Printer panel (right side, folds to a tab, open or closed remembered): saved Marlin printers on the network
   (name, address, port; save, remove), Connect / Disconnect only when pressed, the link in words with firmware and

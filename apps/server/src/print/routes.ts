@@ -2,11 +2,13 @@
 
 import { existsSync, readFileSync } from 'node:fs';
 import type { FastifyInstance, FastifyReply } from 'fastify';
+import { registerPrintOptionRoutes } from './optionRoutes.js';
 import { isProfileKind, ProfileError } from './profileStore.js';
 import type { PrintJobChange, PrintJobs } from './printJobs.js';
 
 export function registerPrintRoutes(app: FastifyInstance, jobs: PrintJobs): void {
     const profiles = jobs.profiles;
+    registerPrintOptionRoutes(app, jobs);
     const explain = (reply: FastifyReply, error: unknown) => reply.code(400).send({ error: error instanceof Error ? error.message : String(error) });
     const answer = async (reply: FastifyReply, run: () => unknown) => {
         try {
@@ -23,20 +25,29 @@ export function registerPrintRoutes(app: FastifyInstance, jobs: PrintJobs): void
         }
         return kind;
     };
-    const state = () => {
+    const state = async () => {
         const found = jobs.slicer.find();
         return {
             slicer: found ? { id: jobs.slicer.id, name: jobs.slicer.name, path: found.path, version: found.version } : null,
             install: jobs.slicer.install,
             profiles: profiles.list(),
-            job: jobs.job(),
+            // Every copy placed, as the plate shows it (old jobs: arranged, not saved until changed).
+            job: await jobs.placedJob(),
             result: jobs.last(),
             progress: jobs.progress(),
         };
     };
 
     app.get('/api/print', async (_request, reply) => answer(reply, state));
-    app.put('/api/print/job', async (request, reply) => answer(reply, () => ({ job: jobs.save(body(request) as PrintJobChange) })));
+    app.put('/api/print/job', async (request, reply) => answer(reply, async () => ({ job: await jobs.savePlaced(body(request) as PrintJobChange) })));
+    // Every copy on the plate arranged afresh, `gap` mm apart (default 6): saved, one step of Undo.
+    app.post('/api/print/arrange', async (request, reply) => answer(reply, async () => {
+        const gap = body(request).gap;
+        if (gap !== undefined && typeof gap !== 'number') {
+            throw new Error('Give the gap between parts in mm as a number');
+        }
+        return { job: await jobs.arrange(gap) };
+    }));
 
     app.get<Named>('/api/print/profiles/:kind/:name', async (request, reply) =>
         answer(reply, () => profiles.read(kindOf(request.params.kind), request.params.name)));

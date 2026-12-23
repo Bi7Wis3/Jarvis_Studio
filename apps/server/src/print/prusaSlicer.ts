@@ -1,13 +1,15 @@
 // PrusaSlicer run headless from its command line: flat .ini profiles given with --load, the print's own settings as
 // --key value overrides, and the plate as one 3MF (several model files would each be sliced alone into the same output,
-// and --merge crashes it). --duplicate 1 makes it arrange the 3MF's copies on the bed. It writes progress as
+// and --merge crashes it). Each copy is a build item whose transform puts it where the plate has it; --dont-arrange keeps
+// those places (no --center, no --duplicate: either moves them). It writes progress as
 // "NN => text" lines and reports some failures on stdout with exit code 0 and no file written, so both are checked.
 
 import { spawn, spawnSync } from 'node:child_process';
 import { accessSync, constants, existsSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { delimiter, join } from 'node:path';
-import type { PrintOverrides } from '@jarvis/core/print';
+import { iniToText, listItems, type OptionCatalogue, type PrintOption, type PrintOverrides } from '@jarvis/core/print';
+import { CatalogueCache } from './optionCatalogue.js';
 import { plate3mf } from './plate3mf.js';
 import type { FoundSlicer, SliceOutput, SliceRequest, Slicer } from './slicer.js';
 
@@ -17,14 +19,37 @@ const PROGRESS = /^\s*(\d+)\s*=>\s*(.*)$/;
 const LOG_LINE = /^\[[^\]]*\]\s*\[[^\]]*\]\s*\[(\w+)\]\s*(.*)$/;
 
 /** The command-line words of a slice of the plate in `input` (a 3MF), after the program's name. */
-export function prusaArgs(request: Pick<SliceRequest, 'printer' | 'process' | 'filament' | 'overrides' | 'center' | 'output'>, input: string): string[] {
-    return ['--load', request.printer, '--load', request.process, '--load', request.filament, ...overrideArgs(request.overrides),
+export function prusaArgs(request: Pick<SliceRequest, 'printer' | 'process' | 'filament' | 'overrides' | 'lifted' | 'output'>, input: string,
+    catalogue?: OptionCatalogue | null): string[] {
+    return ['--load', request.printer, '--load', request.process, '--load', request.filament, ...overrideArgs(request.overrides, catalogue),
         // Plain text g-code always: the preview reads it, and not every printer takes the binary form.
         '--no-binary-gcode',
-        '--duplicate', '1', '--center', `${request.center[0]},${request.center[1]}`, '--export-gcode', '--output', request.output, input];
+        // Every copy where the plate puts it; one lifted off the bed stays up (it prints on supports).
+        '--dont-arrange', ...(request.lifted ? ['--no-ensure-on-bed'] : []), '--export-gcode', '--output', request.output, input];
 }
 
-export function overrideArgs(o: PrintOverrides): string[] {
+/**
+ * The words of one setting in .ini form: a yes/no one as --key or --no-key, a text with its line breaks as they are
+ * (the command line does not read \n), anything else as --key value (a list of texts in its .ini form, which it reads).
+ * "nil" (not set) gives nothing.
+ */
+export function settingArgs(option: Pick<PrintOption, 'key' | 'type' | 'item'>, value: string): string[] {
+    const flag = `--${option.key.replace(/_/g, '-')}`;
+    const type = option.type === 'list' ? option.item ?? 'string' : option.type;
+    if (value.trim() === 'nil') {
+        return [];
+    }
+    if (type === 'bool') {
+        const first = option.type === 'list' ? listItems(value, 'bool')[0] : value.trim();
+        return [first === '1' ? flag : `--no-${flag.slice(2)}`];
+    }
+    if (option.type === 'string' || option.type === 'text') {
+        return [flag, iniToText(value)];
+    }
+    return [flag, value];
+}
+
+export function overrideArgs(o: PrintOverrides, catalogue?: OptionCatalogue | null): string[] {
     const args: string[] = [];
     if (o.layerHeight !== undefined) {
         args.push('--layer-height', String(o.layerHeight));
@@ -41,6 +66,11 @@ export function overrideArgs(o: PrintOverrides): string[] {
     }
     if (o.brim !== undefined) {
         args.push('--brim-width', String(o.brim));
+    }
+    for (const [key, value] of Object.entries(o.more ?? {})) {
+        // Checked against the catalogue when saved; one the slicer no longer knows is passed as it is.
+        const option = catalogue?.options.find((c) => c.key === key) ?? { key, type: 'string' as const };
+        args.push(...settingArgs(option, value));
     }
     return args;
 }
@@ -86,6 +116,7 @@ export class PrusaSlicer implements Slicer {
     readonly name = 'PrusaSlicer';
     readonly install = 'sudo apt install prusa-slicer';
     private known: { path: string; stamp: number; found: FoundSlicer | null } | null = null;
+    private options = new CatalogueCache();
 
     constructor(private env: NodeJS.ProcessEnv = process.env) { }
 
@@ -105,6 +136,11 @@ export class PrusaSlicer implements Slicer {
         return found;
     }
 
+    catalogue(): OptionCatalogue | null {
+        const found = this.find();
+        return found && this.known ? this.options.get(found.path, this.known.stamp, found.version) : null;
+    }
+
     slice(request: SliceRequest): Promise<SliceOutput> {
         const found = this.find();
         if (!found) {
@@ -116,7 +152,7 @@ export class PrusaSlicer implements Slicer {
         const input = join(request.workDir, 'plate.3mf');
         writeFileSync(input, plate3mf(request.parts));
         return new Promise((resolve, reject) => {
-            const child = spawn(found.path, prusaArgs(request, input), { stdio: ['ignore', 'pipe', 'pipe'], shell: false });
+            const child = spawn(found.path, prusaArgs(request, input, request.overrides.more ? this.catalogue() : null), { stdio: ['ignore', 'pipe', 'pipe'], shell: false });
             let stdout = '';
             let stderr = '';
             let partial = '';

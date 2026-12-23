@@ -143,14 +143,23 @@ and speech input, install Python 3 and run **Set up voice and speech** from the 
 
 - **Print (FDM):** next to CAM, Print mode slices the project's parts for a 3D printer with PrusaSlicer, run on this
   computer (the panel says how to install it when it is missing). Its panel takes the tree's place: a printer, print
-  settings and filament profile each, with a one-line summary; the parts on the plate with their number of copies
-  (the slicer arranges them on the bed, each standing as designed, its up the printer's up); and layer height,
-  infill, supports and brim for this print only, each able to go back to the profile's value. The job is kept with the
+  settings and filament profile each, with a one-line summary; the parts on the plate with their number of copies;
+  and layer height,
+  infill, supports and brim for this print only, each able to go back to the profile's value, with the support style
+  (organic too), overhang angle, build-plate-only and interface layers right under Supports and any other print or
+  filament setting added by name. Edit beside each profile opens every setting the installed slicer offers, read from
+  the slicer itself with its own help, on familiar pages with a search, a mark on values changed from the default,
+  and Save as new, Duplicate and Delete. The view shows the build plate in place of the design: the printer's bed
+  with its grid, origin and build volume, and every copy standing on it in its part's colour. A copy is picked in
+  the view or the panel's list, dragged across the bed or round its turning ring (snapping to whole millimetres and
+  15°), typed to an exact X, Y and angle, turned 90° about any axis or laid on a face by clicking it, and Arrange
+  places them all side by side around the bed's middle; copies off the bed or too tall turn red and stop the slice,
+  overlapping ones turn amber, and the slicer prints every copy exactly where it stands. The job is kept with the
   project, so Undo covers it. Slicing shows the slicer's progress and can be cancelled; the result gives the print
   time, filament length, weight and cost, the layer count and the slicer's warnings, and the g-code can be saved. The
   layers then stand on the printer's bed in the view in place of the model, coloured by what they are (outer and
   inner perimeters, infill, solid and top layers, bridges, supports, skirt and brim), with a slider that builds the
-  print up layer by layer, and one click brings the model back. A printer panel on the right drives a Marlin printer
+  print up layer by layer, and one click brings the plate back. A printer panel on the right drives a Marlin printer
   reached over the local network, connecting only when asked: a jog pad with homing and the position, nozzle and bed
   temperatures with live charts and a preheat from the chosen filament, extruding, the fan, and the sliced file sent
   line by line with its progress, pause, cancel, speed, flow and baby-stepped Z, plus bed levelling, a console and an
