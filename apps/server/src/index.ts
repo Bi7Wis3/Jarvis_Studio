@@ -10,6 +10,7 @@ import { PrintProfileStore } from './print/profileStore.js';
 import { PrusaSlicer } from './print/prusaSlicer.js';
 import { registerPrintRoutes } from './print/routes.js';
 import { PrinterConnectionStore } from './print/printer/connectionStore.js';
+import { printingWithoutConnection } from '@jarvis/core/settings';
 import { PrinterService } from './print/printer/printerService.js';
 import { printerTools, registerPrinterRoutes } from './print/printer/routes.js';
 import { randomUUID } from 'node:crypto';
@@ -156,9 +157,14 @@ const machines = new MachineStore();
 // Protected toolpaths are kept beside the projects, one file per operation.
 const camJobs = new CamJobs(store, meshes, toolLibrary, kernel, machines, () => settings.get().machining, join(PROJECTS_DIR, '.studio', 'cam-protected'));
 // Slicer profiles are kept apart from the projects; the print job is saved with the project.
-const printJobs = new PrintJobs(store, meshes, new PrintProfileStore(), new PrusaSlicer());
+// Options > Printing: the slicer set, the g-code folder, the default printer and each printer's defaults.
+const printJobs = new PrintJobs(store, meshes, new PrintProfileStore(), new PrusaSlicer(process.env, () => settings.get().printing.slicerPath),
+    EXPORTS_DIR, () => settings.get().printing);
+const printerConnections = new PrinterConnectionStore();
+// A connection removed is offered for no printer any more.
+printerConnections.onRemove = (id) => settings.update({ printing: printingWithoutConnection(settings.get().printing, id) });
 // The one printer connected at a time; connected only from the Print workspace.
-printer = new PrinterService({ gcodePath: (file) => printJobs.gcodePath(file), store: new PrinterConnectionStore() });
+printer = new PrinterService({ gcodePath: (file) => printJobs.gcodePath(file), store: printerConnections });
 const tools = [
     ...createTools(store),
     ...createHostTools(store, host),
@@ -556,7 +562,10 @@ registerMcpHttp(app, tools);
 registerSettingsRoutes(app, settings);
 registerCamRoutes(app, toolLibrary);
 registerCamJobRoutes(app, camJobs, machines);
-registerPrintRoutes(app, printJobs);
+registerPrintRoutes(app, printJobs, {
+    savePrinting: (next) => settings.update({ printing: next }),
+    connections: printerConnections,
+});
 registerPrinterRoutes(app, printer);
 registerImportRoutes(app, store, kernel, { importedPath: (path) => rememberImportFolder(settings, path) });
 registerMateRoutes(app, store, kernel);

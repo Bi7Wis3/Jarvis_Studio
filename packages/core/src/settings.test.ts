@@ -3,7 +3,55 @@ import {
     applyPatch, DEFAULT_SETTINGS, defaultSettings, LIGHTING_PRESETS, lightCount, lightPoint, maskKey, MAX_LIGHTS, MAX_RECENT_FOLDERS,
     normaliseSettings, placedLight, plainData, resetCategory, sphericalOf, sphericalPoint, validModel, withPreset,
     COMPATIBLE_PRESETS, compatibleBaseUrl, compatibleModels, enabledSkillIds, validBaseUrl, validCompatibleModel, validSkillId,
+    printingAfterDelete, printingAfterProfile, printingAfterRename, printingWithoutConnection,
 } from './settings';
+
+describe('printing settings', () => {
+    const printers = {
+        'Test 220': { process: '0.20 mm Standard', filament: 'PLA', connection: 'a1b2' },
+        Big: { process: '', filament: 'PETG', connection: '' },
+    };
+
+    it('keeps paths, the default printer and each printer\'s defaults, and drops what cannot be one', () => {
+        expect(DEFAULT_SETTINGS.printing).toEqual({ slicerPath: '', outputFolder: '', defaultPrinter: '', printers: {} });
+        const good = { slicerPath: '/opt/prusa/prusa-slicer', outputFolder: '/home/me/gcode', defaultPrinter: 'Test 220', printers };
+        expect(normaliseSettings({ printing: good }).printing).toEqual(good);
+        const bad = normaliseSettings({
+            printing: {
+                slicerPath: 'prusa-slicer', outputFolder: 'relative/folder', defaultPrinter: '../x',
+                printers: {
+                    '../evil': { process: 'a' }, ' padded': { process: 'a' }, empty: { process: '', filament: '', connection: '' },
+                    odd: { process: 'a/b', filament: 3, connection: 'has spaces' }, ok: { filament: 'PLA' },
+                },
+            },
+        }).printing;
+        expect(bad).toEqual({ slicerPath: '', outputFolder: '', defaultPrinter: '', printers: { ok: { process: '', filament: 'PLA', connection: '' } } });
+        expect(normaliseSettings({ printing: 'x' }).printing).toEqual(DEFAULT_SETTINGS.printing);
+    });
+
+    it('replaces the printers map whole when a patch sends it', () => {
+        const before = normaliseSettings({ printing: { printers } });
+        const after = applyPatch(before, { printing: { printers: { Big: printers.Big } } });
+        expect(Object.keys(after.printing.printers)).toEqual(['Big']);
+        // Leaving the map out keeps it.
+        expect(applyPatch(before, { printing: { outputFolder: '/tmp/g' } }).printing).toMatchObject({ outputFolder: '/tmp/g', printers });
+        expect(resetCategory(after, 'printing').printing).toEqual(DEFAULT_SETTINGS.printing);
+    });
+
+    it('follows a printer renamed or deleted, a profile renamed or deleted, and a connection removed', () => {
+        const p = normaliseSettings({ printing: { defaultPrinter: 'Test 220', printers } }).printing;
+        const renamed = printingAfterRename(p, 'Test 220', 'Shop printer');
+        expect(renamed.defaultPrinter).toBe('Shop printer');
+        expect(renamed.printers).toEqual({ 'Shop printer': printers['Test 220'], Big: printers.Big });
+        expect(printingAfterRename(p, 'Big', 'Bigger').defaultPrinter).toBe('Test 220');
+        const deleted = printingAfterDelete(p, 'Test 220');
+        expect(deleted).toMatchObject({ defaultPrinter: '', printers: { Big: printers.Big } });
+        expect(printingAfterProfile(p, 'filament', 'PLA', 'PLA+').printers['Test 220'].filament).toBe('PLA+');
+        // Big set only its filament: without it, it sets nothing.
+        expect(printingAfterProfile(p, 'filament', 'PETG', '').printers.Big).toBeUndefined();
+        expect(printingWithoutConnection(p, 'a1b2').printers['Test 220'].connection).toBe('');
+    });
+});
 
 describe('normaliseSettings', () => {
     it('keeps the machining tolerance down to a millionth of a millimetre and falls back on bad values', () => {

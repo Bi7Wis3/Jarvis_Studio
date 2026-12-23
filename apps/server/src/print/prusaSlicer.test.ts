@@ -1,9 +1,11 @@
-import { chmodSync, mkdtempSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import type { OptionCatalogue } from '@jarvis/core/print';
-import { locatePrusaSlicer, overrideArgs, prusaArgs, settingArgs, slicerError } from './prusaSlicer.js';
+import { checkPrusaSlicer, locatePrusaSlicer, overrideArgs, PrusaSlicer, prusaArgs, settingArgs, slicerError } from './prusaSlicer.js';
+
+const UNPACKED = join(homedir(), '.cache', 'jarvis-print', 'prusa-slicer');
 
 describe('PrusaSlicer command line', () => {
     it('loads the three profiles, sets the overrides and keeps the plate\'s places', () => {
@@ -48,13 +50,59 @@ describe('PrusaSlicer command line', () => {
         expect(slicerError('', '')).toMatch(/without saying why/);
     });
 
-    it('is found from JARVIS_PRUSA_SLICER first, then on PATH', () => {
+    it('is found from the setting first, then JARVIS_PRUSA_SLICER, then on PATH, then the unpacked copy', () => {
         const dir = mkdtempSync(join(tmpdir(), 'prusa-'));
         const program = join(dir, 'prusa-slicer');
         writeFileSync(program, '#!/bin/sh\n');
         chmodSync(program, 0o755);
-        expect(locatePrusaSlicer({ JARVIS_PRUSA_SLICER: program, PATH: '' })).toBe(program);
-        expect(locatePrusaSlicer({ JARVIS_PRUSA_SLICER: join(dir, 'missing'), PATH: dir })).toBeNull();
-        expect(locatePrusaSlicer({ PATH: dir })).toBe(program);
+        const other = join(dir, 'other');
+        writeFileSync(other, '#!/bin/sh\n');
+        chmodSync(other, 0o755);
+        const home = mkdtempSync(join(tmpdir(), 'home-'));
+        expect(locatePrusaSlicer({ JARVIS_PRUSA_SLICER: program, PATH: dir }, other, home)).toEqual({ path: other, source: 'setting' });
+        expect(locatePrusaSlicer({ JARVIS_PRUSA_SLICER: program, PATH: '' }, '', home)).toEqual({ path: program, source: 'environment' });
+        expect(locatePrusaSlicer({ PATH: dir }, '', home)).toEqual({ path: program, source: 'path' });
+        expect(locatePrusaSlicer({ PATH: '' }, '', home)).toEqual({ path: null, source: null });
+        mkdirSync(join(home, '.cache', 'jarvis-print'), { recursive: true });
+        const unpacked = join(home, '.cache', 'jarvis-print', 'prusa-slicer');
+        writeFileSync(unpacked, '#!/bin/sh\n');
+        chmodSync(unpacked, 0o755);
+        expect(locatePrusaSlicer({ PATH: '' }, '', home)).toEqual({ path: unpacked, source: 'unpacked' });
+        // A wrong path set is said plainly, and nothing else is tried.
+        expect(locatePrusaSlicer({ JARVIS_PRUSA_SLICER: program, PATH: dir }, join(dir, 'missing'), home))
+            .toEqual({ path: null, source: 'setting', error: `The slicer set in Options > Printing (${join(dir, 'missing')}) does not exist` });
+        const plain = join(dir, 'plain.txt');
+        writeFileSync(plain, 'x');
+        expect(locatePrusaSlicer({ PATH: dir }, plain, home).error).toMatch(/is not a program that can be run/);
+        expect(locatePrusaSlicer({ PATH: dir }, dir, home).error).toMatch(/is a folder, not a program/);
+        expect(locatePrusaSlicer({ JARVIS_PRUSA_SLICER: join(dir, 'missing'), PATH: dir }, '', home))
+            .toEqual({ path: null, source: 'environment', error: `JARVIS_PRUSA_SLICER (${join(dir, 'missing')}) does not exist` });
+        // The class says where it found it, and why not.
+        expect(new PrusaSlicer({ PATH: '' }, () => join(dir, 'missing')).find()).toBeNull();
+    });
+
+    it('checks a path without saving it: only --help, no shell', async () => {
+        const dir = mkdtempSync(join(tmpdir(), 'prusa-check-'));
+        const fake = join(dir, 'fake-prusa');
+        const log = join(dir, 'args');
+        writeFileSync(fake, `#!/bin/sh\necho "$@" > '${log}'\necho "PrusaSlicer-2.9.2+linux-x64-GTK3 based on Slic3r"\n`);
+        chmodSync(fake, 0o755);
+        expect(await checkPrusaSlicer(fake)).toEqual({ found: { path: fake, version: '2.9.2' } });
+        expect(readFileSync(log, 'utf8').trim()).toBe('--help');
+        const notIt = join(dir, 'not-it');
+        writeFileSync(notIt, '#!/bin/sh\necho hello\n');
+        chmodSync(notIt, 0o755);
+        expect(await checkPrusaSlicer(notIt)).toEqual({ found: null, error: 'It ran, but did not answer as PrusaSlicer does' });
+        const slow = join(dir, 'slow');
+        writeFileSync(slow, '#!/bin/sh\nsleep 5\n');
+        chmodSync(slow, 0o755);
+        expect(await checkPrusaSlicer(slow, 300)).toEqual({ found: null, error: 'It did not answer within 0.3 s' });
+        expect(await checkPrusaSlicer('prusa-slicer; rm -rf /')).toEqual({ found: null, error: 'That path is not a full path (it must start with /)' });
+        expect(await checkPrusaSlicer(join(dir, 'nothing'))).toEqual({ found: null, error: 'That path does not exist' });
+        expect(await checkPrusaSlicer('  ')).toEqual({ found: null, error: 'That path is empty' });
+    });
+
+    it.skipIf(!existsSync(UNPACKED))('checks the unpacked copy as PrusaSlicer', { timeout: 30000 }, async () => {
+        expect((await checkPrusaSlicer(UNPACKED, 20000)).found).toMatchObject({ path: UNPACKED, version: expect.stringMatching(/^2\./) });
     });
 });

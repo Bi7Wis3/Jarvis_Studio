@@ -175,7 +175,7 @@ export function ProfileEditor() {
             await saveProfile(kind, to, changes);
         }
         await reloadPrint();
-        openEditor(kind, to);
+        openEditor(kind, to, editing.from);
     });
     const remove = () => run(async () => {
         await deleteProfile(kind, editing.name);

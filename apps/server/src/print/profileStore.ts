@@ -144,6 +144,15 @@ export class PrintProfileStore {
         return this.read(kind, clean);
     }
 
+    /** A new profile of these values; refused when there is one of that name already (in any capitals). */
+    create(kind: PrintProfileKind, name: string, values: Record<string, string>): ProfileDetail {
+        const clean = checkedName(name);
+        if (this.names(kind).some((n) => n.toLowerCase() === clean.toLowerCase())) {
+            throw new ProfileError(`There is already a ${kind} profile "${clean}"`);
+        }
+        return this.save(kind, clean, values);
+    }
+
     rename(kind: PrintProfileKind, name: string, to: string): string {
         const from = this.file(kind, name);
         const clean = checkedName(to);

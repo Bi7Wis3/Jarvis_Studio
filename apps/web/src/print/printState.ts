@@ -17,7 +17,9 @@ export interface SliceProgress {
 
 /** What GET /api/print answers. */
 export interface PrintServerState {
-    slicer: { id: string; name: string; path: string; version: string } | null;
+    slicer: { id: string; name: string; path: string; version: string; source?: string | null } | null;
+    /** Why the program set in Options > Printing (or the environment) cannot be used. */
+    slicerProblem?: string | null;
     install: string;
     profiles: { printer: PrinterProfile[]; process: ProcessProfile[]; filament: FilamentProfile[] };
     job: PrintJob;

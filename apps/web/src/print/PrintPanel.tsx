@@ -5,6 +5,7 @@ import { useEffect, useState, type ReactNode } from 'react';
 import type { PrintJob, PrintProfileKind } from '@jarvis/core/print';
 import { Section } from '../cam/camForm';
 import { CheckField, SelectField } from '../cam/fields';
+import { useOptions as useSettings } from '../options';
 import { useStudio } from '../state';
 import { formatCost, formatLength, formatTime, formatWeight, legend, overrideChange, typedNumber, type OverrideKey } from './printModel';
 import { PlateSection } from './PlatePanel';
@@ -102,6 +103,7 @@ export function PrintPanel() {
     const progress = usePrint((s) => s.progress);
     const error = usePrint((s) => s.error);
     const editing = useOptions((s) => s.editing);
+    const defaultPrinter = useSettings((s) => s.settings.printing.defaultPrinter);
     const shown = useShownPlate();
     const chosen = saved ?? server?.job;
     // After Undo, Redo or opening another project, show what the server has now.
@@ -123,7 +125,8 @@ export function PrintPanel() {
     if (!history) {
         return null;
     }
-    if (editing) {
+    // A profile opened from Options > Printing is edited there.
+    if (editing && editing.from !== 'options') {
         return <ProfileEditor />;
     }
     const job: PrintJob | null = saved ?? server?.job ?? null;
@@ -139,6 +142,9 @@ export function PrintPanel() {
     const supportsOn = o.supports ?? process?.supports ?? false;
     const setOverride = <K extends OverrideKey>(key: K, value: PrintJob['overrides'][K] | null) => void change(overrideChange(key, value));
     const slicer = server?.slicer;
+    // The printer a new print starts on (Options > Printing): the one set, else the first.
+    const printerNames = server?.profiles.printer.map((p) => p.name) ?? [];
+    const shownDefault = printerNames.includes(defaultPrinter) ? defaultPrinter : printerNames[0];
     const blocker = plateBlocker(shown.copies, shown.check);
     const canSlice = !!slicer && !!job && plate.length > 0 && !busy && !running && !blocker;
     const sliceTitle = !slicer ? 'The slicer is not installed' : !plate.length ? 'Tick the parts to print' : blocker ?? 'Slice the plate into layers and write the g-code';
@@ -155,6 +161,8 @@ export function PrintPanel() {
                 <Section title="Slicer">
                     {!server ? <p className="tb-note">Asking the server…</p> : slicer ? (
                         <p className="print-line" title={slicer.path}>{slicer.name} {slicer.version}</p>
+                    ) : server.slicerProblem ? (
+                        <p className="cam-warning print-flush">{server.slicerProblem}. Change it in Options &gt; Printing.</p>
                     ) : (
                         <>
                             <p className="cam-warning print-flush">PrusaSlicer was not found on this computer, so nothing can be sliced yet.</p>
@@ -167,7 +175,7 @@ export function PrintPanel() {
                     <>
                         <Section title="Profiles">
                             <fieldset className="print-plain" disabled={running}>
-                                <SelectField label="Printer" value={job.printer} options={server.profiles.printer.map((p) => [p.name, p.name])}
+                                <SelectField label="Printer" value={job.printer} options={server.profiles.printer.map((p) => [p.name, p.name === shownDefault ? `${p.name} (default)` : p.name])}
                                     onChange={(printer) => void change({ printer })} />
                                 <Summary kind="printer" name={job.printer}>{printer ? `Bed ${mm(printer.bed[0])} x ${mm(printer.bed[1])} x ${mm(printer.bed[2])} mm, nozzle ${mm(printer.nozzle)} mm` : ''}</Summary>
                                 <SelectField label="Print settings" value={job.process} options={server.profiles.process.map((p) => [p.name, p.name])}

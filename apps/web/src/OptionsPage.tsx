@@ -12,6 +12,8 @@ import {
 import { LightingPage } from './optionsLighting';
 import { AiPage } from './optionsAi';
 import { SpeechPage } from './optionsSpeech';
+import { PrintingPage } from './optionsPrinting';
+import { closeEditor, useOptions as usePrintOptions } from './print/optionsState';
 import './options.css';
 
 interface TreeNode {
@@ -32,6 +34,7 @@ export const OPTIONS_TREE: TreeNode[] = [
     { page: 'units', label: 'Units and precision' },
     { page: 'display', label: 'Display' },
     { page: 'machining', label: 'Machining' },
+    { page: 'printing', label: 'Printing' },
     { page: 'lighting', label: 'Lighting' },
     { page: 'ai', label: 'AI assistant' },
     { page: 'speech', label: 'Speech' },
@@ -118,7 +121,12 @@ export function OptionsPanel({ initial }: { initial: PageId }) {
         const onKey = (event: KeyboardEvent) => {
             if (event.key === 'Escape') {
                 event.stopPropagation();
-                closeOptions();
+                // A profile open in the editor on the Printing page closes first (dropping its changes), as its Cancel does.
+                if (usePrintOptions.getState().editing?.from === 'options') {
+                    closeEditor();
+                } else {
+                    closeOptions();
+                }
             }
         };
         window.addEventListener('keydown', onKey, true);
@@ -135,6 +143,7 @@ export function OptionsPanel({ initial }: { initial: PageId }) {
                             : page === 'units' ? <UnitsPage {...props} />
                                 : page === 'display' ? <DisplayPage {...props} />
                                     : page === 'machining' ? <MachiningPage {...props} />
+                                    : page === 'printing' ? <PrintingPage {...props} />
                                     : page === 'lighting' ? <LightingPage {...props} />
                                         : page === 'ai' ? <AiPage {...props} />
                                             : page === 'speech' ? <SpeechPage {...props} />

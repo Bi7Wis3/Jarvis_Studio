@@ -4,14 +4,14 @@
 // those places (no --center, no --duplicate: either moves them). It writes progress as
 // "NN => text" lines and reports some failures on stdout with exit code 0 and no file written, so both are checked.
 
-import { spawn, spawnSync } from 'node:child_process';
+import { execFile, spawn, spawnSync } from 'node:child_process';
 import { accessSync, constants, existsSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { delimiter, join } from 'node:path';
+import { delimiter, isAbsolute, join } from 'node:path';
 import { iniToText, listItems, type OptionCatalogue, type PrintOption, type PrintOverrides } from '@jarvis/core/print';
 import { CatalogueCache } from './optionCatalogue.js';
 import { plate3mf } from './plate3mf.js';
-import type { FoundSlicer, SliceOutput, SliceRequest, Slicer } from './slicer.js';
+import type { FoundSlicer, SlicerCheck, SlicerLocation, SliceOutput, SliceRequest, Slicer } from './slicer.js';
 
 const TIMEOUT_MS = 10 * 60 * 1000;
 const PROGRESS = /^\s*(\d+)\s*=>\s*(.*)$/;
@@ -84,21 +84,73 @@ const executable = (path: string): boolean => {
     }
 };
 
-/** Where the program is: JARVIS_PRUSA_SLICER, else on PATH, else the copy unpacked for the studio. */
-export function locatePrusaSlicer(env: NodeJS.ProcessEnv = process.env): string | null {
+/** Why a path is not a program that can be run, or null when it is one. */
+function notProgram(path: string): string | null {
+    if (!isAbsolute(path)) {
+        return 'is not a full path (it must start with /)';
+    }
+    if (!existsSync(path)) {
+        return 'does not exist';
+    }
+    if (!statSync(path).isFile()) {
+        return 'is a folder, not a program';
+    }
+    return executable(path) ? null : 'is not a program that can be run (it is not marked executable)';
+}
+
+/**
+ * Where the program is: the path set in Options > Printing when there is one (and nowhere else when it is wrong), else
+ * JARVIS_PRUSA_SLICER, else on PATH, else the copy unpacked for the studio.
+ */
+export function locatePrusaSlicer(env: NodeJS.ProcessEnv = process.env, setPath = '', home = homedir()): SlicerLocation {
+    if (setPath) {
+        const why = notProgram(setPath);
+        return why ? { path: null, source: 'setting', error: `The slicer set in Options > Printing (${setPath}) ${why}` } : { path: setPath, source: 'setting' };
+    }
     if (env.JARVIS_PRUSA_SLICER) {
-        return executable(env.JARVIS_PRUSA_SLICER) ? env.JARVIS_PRUSA_SLICER : null;
+        const why = notProgram(env.JARVIS_PRUSA_SLICER);
+        return why ? { path: null, source: 'environment', error: `JARVIS_PRUSA_SLICER (${env.JARVIS_PRUSA_SLICER}) ${why}` }
+            : { path: env.JARVIS_PRUSA_SLICER, source: 'environment' };
     }
     const names = process.platform === 'win32' ? ['prusa-slicer-console.exe', 'prusa-slicer.exe'] : ['prusa-slicer', 'PrusaSlicer'];
     for (const dir of (env.PATH ?? '').split(delimiter).filter(Boolean)) {
         for (const name of names) {
             if (executable(join(dir, name))) {
-                return join(dir, name);
+                return { path: join(dir, name), source: 'path' };
             }
         }
     }
-    const unpacked = join(homedir(), '.cache', 'jarvis-print', 'prusa-slicer');
-    return executable(unpacked) ? unpacked : null;
+    const unpacked = join(home, '.cache', 'jarvis-print', 'prusa-slicer');
+    return executable(unpacked) ? { path: unpacked, source: 'unpacked' } : { path: null, source: null };
+}
+
+/** The version in PrusaSlicer's help ("PrusaSlicer-2.9.2+linux-x64-..."), or null when the text is not its help. */
+export const helpVersion = (help: string): string | null => /PrusaSlicer-([^\s+]+)/.exec(help)?.[1] ?? null;
+
+/**
+ * Runs a program given by the owner with --help only (no shell, 10 s at most) and says whether it is PrusaSlicer. Nothing
+ * else is run or tried.
+ */
+export function checkPrusaSlicer(path: string, timeoutMs = 10_000): Promise<SlicerCheck> {
+    const clean = path.trim();
+    const why = clean ? notProgram(clean) : 'is empty';
+    if (why) {
+        return Promise.resolve({ found: null, error: `That path ${why}` });
+    }
+    return new Promise((resolve) => {
+        execFile(clean, ['--help'], { timeout: timeoutMs, maxBuffer: 4 * 1024 * 1024, shell: false, windowsHide: true }, (error, stdout) => {
+            const version = helpVersion(String(stdout ?? ''));
+            if (version) {
+                resolve({ found: { path: clean, version } });
+            } else if (error && (error as { killed?: boolean }).killed) {
+                resolve({ found: null, error: `It did not answer within ${Number((timeoutMs / 1000).toFixed(1))} s` });
+            } else if (error && (error as { code?: unknown }).code === 'ENOENT') {
+                resolve({ found: null, error: 'It could not be started' });
+            } else {
+                resolve({ found: null, error: 'It ran, but did not answer as PrusaSlicer does' });
+            }
+        });
+    });
 }
 
 /** "error" lines of the slicer's log, without their time stamps, else its last plain lines. */
@@ -118,11 +170,20 @@ export class PrusaSlicer implements Slicer {
     private known: { path: string; stamp: number; found: FoundSlicer | null } | null = null;
     private options = new CatalogueCache();
 
-    constructor(private env: NodeJS.ProcessEnv = process.env) { }
+    /** `setPath`: the program set in Options > Printing, '' to find it. */
+    constructor(private env: NodeJS.ProcessEnv = process.env, private setPath: () => string = () => '') { }
+
+    where(): SlicerLocation {
+        return locatePrusaSlicer(this.env, this.setPath());
+    }
+
+    check(path: string): Promise<SlicerCheck> {
+        return checkPrusaSlicer(path);
+    }
 
     find(): FoundSlicer | null {
-        const path = locatePrusaSlicer(this.env);
-        if (!path) {
+        const { path, source } = this.where();
+        if (!path || !source) {
             return null;
         }
         const stamp = statSync(path).mtimeMs;
@@ -131,7 +192,7 @@ export class PrusaSlicer implements Slicer {
         }
         // It has no --version: the first line of its help names it.
         const run = spawnSync(path, ['--help'], { encoding: 'utf8', timeout: 20000 });
-        const found = run.error ? null : { path, version: /PrusaSlicer-([^\s+]+)/.exec(run.stdout ?? '')?.[1] ?? 'unknown' };
+        const found = run.error ? null : { path, version: helpVersion(run.stdout ?? '') ?? 'unknown', source };
         this.known = { path, stamp, found };
         return found;
     }
@@ -144,7 +205,8 @@ export class PrusaSlicer implements Slicer {
     slice(request: SliceRequest): Promise<SliceOutput> {
         const found = this.find();
         if (!found) {
-            return Promise.reject(new Error(`PrusaSlicer was not found. Install it with: ${this.install}`));
+            const where = this.where();
+            return Promise.reject(new Error(where.error ?? `PrusaSlicer was not found. Install it with: ${this.install}`));
         }
         if (request.signal?.aborted) {
             return Promise.reject(new Error('Slicing was cancelled'));

@@ -43,6 +43,9 @@ export function checkedName(name: unknown): string {
 export class PrinterConnectionStore {
     constructor(readonly file = process.env.JARVIS_PRINTERS_FILE ?? join(PROJECTS_DIR, '.studio', 'print', 'printers.json')) { }
 
+    /** Told of each connection removed (the printers that offered it then offer none). */
+    onRemove: ((id: string) => void) | null = null;
+
     list(): PrinterConnection[] {
         if (!existsSync(this.file)) {
             return [];
@@ -89,6 +92,7 @@ export class PrinterConnectionStore {
             throw new Error('There is no saved printer of that id');
         }
         this.write(list.filter((c) => c.id !== id));
+        this.onRemove?.(id);
     }
 
     private write(list: PrinterConnection[]): void {

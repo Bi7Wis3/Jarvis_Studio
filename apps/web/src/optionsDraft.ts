@@ -136,6 +136,14 @@ export function draftPatch(draft: Draft, saved: StudioSettingsView): OptionsPatc
     if (compatible.preset === 'custom' && compatible.baseUrl && !validBaseUrl(compatible.baseUrl)) {
         throw new Error('The custom base URL must start with http:// or https:// (AI assistant).');
     }
+    const full = (path: string) => path === '' || /^(\/|[A-Za-z]:[\\/])/.test(path);
+    if (!full(next.printing.slicerPath.trim())) {
+        throw new Error('The slicer program must be a full path, starting with / (Printing).');
+    }
+    if (!full(next.printing.outputFolder.trim())) {
+        throw new Error('The g-code folder must be a full path, starting with / (Printing).');
+    }
+    next.printing = { ...next.printing, slicerPath: next.printing.slicerPath.trim(), outputFolder: next.printing.outputFolder.trim() };
     const patch: Record<string, unknown> = {};
     const { apiKeySet: _set, apiKeyMasked: _masked, compatibleKeys: _keys, ...savedAi } = saved.ai;
     const savedPlain: StudioSettings = { ...saved, ai: savedAi };

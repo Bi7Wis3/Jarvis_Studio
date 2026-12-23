@@ -163,7 +163,12 @@ and speech input, install Python 3 and run **Set up voice and speech** from the 
   reached over the local network, connecting only when asked: a jog pad with homing and the position, nozzle and bed
   temperatures with live charts and a preheat from the chosen filament, extruding, the fan, and the sliced file sent
   line by line with its progress, pause, cancel, speed, flow and baby-stepped Z, plus bed levelling, a console and an
-  emergency stop that stays at the top while connected.
+  emergency stop that stays at the top while connected. Printers are set up as whole machines under Options > Printing: a new printer is
+  made from its bed size, origin, nozzle, firmware, heated bed and Bowden or direct feed (with start and end g-code,
+  retraction and layer limits to suit), and each printer keeps the print settings and filament a new print on it
+  starts with and the saved connection the printer panel offers for it; the same page marks the default printer,
+  manages every profile, sets the slicer program (checked before it is used, or found on its own) and the folder the
+  g-code goes to.
 
 What each tool has and still lacks is in [docs/FEATURE_OPTIONS.md](docs/FEATURE_OPTIONS.md).
 

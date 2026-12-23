@@ -197,6 +197,19 @@ describe('the draft of the Options page', () => {
         expect(draftPatch({ ...changed, apiKey: 'sk-ant-x123456789' }, synced).ai).toMatchObject({ apiKey: 'sk-ant-x123456789', auth: 'local' });
     });
 
+    it('saves the printing settings, and refuses a slicer or g-code folder that is not a full path', () => {
+        const saved = viewOf(defaultSettings());
+        const draft = draftOf(saved);
+        const printing = { ...draft.settings.printing, slicerPath: ' /opt/prusa/prusa-slicer ', defaultPrinter: 'Test 220' };
+        const patch = draftPatch({ ...draft, settings: { ...draft.settings, printing } }, saved);
+        expect(patch.printing).toEqual({ ...printing, slicerPath: '/opt/prusa/prusa-slicer' });
+        expect(() => draftPatch({ ...draft, settings: { ...draft.settings, printing: { ...printing, slicerPath: 'prusa-slicer' } } }, saved))
+            .toThrow('The slicer program must be a full path, starting with / (Printing).');
+        expect(() => draftPatch({ ...draft, settings: { ...draft.settings, printing: { ...printing, outputFolder: 'gcode' } } }, saved))
+            .toThrow(/g-code folder must be a full path/);
+        expect(resetPage({ ...draft, settings: { ...draft.settings, printing } }, 'printing').settings.printing).toEqual(DEFAULT_SETTINGS.printing);
+    });
+
     it('refuses a sketch setting out of range', () => {
         const saved = viewOf(defaultSettings());
         const draft = draftOf(saved);
@@ -329,6 +342,8 @@ describe('the Options page', () => {
         expect(draw('lighting')).toContain('Add point light');
         expect(draw('lighting')).toContain('Add spot light');
         expect(draw('lighting')).toContain('The frustum is the view&#x27;s camera');
+        expect(draw('printing')).toContain('Slicer');
+        expect(draw('printing')).toContain('Find automatically');
         openOptions('display');
         expect(useOptions.getState().open).toBe('display');
     });

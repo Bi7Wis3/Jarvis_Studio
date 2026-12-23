@@ -6,3 +6,4 @@ export * from './gcode';
 export * from './pack';
 export * from './plate';
 export * from './printer';
+export * from './printerTemplate';

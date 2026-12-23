@@ -422,3 +422,148 @@
     border-radius: 4px;
     object-fit: cover;
 }
+
+/* Printing: the printers and profiles as compact lists, the selected printer's settings below. */
+.op-printers,
+.op-profiles {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+.op-printers button {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    width: 100%;
+    padding: 4px 8px;
+    border: 1px solid transparent;
+    border-radius: 6px;
+    background: none;
+    color: #c6cedb;
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+}
+
+.op-printers button:hover {
+    background: rgba(255, 255, 255, 0.04);
+}
+
+.op-printers button.on {
+    border-color: rgba(196, 139, 255, 0.65);
+    background: rgba(180, 107, 255, 0.07);
+}
+
+.op-printer-name {
+    min-width: 0;
+    overflow: hidden;
+    color: #c6cedb;
+    font-weight: 600;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.op-printer-facts {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    color: var(--muted);
+    font-size: 11.5px;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.op-profiles li {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 2px 8px;
+    border-radius: 6px;
+}
+
+.op-profiles li:hover {
+    background: rgba(255, 255, 255, 0.03);
+}
+
+.op-printer-detail {
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+    padding: 8px 10px 10px;
+    border: 1px solid rgba(255, 255, 255, 0.07);
+    border-radius: 7px;
+    background: rgba(255, 255, 255, 0.025);
+}
+
+.op-connection {
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+    padding-left: 12px;
+    border-left: 2px solid var(--line);
+}
+
+.op-confirm {
+    display: flex;
+    flex: 1;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    color: #ffd2a8;
+}
+
+.op-grow {
+    flex: 1;
+    max-width: 320px;
+}
+
+.op-browser {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    max-width: 560px;
+}
+
+/* The profile editor of the Print panel, shown in place of the Printing page. */
+.op-print-editor {
+    display: flex;
+    flex: 1;
+    min-height: 0;
+}
+
+.op-print-editor .po-editor {
+    width: 100%;
+    max-width: 640px;
+}
+
+/* Paths need room. */
+.op-pane .tb-field.op-path {
+    grid-template-columns: minmax(150px, 230px) minmax(0, 560px);
+}
+
+/* The panel's own field look (.tb-popup draws bare monospace fields): the editor keeps the Print panel's. */
+.op-page .op-print-editor input:not([type='checkbox']):not([type='range']):not([type='color']),
+.op-page .op-print-editor select {
+    padding: 4px 6px;
+    border: 1px solid var(--line);
+    border-radius: 5px;
+    background: #07090f;
+    font: inherit;
+}
+
+.op-page .op-print-editor .po-head input.po-name:not([type='checkbox']):not([type='range']):not([type='color']) {
+    border-color: transparent;
+    background: transparent;
+    font-size: 13px;
+    font-weight: 600;
+}
+
+.op-page .op-print-editor .po-head input.po-name:not([type='checkbox']):not([type='range']):not([type='color']):hover,
+.op-page .op-print-editor .po-head input.po-name:not([type='checkbox']):not([type='range']):not([type='color']):focus {
+    border-color: var(--line);
+    background: #07090f;
+}

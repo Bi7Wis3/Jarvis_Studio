@@ -145,7 +145,7 @@ Errors answer status 400 with `{ error: string }` in plain words (404 where note
 
 | Route | Request | Answer |
 | --- | --- | --- |
-| `GET /api/print` | | `{ slicer: { id, name, path, version } \| null, install: string, profiles: { printer: PrintProfile[], process: [...], filament: [...] }, job: PrintJob, result: SliceResult \| null, progress: SliceProgress \| null }`; `job` with every copy placed (not saved) |
+| `GET /api/print` | | `{ slicer: { id, name, path, version, source } \| null, slicerProblem: string \| null, install: string, profiles: { printer: PrintProfile[], process: [...], filament: [...] }, job: PrintJob, result: SliceResult \| null, progress: SliceProgress \| null }`; `job` with every copy placed (not saved) |
 | `PUT /api/print/job` | `{ printer?, process?, filament?, plate?: PlateItem[], overrides?: { layerHeight?, infill?, supports?, brim?, more?: { key: value \| null } } }`; keys left out stay, an override set to `null` goes back to the profile's value; `plate` replaces the whole plate, copies without instances are placed | `{ job }` (every copy placed) |
 | `POST /api/print/arrange` | `{ gap? }` (mm, default 6) | `{ job }` with every copy arranged afresh (saved, one step of Undo); 400 when they do not fit |
 | `GET /api/print/options` | | every setting of the installed slicer and the editor's layout (`docs/PRINT_OPTIONS.md`) |
@@ -169,7 +169,7 @@ Slicing refuses plainly when the slicer is not found (with the install command),
 the plate is empty, a part is no longer in the project or has no solid, a copy reaches past the bed or is taller than
 the printer, or a copy is lifted with supports off. Each copy prints where the plate puts it (see "The plate"). One
 slice runs at a time. The g-code goes
-to the exports folder as `<project>-<yyyymmdd-hhmmss>.gcode`; the last result of each project is kept in memory until
+to the folder set in Options > Printing (else the exports folder) as `<project>-<yyyymmdd-hhmmss>.gcode`; the last result of each project is kept in memory until
 the server restarts.
 
 Assistant tools: `print_job` (get, or set any of printer, process, filament, plate, overrides; `arrange: true`
@@ -197,6 +197,49 @@ The panel's Plate section lists the parts (tick, copies), the copies on the plat
 selected copy's X, Y, lift (mm) and rotation X, Y, Z (degrees) as typed numbers, Turn 90° about X / Y / Z, Lay on face,
 Reset rotation, Centre on bed, Remove from plate, then Arrange (with its gap), Add copy and the status line. Slice is
 off, with the reason under it, while a copy is outside the bed or too tall.
+
+## Setup (Options > Printing)
+
+The printers as whole machines, in the Options page (`apps/web/src/optionsPrinting.tsx`). The settings are the
+`printing` category of the studio's settings (`packages/core/src/settings.ts`):
+
+| Setting | Meaning |
+| --- | --- |
+| `slicerPath` | the slicer program; `''` finds it |
+| `outputFolder` | where g-code is written; `''` is the studio's exports folder |
+| `defaultPrinter` | printer profile a new print starts on; `''` (or a name no longer there) is the first |
+| `printers[name]` | `{ process, filament, connection }`: the print settings and filament a new print on that printer starts with (`''`: a Standard / PLA one, else the first) and the saved connection id the printer panel offers for it. Addresses stay in the connection store, never in the settings file. An entry that sets nothing is dropped; a patch that sends `printers` replaces the whole map |
+
+- Finding the slicer (`locatePrusaSlicer`): the path set here, else `JARVIS_PRUSA_SLICER`, else `prusa-slicer` /
+  `PrusaSlicer` on PATH, else `~/.cache/jarvis-print/prusa-slicer`. A set path (setting or environment) that is not an
+  executable file is reported plainly ("... does not exist", "... is not a program that can be run") and nothing else
+  is tried. Check runs the given file only, with `--help`, no shell, 10 s at most, and reads the version from the
+  first line of its help.
+- New job: `defaultPrinter`, that printer's defaults where those profiles exist. Changing the printer of a job whose
+  print settings or filament are still what the last printer starts with switches them to what the new printer starts
+  with; one chosen by hand stays. Done on the server (`PrintJobs.checked`), so the assistant's changes follow it too.
+- G-code goes to `outputFolder` when set (made if missing; refused plainly when it is a file or cannot be written).
+  `gcodePath` finds a file where its slice wrote it, else in the folder now set, else in the exports folder, so the
+  download route and the printer's `print` command work after the folder changes.
+- A printer or profile renamed or deleted: the server updates `defaultPrinter` and `printers` in the same request; a
+  connection removed is cleared from every printer. The Options page's working copy follows the same change.
+- New printer from facts (`packages/core/src/print/printerTemplate.ts`): bed shape from X / Y (origin front left, or
+  centred on 0, 0), `max_print_height` Z, nozzle diameter, `gcode_flavor` (`marlin2`, `marlin`, `klipper`,
+  `reprapfirmware`, `repetier`, `smoothie`), relative E. Start g-code: bed heats while homing (heated bed only), nozzle
+  to 150, G90, M83, G28, Z5, wait for bed and nozzle, two prime lines 5 mm in from the front left edge, Z2. End:
+  retract, lift 10 mm (within the height), park at the back left, heaters and fan off, M84. Without a heated bed no
+  bed commands are written and `autoemit_temperature_commands` is 0, so the slicer adds none. Retraction: Bowden 5 mm
+  at 40 mm/s with wipe, direct 0.8 mm at 35 mm/s with a 0.2 mm lift. Layer height 20 % to 75 % of the nozzle (at least
+  0.04 mm). Machine limits for the time estimate only.
+
+| Route | Request | Answer |
+| --- | --- | --- |
+| `GET /api/print/setup` | | `{ slicer: { id, name, path, version, source } \| null, slicerProblem, install, unpacked, profiles, connections, output: { folder, exportsFolder, problem }, printing }` |
+| `POST /api/print/slicer/check` | `{ path }` | `{ found: { path, version } \| null, error? }` (nothing saved) |
+| `POST /api/print/printers` | `{ name, bed: [x, y, z], origin: 'front-left' \| 'centre', nozzle, firmware, heatedBed, bowden }` | `{ name, profile, profiles }`; 400 for a name already there (any capitals) or facts that cannot be a printer |
+
+`GET /api/print` also gives `slicer.source` (`setting`, `environment`, `path`, `unpacked`) and `slicerProblem`; the
+rename and delete routes answer `printing` as it is after the change.
 
 ## Printer link
 

@@ -347,6 +347,29 @@ export interface MachiningSettings {
     modelAccuracy: ModelAccuracy;
 }
 
+/** What a printer starts a new print with, and the saved connection the printer panel offers for it (Options > Printing). */
+export interface PrinterDefaults {
+    /** Print settings profile name, '' for the everyday one. */
+    process: string;
+    /** Filament profile name, '' for the everyday one. */
+    filament: string;
+    /** Saved connection id (the address stays in the connection store), '' for none. */
+    connection: string;
+}
+
+export interface PrintingSettings {
+    /** The slicer program, '' to find it automatically. */
+    slicerPath: string;
+    /** Where g-code is written, '' for the studio's exports folder. */
+    outputFolder: string;
+    /** Printer profile a new print starts on, '' for the first. */
+    defaultPrinter: string;
+    /** By printer profile name. */
+    printers: Record<string, PrinterDefaults>;
+}
+
+export const MAX_PRINTER_DEFAULTS = 200;
+
 export const MAX_RECENT_FOLDERS = 10;
 export const MAX_FAVOURITE_FOLDERS = 40;
 
@@ -366,6 +389,7 @@ export interface StudioSettings {
     /** Speech input (Options > Speech): engine, model and device. */
     speech: SpeechSettings;
     machining: MachiningSettings;
+    printing: PrintingSettings;
 }
 
 /** The settings as the server sends them to the web. */
@@ -374,8 +398,10 @@ export interface StudioSettingsView extends Omit<StudioSettings, 'ai'> {
 }
 
 /** The Options page's categories; Reset to defaults works on one of them. */
-export type SettingsCategory = 'general' | 'sketch' | 'defaults' | 'units' | 'display' | 'lighting' | 'ai' | 'toolbars' | 'files' | 'speech' | 'machining';
-export const SETTINGS_CATEGORIES: SettingsCategory[] = ['general', 'sketch', 'defaults', 'units', 'display', 'lighting', 'ai', 'toolbars', 'files', 'speech', 'machining'];
+export type SettingsCategory = 'general' | 'sketch' | 'defaults' | 'units' | 'display' | 'lighting' | 'ai' | 'toolbars' | 'files' | 'speech' | 'machining'
+    | 'printing';
+export const SETTINGS_CATEGORIES: SettingsCategory[] = ['general', 'sketch', 'defaults', 'units', 'display', 'lighting', 'ai', 'toolbars', 'files', 'speech', 'machining',
+    'printing'];
 
 // ---- Lighting presets ----------------------------------------------------------------------------------------
 
@@ -528,6 +554,7 @@ export const DEFAULT_SETTINGS: StudioSettings = {
     files: { lastFolder: '', recentFolders: [], favourites: [] },
     speech: { ...DEFAULT_SPEECH },
     machining: { tolerance3d: 0.001, modelAccuracy: 'standard' },
+    printing: { slicerPath: '', outputFolder: '', defaultPrinter: '', printers: {} },
 };
 
 export function defaultSettings(): StudioSettings {
@@ -769,6 +796,79 @@ function fileSettings(v: unknown): FileSettings {
     };
 }
 
+/** A profile name as the profile store allows it (one line, no slashes, no leading dot), or ''. */
+const profileName = (v: unknown): string => (typeof v === 'string' && v.trim() === v && v.length <= 120 && !/[/\\\u0000-\u001f]/.test(v)
+    && !v.startsWith('.') ? v : '');
+
+function printingSettings(v: unknown, base: PrintingSettings): PrintingSettings {
+    const r = obj(v);
+    const printers: Record<string, PrinterDefaults> = {};
+    const raw = isObject(r.printers) ? r.printers : base.printers;
+    for (const [name, entry] of Object.entries(raw)) {
+        const e = obj(entry);
+        if (!profileName(name) || Object.keys(printers).length >= MAX_PRINTER_DEFAULTS) {
+            continue;
+        }
+        const d: PrinterDefaults = {
+            process: profileName(e.process),
+            filament: profileName(e.filament),
+            connection: typeof e.connection === 'string' && /^[\w-]{1,80}$/.test(e.connection) ? e.connection : '',
+        };
+        // An entry that sets nothing is no entry.
+        if (d.process || d.filament || d.connection) {
+            printers[name] = d;
+        }
+    }
+    return {
+        slicerPath: r.slicerPath === undefined ? base.slicerPath : absolutePath(r.slicerPath) ? r.slicerPath : '',
+        outputFolder: r.outputFolder === undefined ? base.outputFolder : absolutePath(r.outputFolder) ? r.outputFolder : '',
+        defaultPrinter: r.defaultPrinter === undefined ? base.defaultPrinter : profileName(r.defaultPrinter),
+        printers,
+    };
+}
+
+/** The printing settings after a printer profile was renamed: its defaults and the default mark follow the new name. */
+export function printingAfterRename(p: PrintingSettings, from: string, to: string): PrintingSettings {
+    if (from === to) {
+        return p;
+    }
+    const printers = Object.fromEntries(Object.entries(p.printers).filter(([name]) => name !== from && name !== to));
+    if (p.printers[from]) {
+        printers[to] = p.printers[from];
+    }
+    return { ...p, printers, defaultPrinter: p.defaultPrinter === from ? to : p.defaultPrinter };
+}
+
+/** The printing settings after a printer profile was deleted: its defaults go, and the default mark if it was the one. */
+export function printingAfterDelete(p: PrintingSettings, name: string): PrintingSettings {
+    const printers = Object.fromEntries(Object.entries(p.printers).filter(([n]) => n !== name));
+    return { ...p, printers, defaultPrinter: p.defaultPrinter === name ? '' : p.defaultPrinter };
+}
+
+/** The printing settings after a print settings or filament profile was renamed (to '' when deleted). */
+export function printingAfterProfile(p: PrintingSettings, kind: 'process' | 'filament', from: string, to: string): PrintingSettings {
+    const printers: Record<string, PrinterDefaults> = {};
+    for (const [name, d] of Object.entries(p.printers)) {
+        const next = d[kind] === from ? { ...d, [kind]: to } : d;
+        if (next.process || next.filament || next.connection) {
+            printers[name] = next;
+        }
+    }
+    return { ...p, printers };
+}
+
+/** The printing settings after a saved connection was removed: no printer offers it any more. */
+export function printingWithoutConnection(p: PrintingSettings, id: string): PrintingSettings {
+    const printers: Record<string, PrinterDefaults> = {};
+    for (const [name, d] of Object.entries(p.printers)) {
+        const next = d.connection === id ? { ...d, connection: '' } : d;
+        if (next.process || next.filament || next.connection) {
+            printers[name] = next;
+        }
+    }
+    return { ...p, printers };
+}
+
 function backdrop(v: unknown, base: Backdrop): Backdrop {
     const r = obj(v);
     return {
@@ -855,6 +955,7 @@ export function normaliseSettings(raw: unknown, base: StudioSettings = DEFAULT_S
             tolerance3d: num(obj(r.machining).tolerance3d, d.machining?.tolerance3d ?? 0.001, 0.000001, 1),
             modelAccuracy: pick(obj(r.machining).modelAccuracy, MODEL_ACCURACIES, d.machining?.modelAccuracy ?? 'standard'),
         },
+        printing: printingSettings(r.printing, d.printing ?? DEFAULT_SETTINGS.printing),
     };
 }
 
@@ -887,6 +988,11 @@ export function applyPatch(settings: StudioSettings, patch: unknown, base: Studi
         if (p[category] !== undefined) {
             merged[category] = merge((settings as unknown as Raw)[category], p[category]);
         }
+    }
+    // The printers' defaults are a map: sent, it is the whole map (a printer left out has none).
+    const printers = obj(p.printing).printers;
+    if (isObject(printers)) {
+        merged.printing = { ...obj(merged.printing), printers };
     }
     return normaliseSettings(merged, base);
 }

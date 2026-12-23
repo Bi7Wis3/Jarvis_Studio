@@ -5,6 +5,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import type { PrinterState } from '@jarvis/core/print';
 import { Section } from '../../cam/camForm';
+import { useOptions as useSettings } from '../../options';
 import { useStudio } from '../../state';
 import { chosenProfile, usePrint } from '../printState';
 import {
@@ -218,6 +219,17 @@ function ConnectionSection({ state, reasons }: { state: PrinterState | null; rea
     const sending = usePrinter((s) => s.sending);
     const link = state?.link ?? 'disconnected';
     const live = link === 'connected' || link === 'connecting';
+    // The connection set for the job's printer in Options > Printing is chosen when the printer (or that setting) changes.
+    const savedPrinter = useStudio((s) => s.history?.printJob?.printer);
+    const serverPrinter = usePrint((s) => s.server?.job.printer);
+    const jobPrinter = savedPrinter ?? serverPrinter ?? '';
+    const setFor = useSettings((s) => s.settings.printing.printers[jobPrinter]?.connection ?? '');
+    const setKnown = connections.some((c) => c.id === setFor);
+    useEffect(() => {
+        if (setFor && setKnown && !live && usePrinter.getState().chosen !== setFor) {
+            setPrefs({ chosen: setFor });
+        }
+    }, [jobPrinter, setFor, setKnown]);
     // While connected, the printer connected; else the one chosen last, or the first saved ('' is "New printer").
     const chosen = (live ? connections.find((c) => c.id === state?.connection?.id) : undefined)
         ?? (chosenId === NEW ? null : connections.find((c) => c.id === chosenId) ?? connections[0] ?? null);

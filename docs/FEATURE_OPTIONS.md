@@ -777,6 +777,17 @@ panel in place of the tree, the build plate and the sliced layers on the printer
   ±0.01 / ±0.05 mm with the summed offset.
 - [x] More: bed levelling (G29; off when the firmware has none), console with sent / received / notes, auto-scroll
   that pauses when scrolled up, a command line with history.
+- [x] Options > Printing (`docs/PRINT_REFERENCE.md`, "Setup"): the slicer in use and where it was found, a path of
+  its own with Check (runs it with --help only) and Find automatically; the printers listed with bed and nozzle and the
+  default marked; per printer the default printer mark, default print settings and filament (a new print starts with
+  them, and changing the printer switches profiles still at the last printer's defaults), the saved connection the
+  printer panel preselects (add, edit, remove), Settings… in the profile editor, Duplicate, Rename, Delete with a
+  confirm line; Add a printer from bed X / Y / Z, origin (front left or centre), nozzle, firmware (Marlin 2, Marlin 1,
+  Klipper, RepRapFirmware, Repetier, Smoothieware), heated bed, Bowden or direct; print settings and filament lists
+  with Edit / Duplicate / Delete; the g-code folder (typed, the app's folder browser, or the exports folder). Settings
+  fields follow OK / Cancel; profiles and connections change at once.
+- [ ] Options > Printing, not yet: importing profiles from other slicers, finding printers on the network, resin
+  printers, firmware flashing.
 - [ ] Printer: USB serial, several printers at once, a print queue, a time-left estimate during a print, webcam,
   saving firmware settings (M500).
 - [ ] Resin printers.

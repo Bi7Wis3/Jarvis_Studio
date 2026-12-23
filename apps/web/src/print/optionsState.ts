@@ -3,6 +3,7 @@
 
 import { create } from 'zustand';
 import type { PrintOption, PrintProfile, PrintProfileKind } from '@jarvis/core/print';
+import { loadOptions as loadSettings } from '../options';
 import type { OptionsAnswer } from './optionModel';
 import { reloadPrint, usePrint } from './printState';
 
@@ -11,8 +12,8 @@ interface OptionsState {
     byKey: Map<string, PrintOption>;
     error: string | null;
     loading: boolean;
-    /** The profile open in the editor (in place of the Print panel), or null. */
-    editing: { kind: PrintProfileKind; name: string } | null;
+    /** The profile open in the editor (in place of the Print panel, or of Options > Printing: `from`), or null. */
+    editing: { kind: PrintProfileKind; name: string; from?: 'options' } | null;
     /** The saved values of profiles asked for, by "kind/name". */
     values: Record<string, Record<string, string>>;
 }
@@ -66,10 +67,27 @@ export async function loadProfileValues(kind: PrintProfileKind, name: string): P
     }
 }
 
-export const openEditor = (kind: PrintProfileKind, name: string): void => {
-    useOptions.setState({ editing: { kind, name } });
+export const openEditor = (kind: PrintProfileKind, name: string, from?: 'options'): void => {
+    useOptions.setState({ editing: { kind, name, ...(from ? { from } : {}) } });
     void loadOptions();
 };
+
+/** A profile renamed (`to`) or deleted (`to` null), for Options > Printing's working copy of the settings. */
+export type ProfileListener = (kind: PrintProfileKind, from: string, to: string | null) => void;
+const listeners = new Set<ProfileListener>();
+
+export function onProfileChange(listener: ProfileListener): () => void {
+    listeners.add(listener);
+    return () => listeners.delete(listener);
+}
+
+/** The server keeps the printing settings in step with the profile: the app's settings are asked for again. */
+function told(kind: PrintProfileKind, from: string, to: string | null): void {
+    void loadSettings();
+    for (const listener of listeners) {
+        listener(kind, from, to);
+    }
+}
 
 export const closeEditor = (): void => useOptions.setState({ editing: null });
 
@@ -81,7 +99,9 @@ export async function saveProfile(kind: PrintProfileKind, name: string, values: 
 }
 
 export async function renameProfile(kind: PrintProfileKind, name: string, to: string): Promise<string> {
-    return (await call<{ name: string }>('POST', `${profileUrl(kind, name)}/rename`, { to })).name;
+    const renamed = (await call<{ name: string }>('POST', `${profileUrl(kind, name)}/rename`, { to })).name;
+    told(kind, name, renamed);
+    return renamed;
 }
 
 export async function duplicateProfile(kind: PrintProfileKind, name: string, to?: string): Promise<string> {
@@ -90,6 +110,7 @@ export async function duplicateProfile(kind: PrintProfileKind, name: string, to?
 
 export async function deleteProfile(kind: PrintProfileKind, name: string): Promise<void> {
     await call<Profiles>('DELETE', profileUrl(kind, name));
+    told(kind, name, null);
 }
 
 /** After a profile changed on disk: the Print panel's lists and summaries, and the values kept here. */

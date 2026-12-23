@@ -5,11 +5,12 @@
 // the g-code in the exports folder and the last result (totals and the packed layers for the preview) in memory, per
 // project.
 
-import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { accessSync, constants, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { z } from 'zod';
 import type { Part, Project } from '@jarvis/core';
+import { DEFAULT_SETTINGS, type PrintingSettings } from '@jarvis/core/settings';
 import {
     arrangePlate, checkPlate, DEFAULT_GAP, footprintHull, iniValueProblem, newPrintJob, overrideProblem, packLayers, parseGcode, placedBox, placedHull,
     placementOf, placePlate, PlateError, printJobProblem, PROFILE_KINDS, resolveLayout, threeMfTransform, turnedExtent, type BedVolume, type Extent,
@@ -54,10 +55,11 @@ export interface SliceProgress {
     startedAt: number;
 }
 
-/** The last slice of a project: its totals and the layers packed for the preview. */
+/** The last slice of a project: its totals, the layers packed for the preview, and the folder its g-code went to. */
 interface Kept {
     result: SliceResult;
     layers: Uint8Array;
+    dir: string;
 }
 
 /** The corners of an STL's triangles, x, y, z each (repeated where triangles share them). */
@@ -104,21 +106,56 @@ export class PrintJobs {
     private running: { controller: AbortController; progress: SliceProgress } | null = null;
     private readonly kept = new Map<string, Kept>();
 
+    /** `printing`: Options > Printing (the default printer, each printer's defaults, the g-code folder). */
     constructor(private store: ProjectStore, private meshes: MeshService, readonly profiles: PrintProfileStore, readonly slicer: Slicer,
-        readonly exportsDir = EXPORTS_DIR) { }
+        readonly exportsDir = EXPORTS_DIR, readonly printing: () => PrintingSettings = () => DEFAULT_SETTINGS.printing) { }
 
-    /** The project's job; until one is saved, an everyday profile of each kind (else the first) and an empty plate. */
+    /**
+     * The project's job; until one is saved, the default printer (else the first) with its default print settings and
+     * filament (else an everyday profile of each kind, else the first) and an empty plate.
+     */
     job(): PrintJob {
         const saved = this.store.get().printJob;
         if (saved) {
             return saved;
         }
         const job = newPrintJob();
-        for (const kind of PROFILE_KINDS) {
-            const names = this.profiles.names(kind);
-            job[kind] = names.find((name) => STARTING[kind]?.test(name)) ?? names[0] ?? '';
-        }
+        const printers = this.profiles.names('printer');
+        const preferred = this.printing().defaultPrinter;
+        job.printer = printers.includes(preferred) ? preferred : printers[0] ?? '';
+        job.process = this.starting('process', job.printer);
+        job.filament = this.starting('filament', job.printer);
         return job;
+    }
+
+    /** The profile of a kind a job on this printer starts with: the printer's default when it exists, else an everyday one. */
+    starting(kind: 'process' | 'filament', printer: string, names = this.profiles.names(kind)): string {
+        const set = printer ? this.printing().printers[printer]?.[kind] : undefined;
+        if (set && names.includes(set)) {
+            return set;
+        }
+        return names.find((name) => STARTING[kind]?.test(name)) ?? names[0] ?? '';
+    }
+
+    /** Where g-code is written: the folder set in Options > Printing, else the studio's exports folder. */
+    outputDir(): string {
+        return this.printing().outputFolder || this.exportsDir;
+    }
+
+    /** Why g-code cannot be written to the folder set, or null (a folder not there yet is made at the next slice). */
+    outputProblem(dir = this.outputDir()): string | null {
+        try {
+            if (!existsSync(dir)) {
+                return null;
+            }
+            if (!statSync(dir).isDirectory()) {
+                return `The g-code folder ${dir} is a file, not a folder`;
+            }
+            accessSync(dir, constants.W_OK);
+            return null;
+        } catch {
+            return `The g-code folder ${dir} cannot be written to`;
+        }
     }
 
     /** Saves a change as it is (copies may stay unplaced): one step of Undo. */
@@ -234,8 +271,16 @@ export class PrintJobs {
                 delete merged.more;
             }
         }
+        // Another printer: print settings and filament still at the last printer's defaults go to the new one's.
+        const printer = change.printer ?? base.printer;
+        const follow = (kind: 'process' | 'filament'): string => {
+            if (change[kind] !== undefined) {
+                return change[kind];
+            }
+            return printer !== base.printer && base[kind] === this.starting(kind, base.printer) ? this.starting(kind, printer) : base[kind];
+        };
         const parsed = jobSchema.safeParse({
-            printer: change.printer ?? base.printer, process: change.process ?? base.process, filament: change.filament ?? base.filament,
+            printer, process: follow('process'), filament: follow('filament'),
             plate: change.plate ?? base.plate, overrides: merged,
         });
         if (!parsed.success) {
@@ -313,9 +358,25 @@ export class PrintJobs {
     found(): FoundSlicer {
         const found = this.slicer.find();
         if (!found) {
-            throw new Error(`${this.slicer.name} was not found on this computer. Install it with: ${this.slicer.install}`);
+            const problem = this.slicer.where?.().error;
+            throw new Error(problem ?? `${this.slicer.name} was not found on this computer. Install it with: ${this.slicer.install}`);
         }
         return found;
+    }
+
+    /** The g-code folder, made if missing; a plain refusal when it cannot be written to. */
+    private writableOutput(): string {
+        const dir = this.outputDir();
+        try {
+            mkdirSync(dir, { recursive: true });
+        } catch (error) {
+            throw new Error(`The g-code folder ${dir} cannot be made (${(error as NodeJS.ErrnoException).code ?? 'error'}): choose another in Options > Printing`);
+        }
+        const problem = this.outputProblem(dir);
+        if (problem) {
+            throw new Error(`${problem}: choose another in Options > Printing`);
+        }
+        return dir;
     }
 
     async slice(): Promise<SliceResult> {
@@ -324,6 +385,7 @@ export class PrintJobs {
         }
         const job = this.job();
         this.found();
+        const dir = this.writableOutput();
         const files = {} as Record<PrintProfileKind, string>;
         for (const kind of PROFILE_KINDS) {
             if (!job[kind]) {
@@ -369,10 +431,9 @@ export class PrintJobs {
             if (controller.signal.aborted) {
                 throw new Error('Slicing was cancelled');
             }
-            mkdirSync(this.exportsDir, { recursive: true });
             const at = new Date();
             const name = `${slug(project.name)}-${stamp(at)}.gcode`;
-            const output = join(this.exportsDir, name);
+            const output = join(dir, name);
             rmSync(output, { force: true });
             running.progress = { ...running.progress, text: 'Slicing' };
             const out = await this.slicer.slice({
@@ -390,7 +451,7 @@ export class PrintJobs {
                 warnings.push('The g-code lays down no plastic');
             }
             const result: SliceResult = { ...stats, file: name, warnings: [...warnings, ...out.warnings], at: at.getTime() };
-            this.kept.set(slug(project.name), { result, layers: packLayers(layers) });
+            this.kept.set(slug(project.name), { result, layers: packLayers(layers), dir });
             return result;
         } finally {
             this.running = null;
@@ -398,9 +459,20 @@ export class PrintJobs {
         }
     }
 
-    /** A g-code file this studio wrote, by name; null when there is none. */
+    /**
+     * A g-code file this studio wrote, by name: where a kept slice wrote it, else in the g-code folder now set, else in
+     * the exports folder; null for a name it never writes.
+     */
     gcodePath(file: string): string | null {
-        return /^[a-z0-9-]+\.gcode$/.test(file) ? join(this.exportsDir, file) : null;
+        if (!/^[a-z0-9-]+\.gcode$/.test(file)) {
+            return null;
+        }
+        const kept = [...this.kept.values()].find((k) => k.result.file === file);
+        if (kept) {
+            return join(kept.dir, file);
+        }
+        const here = join(this.outputDir(), file);
+        return existsSync(here) ? here : join(this.exportsDir, file);
     }
 }
 
